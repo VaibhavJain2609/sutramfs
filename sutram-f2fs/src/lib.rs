@@ -26,6 +26,10 @@
 //!   (`meta["encrypted"]`, `meta["fscrypt_context"]`); names under
 //!   encrypted directories are marked `encrypted_name`. No decryption.
 //! * **Magic verdicts** — bounded 4 KiB header check via `sutram-magic`.
+//! * **Remnant carving** — [`scan_remnants`] sweeps SIT-free segments for
+//!   stale blocks wholesale: inode nodes (deleted inode metadata + prior
+//!   versions), non-inode nodes, and dentry blocks (dead directories'
+//!   name tables); JSONL via [`scan_to_jsonl`].
 //! * Lenient by default; `MountOptions::strict` aborts on first error.
 
 #![forbid(unsafe_code)]
@@ -35,11 +39,15 @@ mod crc32;
 mod dentry;
 mod fs;
 mod node;
+pub mod remnants;
 mod sb;
 mod tables;
 mod walk;
 
 pub use fs::{F2fsFs, F2fsParser};
+pub use remnants::{
+    scan_remnants, scan_to_jsonl, to_jsonl, F2fsRemnant, F2fsRemnantKind, RemnantStats,
+};
 
 #[cfg(test)]
 mod tests;

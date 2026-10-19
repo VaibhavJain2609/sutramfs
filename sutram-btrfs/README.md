@@ -41,6 +41,14 @@ recovery. This parser exploits that deliberately — see
 - **uid/gid name resolution** — `/etc/passwd` and `/etc/group` (plus the
   `/root/etc/…` alternates) are read during mount and surfaced as
   `meta["user"]`/`meta["group"]`, matching the Python tool.
+- **Remnant carving** — `scan_remnants()` sweeps unallocated space for
+  stale COW tree blocks. Validation is near-certain: fsid match,
+  `bytenr`↔chunk-map consistency, and CRC32C over the whole block.
+  Surviving leaf items (`DIR_ITEM`, `INODE_ITEM`, `EXTENT_DATA`,
+  `XATTR_ITEM`) are emitted with logical + physical provenance, and
+  extent pointers are cross-checked against the extent tree to report
+  whether the file data they reference is still unallocated. JSONL via
+  `scan_to_jsonl()` — same interchange format as NTFS/FAT/exFAT.
 - **Streaming walk** — one `FsEntry` at a time; corruption yields
   `Err(FsError)` records inline (lenient) or aborts (strict).
 

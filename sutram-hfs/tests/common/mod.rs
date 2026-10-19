@@ -1,3 +1,5 @@
+#![allow(dead_code)] // helpers are a superset of what each test uses
+
 //! Synthetic HFS+ volume construction for tests — the `sutram-fat` corpus
 //! pattern applied to B-trees. **All on-disk fields are big-endian.**
 //!

@@ -90,6 +90,15 @@ Prior inode versions appear under `/$ORPHANED/nid_<N>_v<cp_ver>` and
 unnamed recovered inodes under `/$ORPHANED/`; recovered names keep their
 original path when the dentry residue provides one.
 
+**Remnant carving** — `scan_remnants` / `scan_to_jsonl` sweep every
+SIT-free main-area segment wholesale and emit one JSON object per stale
+block (`F2FS_INODE_NODE` for deleted-inode metadata and prior versions,
+`F2FS_NONINODE_NODE` for orphan dnode/indirect blocks, `F2FS_DENTRY` for
+dead directories' name tables). Each line carries `blk`/`seg` addresses,
+`nid`, `cp_ver`, `prior_version`/`dentry_live` flags, `name`/`child_nid`
+for dentry residue, `size`/`mode`/`nlink`/`times` for inode nodes, and
+the segment's last-checkpoint `seg_mtime` — NTFS `scan_remnants` parity.
+
 ## Also supported
 
 * Full MACB + `crtime` timestamps at nanosecond granularity

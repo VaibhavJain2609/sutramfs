@@ -84,23 +84,21 @@ fn exercise(src: &Arc<dyn ByteSource>) {
         };
         let _ = fs.info();
         let _ = fs.unallocated_ranges();
-        for item in fs.walk().take(MAX_WALK) {
-            if let Ok(e) = item {
-                if let Ok(mut r) = fs.read_file(&e) {
-                    let mut buf = [0u8; 8192];
-                    let mut left = READ_CAP;
-                    while left > 0 {
-                        let want = left.min(buf.len());
-                        match r.read(&mut buf[..want]) {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => left -= n,
-                        }
+        for e in fs.walk().take(MAX_WALK).flatten() {
+            if let Ok(mut r) = fs.read_file(&e) {
+                let mut buf = [0u8; 8192];
+                let mut left = READ_CAP;
+                while left > 0 {
+                    let want = left.min(buf.len());
+                    match r.read(&mut buf[..want]) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => left -= n,
                     }
                 }
-                let mut probe = [0u8; 128];
-                let _ = fs.read_file_at(&e, 0, &mut probe);
-                let _ = fs.read_file_at(&e, u64::MAX / 2, &mut probe);
             }
+            let mut probe = [0u8; 128];
+            let _ = fs.read_file_at(&e, 0, &mut probe);
+            let _ = fs.read_file_at(&e, u64::MAX / 2, &mut probe);
         }
         for item in fs.journal_entries().take(MAX_WALK) {
             let _ = item;
@@ -115,13 +113,30 @@ enum Outcome {
     Timeout,
 }
 
+/// Live probe workers. A timed-out probe's thread is detached, not
+/// killed — without a cap, a run of slow inputs piles workers up until
+/// the suite starves itself (observed as SIGKILL on constrained hosts).
+static OUTSTANDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const MAX_OUTSTANDING: usize = 8;
+
 /// Exercise one input on a watchdog thread: catches panics via
 /// `catch_unwind` and flags stalls via a receive timeout.
 fn probe(src: Arc<dyn ByteSource>) -> Outcome {
+    use std::sync::atomic::Ordering;
+    // Throttle when timed-out workers are still grinding: bounded wait so
+    // the backlog drains before we add another thread.
+    let wait_start = std::time::Instant::now();
+    while OUTSTANDING.load(Ordering::Relaxed) >= MAX_OUTSTANDING
+        && wait_start.elapsed() < Duration::from_secs(60)
+    {
+        thread::sleep(Duration::from_millis(50));
+    }
+    OUTSTANDING.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let panicked = catch_unwind(AssertUnwindSafe(|| exercise(&src))).is_err();
         let _ = tx.send(panicked);
+        OUTSTANDING.fetch_sub(1, Ordering::Relaxed);
     });
     match rx.recv_timeout(PROBE_TIMEOUT) {
         Ok(true) => Outcome::Panic,
@@ -239,6 +254,9 @@ fn flip_at(
     failures: &mut Vec<String>,
     label: &str,
 ) {
+    if pos % 512 == 0 {
+        eprintln!("  {label}: flip pos {pos:#x}");
+    }
     let orig = img.read_slice(pos, 1).map(|b| b[0]).unwrap_or(0);
     for v in [0x00u8, 0xFF, !orig, orig ^ 0xFF] {
         if v == orig {

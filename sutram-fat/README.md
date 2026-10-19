@@ -29,6 +29,12 @@ which is why FAT is the canonical deleted-file-recovery teaching format.
   to the surviving extents and `read_file` returning only those bytes.
 - **Orphan chains** — allocated clusters no directory entry claims are
   emitted under `/$ORPHANED/chain_N` (`meta["orphan"]="true"`).
+- **Remnant carving** — `scan_remnants(&fs)` sweeps every free cluster
+  for orphaned dirent sets: the residue of deleted directories whose
+  parent is gone entirely. Hits are plausibility-gated (name charset,
+  attribute bits, cluster bounds, a plausible DOS date) and carry the
+  same LFN-checksum verification and data-chain recovery assessment as
+  live-walk entries; `scan_to_jsonl` emits one JSON object per remnant.
 - **Slack space** — per-file `slack_offset`/`slack_len` meta keys;
   `unallocated_ranges()` enumerates all free-cluster byte ranges for
   carving (`carve_region` signature-scans them via `sutram-magic`).

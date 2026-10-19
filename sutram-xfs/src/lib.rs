@@ -29,9 +29,12 @@
 //!
 //! ## Known limitations
 //!
-//! * **Journal (log) replay is not implemented** — the log's presence and
-//!   location are reported via `FsInfo::meta["log"]`, but recovery does
-//!   not replay transactions. Documented TODO.
+//! * **Journal (log) replay is not implemented** — the internal log is
+//!   parsed into `xlog_rec_header` records via `XfsFs::journal_events()`
+//!   (cycle/lsn/tail_lsn, ophdr transaction items, crc32c verification
+//!   for v2 logs) and surfaced as `/$XFSLOG/` pseudo-entries via
+//!   `FileSystem::journal_entries()`; transactions are evidence, never
+//!   replayed.
 //! * v4 filesystems parse core structures; v5 dir3/attr3 CRC blocks are
 //!   validated, v4 variants are decoded without CRC.
 //! * Leaf/btree directory index blocks are skipped in favour of scanning
@@ -63,10 +66,12 @@ mod dir;
 mod extent;
 mod fs;
 mod inode;
+pub mod journal;
 mod sb;
 mod walk;
 
 pub use fs::{XfsFs, XfsParser};
+pub use journal::{LogOp, LogRecord};
 
 #[cfg(test)]
 mod tests;

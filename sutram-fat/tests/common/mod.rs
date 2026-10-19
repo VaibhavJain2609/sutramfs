@@ -1,3 +1,4 @@
+#![allow(dead_code)] // helpers are a superset of what each test uses
 //! Synthetic FAT image construction for tests.
 //!
 //! **This is the test-corpus pattern every SUTRAM-FS parser copies**: build

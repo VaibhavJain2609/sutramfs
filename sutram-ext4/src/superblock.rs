@@ -42,6 +42,8 @@ pub(crate) const INCOMPAT_INLINE_DATA: u32 = 0x8000;
 pub(crate) const INCOMPAT_ENCRYPT: u32 = 0x1_0000;
 /// Case-insensitive directories (per-dir `EXT4_CASEFOLD_FL`).
 pub(crate) const INCOMPAT_CASEFOLD: u32 = 0x2_0000;
+/// `s_checksum_seed` holds the metadata-csum seed (else it's uuid-derived).
+pub(crate) const INCOMPAT_CSUM_SEED: u32 = 0x2000;
 
 // -- s_feature_ro_compat bits -------------------------------------------------
 /// Backup superblocks only in groups 0, 1 and powers of 3, 5, 7.
@@ -119,6 +121,12 @@ pub(crate) struct Superblock {
     /// Number of block groups.
     pub groups_count: u32,
     pub variant: ExtVariant,
+    /// Raw 16-byte `s_uuid` (checksum seeding needs the bytes).
+    pub uuid_raw: [u8; 16],
+    /// `s_checksum_seed` — used when `INCOMPAT_CSUM_SEED` is set.
+    pub checksum_seed: u32,
+    /// `s_checksum` verification result (`None` without `metadata_csum`).
+    pub csum_ok: Option<bool>,
 }
 
 impl Superblock {
@@ -291,7 +299,31 @@ impl Superblock {
             mkfs_time: le::u32(&b, 0x108).unwrap_or(0),
             groups_count,
             variant,
+            uuid_raw: {
+                let mut u = [0u8; 16];
+                if let Some(x) = le::get(&b, 0x68, 16) {
+                    u.copy_from_slice(x);
+                }
+                u
+            },
+            checksum_seed: le::u32(&b, crate::csum::SB_SEED_OFF).unwrap_or(0),
+            csum_ok: crate::csum::superblock_ok(
+                &b,
+                feature_ro_compat & RO_METADATA_CSUM != 0,
+            ),
         })
+    }
+
+    /// The kernel `s_csum_seed`: `s_checksum_seed` when
+    /// `INCOMPAT_CSUM_SEED`, else `crc32c(~0, uuid)`. `None` when the
+    /// filesystem predates `metadata_csum`.
+    pub(crate) fn csum_seed(&self) -> Option<u32> {
+        crate::csum::seed(
+            self.feature_ro_compat & RO_METADATA_CSUM != 0,
+            self.feature_incompat & INCOMPAT_CSUM_SEED != 0,
+            self.checksum_seed,
+            &self.uuid_raw,
+        )
     }
 
     /// Cheap structural probe — reads only the 1 KiB superblock window.

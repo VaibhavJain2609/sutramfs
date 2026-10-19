@@ -312,7 +312,7 @@ pub(crate) struct FsView {
 
 /// A mounted APFS volume.
 pub struct ApfsFs {
-    src: Arc<dyn ByteSource>,
+    pub(crate) src: Arc<dyn ByteSource>,
     pub(crate) opts: MountOptions,
     /// The checkpoint the mount is anchored at.
     pub(crate) nx: NxSuperblock,
@@ -343,9 +343,9 @@ pub struct ApfsFs {
     /// Snapshots merged from SNAP_NAME + snap-metadata records.
     snapshots: Vec<SnapshotInfo>,
     /// Blocks referenced by the live object graph (metadata + extents).
-    live_blocks: BTreeSet<u64>,
+    pub(crate) live_blocks: BTreeSet<u64>,
     /// Total container blocks.
-    block_count: u64,
+    pub(crate) block_count: u64,
     /// Parsed space-manager header when the object was readable.
     spaceman: Option<Spaceman>,
     /// Mount-time warnings surfaced inside the walk stream (lenient mode).
@@ -413,6 +413,13 @@ impl ApfsFs {
     /// The xid bound in effect (`u64::MAX` on a live mount).
     pub fn xid_bound(&self) -> u64 {
         self.xid_bound
+    }
+
+    /// Mount the container's first volume (index 0) at the latest
+    /// checkpoint — convenience entry point for forensic tooling that
+    /// needs the concrete [`ApfsFs`] (e.g. [`crate::remnants`]).
+    pub fn mount(src: Arc<dyn ByteSource>, opts: MountOptions) -> Result<Self> {
+        Self::mount_inner(src, opts, 0, u64::MAX)
     }
 
     /// Core mount: `vol_index` selects the volume, `xid_bound` the

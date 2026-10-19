@@ -121,6 +121,9 @@ impl<'m> Walk<'m> {
         meta.insert("generation".into(), inode.generation.to_string());
         meta.insert("links_count".into(), inode.links_count.to_string());
         meta.insert("attributes".into(), format!("{:#x}", inode.flags));
+        if inode.csum_ok == Some(false) {
+            meta.insert("inode_csum".into(), "bad".into());
+        }
         meta.insert(
             "mapping".into(),
             if inode.has_inline_data() {

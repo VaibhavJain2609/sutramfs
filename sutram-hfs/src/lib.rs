@@ -51,10 +51,14 @@ mod catalog;
 mod extents;
 mod fs;
 mod journal;
+pub mod remnants;
 mod vh;
 mod walk;
 
 pub use fs::{HfsFs, HfsParser};
+pub use remnants::{
+    scan_remnants, scan_to_jsonl, HfsRemnant, HfsRemnantKind, RemnantStats,
+};
 pub use journal::{
     journal_checksum, JournalEvent, JournalEventKind, JournalHeader,
 };

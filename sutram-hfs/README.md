@@ -60,6 +60,12 @@ Pure HFS is detected but not mounted (`FsError::Unsupported`).
   `PartiallyOverwritten` / `Unrecoverable` / `Unknown`, with
   `allocated_ranges` narrowed to surviving extents and
   `recovery_note_*` meta explaining the assessment.
+- **Remnant carving** — `scan_remnants` / `scan_to_jsonl` sweep all
+  three residue sources wholesale and emit one JSON object per remnant
+  (`kind` = `HFS_LEAF_FREE_SPACE` | `HFS_DEAD_NODE` |
+  `HFS_DEAD_NODE_FREE_SPACE` | `HFS_ORPHAN_EXTENTS`), with absolute
+  offsets, surviving extents, and the recovery verdict — NTFS
+  `scan_remnants` parity.
 - **Unallocated space** — the allocation bitmap is parsed;
   `unallocated_ranges()` yields free-block byte ranges and
   `carve_region` signature-scans them via `sutram-magic`.

@@ -155,6 +155,7 @@ fn main() -> ExitCode {
         Some("ls") | Some("walk") => run(cmd_ls(&args[1..])),
         Some("cat") | Some("extract") => run(cmd_cat(&args[1..])),
         Some("carve") => run(cmd_carve(&args[1..])),
+        Some("journal") => run(cmd_journal(&args[1..])),
         Some("remnants") => run(cmd_remnants(&args[1..])),
         Some("rebuild") => run(cmd_rebuild(&args[1..])),
         Some("-h") | Some("--help") | None => usage(),
@@ -404,6 +405,132 @@ fn cmd_carve(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `journal`: stream a filesystem's journal/change-log pseudo-entries
+/// (`FileSystem::journal_entries()` — ext4 jbd2, HFS+ journal, XFS xlog,
+/// NTFS $UsnJrnl…) with the same output formats as `ls`.
+fn cmd_journal(args: &[String]) -> Result<(), String> {
+    let mut format = "tree".to_string();
+    let mut rest: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" | "--output" => {
+                i += 1;
+                format = args.get(i).ok_or("-o needs a format")?.clone();
+            }
+            _ => rest.push(args[i].clone()),
+        }
+        i += 1;
+    }
+    if !matches!(
+        format.as_str(),
+        "tree" | "json" | "jsonl" | "csv" | "bodyfile" | "mactime"
+    ) {
+        return Err(format!("unknown output format '{format}'"));
+    }
+    let (c, _) = parse_common(&rest)?;
+    let fs = c.mount()?;
+    let out = io::stdout();
+    let mut w = io::BufWriter::new(out.lock());
+    let mut n = 0usize;
+    for item in fs.journal_entries() {
+        match item {
+            Ok(e) => {
+                out::emit(&mut w, &e, &format).map_err(|e| e.to_string())?;
+                n += 1;
+            }
+            Err(e) => eprintln!("ERROR {e}"),
+        }
+    }
+    if format == "tree" {
+        writeln!(w, "-- {n} journal entries").map_err(|e| e.to_string())?;
+    }
+    w.flush().map_err(|e| e.to_string())
+}
+
+/// Mount-based remnant scan for FAT/exFAT/BTRFS: orphaned dirent sets in
+/// free clusters / stale COW tree blocks in unallocated space, emitted
+/// as JSONL.
+fn cmd_remnants_cluster_fs(
+    src: Arc<dyn ByteSource>,
+    fstype: &str,
+    strict: bool,
+    w: &mut dyn io::Write,
+) -> Result<String, String> {
+    let opts = MountOptions {
+        strict,
+        ..MountOptions::default()
+    };
+    match fstype {
+        "fat" => {
+            let fs = sutram_fat::FatFs::mount(src, opts).map_err(|e| e.to_string())?;
+            let stats = sutram_fat::scan_to_jsonl(&fs, w).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "{} clusters scanned: {} dirent-set remnants",
+                stats.clusters_scanned, stats.hits
+            ))
+        }
+        "exfat" => {
+            let fs = sutram_exfat::ExFatFs::mount(src, opts).map_err(|e| e.to_string())?;
+            let stats = sutram_exfat::scan_to_jsonl(&fs, w).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "{} clusters scanned: {} entry-set remnants ({} rejected)",
+                stats.clusters_scanned, stats.hits, stats.rejected
+            ))
+        }
+        "btrfs" => {
+            let fs = sutram_btrfs::BtrfsFs::mount(src, opts).map_err(|e| e.to_string())?;
+            let stats = sutram_btrfs::scan_to_jsonl(&fs, w).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "{:.1} MB scanned: {} tree-block items carved ({} CRC-verified blocks, {} CRC-failed)",
+                stats.bytes_scanned as f64 / 1e6,
+                stats.hits,
+                stats.crc_verified,
+                stats.crc_failed
+            ))
+        }
+        "f2fs" => {
+            let fs = sutram_f2fs::F2fsFs::mount(src, opts).map_err(|e| e.to_string())?;
+            let stats = sutram_f2fs::scan_to_jsonl(&fs, w).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "{} free segments ({} blocks): {} remnants ({} node, {} dentry blocks)",
+                stats.free_segments,
+                stats.blocks_scanned,
+                stats.hits,
+                stats.node_blocks,
+                stats.dentry_blocks
+            ))
+        }
+        "apfs" => {
+            let fs = sutram_apfs::ApfsFs::mount(src, opts).map_err(|e| e.to_string())?;
+            let stats = sutram_apfs::scan_to_jsonl(&fs, w).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "{} blocks: {} remnants ({} checksum-valid objects, {} CRC-failed, {} live)",
+                stats.blocks_scanned,
+                stats.hits,
+                stats.valid_objects,
+                stats.csum_failed,
+                stats.live_skipped
+            ))
+        }
+        "hfs" => {
+            let fs = sutram_hfs::HfsFs::mount(src, opts).map_err(|e| e.to_string())?;
+            let stats = sutram_hfs::scan_to_jsonl(&fs, w).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "{} items: {} remnants ({} leaf-residue, {} dead-node, {} orphan-extents)",
+                stats.items,
+                stats.hits,
+                stats.leaf_free_space,
+                stats.dead_node + stats.dead_node_free_space,
+                stats.orphan_extents
+            ))
+        }
+        other => Err(format!(
+            "mount-based remnant scan not supported for '{other}'"
+        )),
+    }
+}
+
 fn cmd_remnants(args: &[String]) -> Result<(), String> {
     let mut offset = 0u64;
     let mut len: Option<u64> = None;
@@ -445,6 +572,42 @@ fn cmd_remnants(args: &[String]) -> Result<(), String> {
     let (c, _) = parse_common(&rest)?;
     let src = open_image(&c.image).map_err(|e| format!("open {}: {e}", c.image))?;
     let src = maybe_partition(src, c.part)?;
+
+    // FAT/exFAT get mount-based free-cluster carving instead of the raw
+    // NTFS record scan. Explicit `-t` wins; otherwise fall back when the
+    // image doesn't look like NTFS.
+    let cluster_fs: Option<String> = match c.fstype.as_deref() {
+        Some(t @ ("fat" | "exfat" | "btrfs" | "f2fs" | "hfs" | "apfs")) => {
+            Some(t.to_string())
+        }
+        Some(_) => None,
+        None if sutram_ntfs::probe_geometry(src.as_ref()).is_none() => {
+            match choose_parser(&src, None) {
+                Ok((p, _))
+                    if matches!(p.name(), "fat" | "exfat" | "btrfs" | "f2fs" | "hfs" | "apfs") =>
+                {
+                    Some(p.name().to_string())
+                }
+                Ok((p, _)) => {
+                    return Err(format!(
+                        "remnants: no NTFS geometry and image detects as '{}' — \
+                         mount-based carving is implemented for fat|exfat|btrfs|f2fs|hfs|apfs only",
+                        p.name()
+                    ))
+                }
+                Err(e) => return Err(format!("remnants: {e}")),
+            }
+        }
+        None => None,
+    };
+    if let Some(t) = cluster_fs {
+        let out = io::stdout();
+        let mut w = io::BufWriter::new(out.lock());
+        let summary = cmd_remnants_cluster_fs(src.clone(), &t, c.strict, &mut w)?;
+        w.flush().map_err(|e| e.to_string())?;
+        eprintln!("-- {t}: {summary}");
+        return Ok(());
+    }
 
     let mut opts = sutram_ntfs::RemnantScanOpts::default();
     match sutram_ntfs::probe_geometry(src.as_ref()) {

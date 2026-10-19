@@ -1,3 +1,4 @@
+#![allow(dead_code)] // helpers are a superset of what each test uses
 //! Synthetic images for the sutramfs CLI integration tests.
 //!
 //! Same pattern as `sutram-fat/tests/common`: bytes assembled in a

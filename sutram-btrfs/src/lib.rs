@@ -34,6 +34,11 @@
 //! * **Provenance** — `disk_offset` is the inode item's physical offset;
 //!   `allocated_ranges` are absolute physical extents; `meta` records the
 //!   logical addresses too.
+//! * **Remnant carving** — [`scan_remnants`] sweeps unallocated space for
+//!   stale COW tree blocks: fsid + bytenr + CRC32C give near-certain
+//!   validation, and surviving leaf items (directory entries, inode
+//!   bodies, extent pointers) are emitted with logical+physical
+//!   provenance; JSONL via [`scan_to_jsonl`].
 //! * Lenient by default: corrupt structures yield `Err(FsError)` items
 //!   inside the walk stream; `MountOptions::strict` aborts at the first.
 
@@ -46,10 +51,14 @@ mod fs;
 mod index;
 mod ondisk;
 mod read;
+pub mod remnants;
 mod superblock;
 mod walk;
 
 pub use fs::{unique_inode, BtrfsFs, BtrfsParser};
+pub use remnants::{
+    scan_remnants, scan_to_jsonl, to_jsonl, BtrfsRemnant, RemnantPayload, RemnantStats,
+};
 
 #[cfg(test)]
 mod tests;

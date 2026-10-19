@@ -893,3 +893,29 @@ fn corrupt_root_nat_fails_gracefully() {
     // No live tree — but residue passes still emit what they find.
     assert!(entries.iter().all(|e| e.path != "/"));
 }
+
+#[test]
+fn hostile_segment_count_main_is_clamped() {
+    let mut v = img();
+    // Inflate segment_count (48) and segment_count_main (68) — internally
+    // consistent (meta_segs + main <= total), but the image only holds
+    // MAIN_SEGS segments. Without the mount clamp this allocates ~4G SIT
+    // slots. Primary SB must stay parseable (no fallback to backup).
+    w32(&mut v[0x400..], 48, u32::MAX - 8);
+    w32(&mut v[0x400..], 68, u32::MAX - 32);
+    let fs = F2fsParser
+        .mount(src(v))
+        .expect("clamped mount must succeed");
+    let meta = &fs.info().meta;
+    let overrun = meta
+        .get("sb_overruns_source")
+        .expect("overrun verdict missing");
+    assert!(overrun.contains("claimed"), "{overrun}");
+    // Walk must terminate.
+    let mut n = 0usize;
+    for r in fs.walk() {
+        let _ = r;
+        n += 1;
+    }
+    assert!(n > 0);
+}

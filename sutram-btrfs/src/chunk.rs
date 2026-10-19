@@ -44,6 +44,9 @@ impl ChunkEntry {
     /// RAID10 stripes rotate across stripe *groups* of `sub_stripes`
     /// mirrored copies — the primary copy of group `g` sits at index
     /// `g * sub_stripes`.
+    ///
+    /// `stripe_len == 0` is rejected by [`Self::striped`]: a corrupt
+    /// chunk item must not divide-by-zero the band arithmetic.
     pub(crate) fn stripe_map(&self, off: u64) -> (usize, u64) {
         if !self.striped() {
             return (0, off);

@@ -106,3 +106,11 @@ export interface CarveHit {
   len: number;
   kind: string;
 }
+
+export interface Health {
+  daemon: string;
+  addr: string;
+  sutramfs: string;
+  sutramfsd: string;
+  log: string[];
+}

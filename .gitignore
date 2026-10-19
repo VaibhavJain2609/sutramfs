@@ -12,3 +12,6 @@ differential/images/
 
 # OS junk
 .DS_Store
+
+# Tool dirs
+.serena/

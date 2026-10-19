@@ -173,6 +173,15 @@ fn smoke(tag: &str, img: &[u8], parser: &str, fs_marker: &str, file: &str, conte
         String::from_utf8_lossy(&cv.stderr)
     );
 
+    // journal — generic journal-entries stream; clean exit regardless
+    // of whether the fs has a log.
+    let jn = run(&["journal", &p]);
+    assert!(
+        jn.status.success(),
+        "{tag}: journal failed: {}",
+        String::from_utf8_lossy(&jn.stderr)
+    );
+
     // forced -t must reach the same parser.
     let f = ok(run(&["info", &p, "-t", parser]));
     assert!(f.contains("type:"), "{tag}: -t {parser} info:\n{f}");
@@ -334,4 +343,36 @@ fn android_super_image_layout() {
         "android failed: {e}\nstdout: {s}"
     );
     assert!(s.contains("system_a"), "android output: {s}");
+}
+
+// ---- remnants / journal commands -------------------------------------------
+
+/// `remnants` on a FAT image: no NTFS geometry → auto-detect falls back
+/// to the mount-based free-cluster dirent scan, emitting JSONL.
+#[test]
+fn fat_remnants_jsonl() {
+    use fat_img::*;
+    let mut img = build_fat32();
+    let (wd, wt) = (dos_date(2023, 7, 4), dos_time(9, 15, 0));
+    // Dead directory table in free cluster 30.
+    let t = clus_off(30);
+    dirent(&mut img, t, 0, b".          ", ATTR_DIR, 30, 0, false, wt, wd, 0, wt, wd, 0);
+    let u: Vec<u16> = "Very Old Archive.zip".encode_utf16().collect();
+    let sum = lfn_checksum(b"VERYOL~1ZIP");
+    lfn(&mut img, t, 1, 0x42, sum, &u[13..], false);
+    lfn(&mut img, t, 2, 0x01, sum, &u[..13], false);
+    dirent(&mut img, t, 3, b"VERYOL~1ZIP", ATTR_ARCHIVE, 31, 500, false, wt, wd, 0, wt, wd, 0);
+    let img = common::temp_image(&img, "fatrem");
+    let p = img.path().to_str().unwrap().to_string();
+
+    let out = ok(run(&["remnants", &p]));
+    assert!(
+        out.lines().all(|l| l.starts_with('{') && l.ends_with('}')),
+        "non-JSONL remnants output: {out}"
+    );
+    assert!(out.contains("Very Old Archive.zip"), "remnant missed: {out}");
+
+    // Forced -t fat reaches the same path.
+    let out = ok(run(&["remnants", &p, "-t", "fat"]));
+    assert!(out.contains("VERYOL~1"), "-t fat: {out}");
 }

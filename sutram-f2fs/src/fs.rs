@@ -67,8 +67,27 @@ pub struct F2fsFs {
 }
 
 impl F2fsFs {
-    pub(crate) fn mount(src: Arc<dyn ByteSource>, opts: MountOptions) -> Result<Self> {
-        let sb = SuperBlock::parse(src.as_ref())?;
+    pub fn mount(src: Arc<dyn ByteSource>, opts: MountOptions) -> Result<Self> {
+        let mut sb = SuperBlock::parse(src.as_ref())?;
+        // Hostile-geometry clamp: `segment_count_main` is u32 and only
+        // cross-checked against the *claimed* segment_count — a corrupt
+        // superblock can inflate it to billions, which `load_sit` would
+        // turn into a multi-GB `Vec` and a billion-iteration scan.
+        // Clamp to the segments physically present in the source; the
+        // claimed value is preserved in `claimed_main_segments` for
+        // the FsInfo overrun note.
+        let seg_bytes = sb.blks_per_seg.saturating_mul(sb.block_size);
+        let main_base = sb.blk_off(sb.main_blkaddr);
+        let fits = src
+            .len()
+            .saturating_sub(main_base)
+            / seg_bytes.max(1);
+        let claimed_main = sb.segment_count_main as u64;
+        if claimed_main > fits {
+            sb.segment_count_main = fits as u32;
+            sb.sb_overruns_source = true;
+        }
+        sb.claimed_main_segments = claimed_main;
         let ckpt = checkpoint::read_checkpoint(src.as_ref(), &sb)?;
         let mut fs = F2fsFs {
             src,
@@ -95,9 +114,22 @@ impl F2fsFs {
     fn load_sit(&mut self) -> Result<()> {
         let per_block = self.sb.block_size / 74;
         let t = self.tables();
+        // `segment_count_main` was clamped to the physical image at mount
+        // — the Vec is bounded. Read attempts are bounded by the *claimed*
+        // SIT block count capped at the blocks the source can hold past
+        // `sit_blkaddr` (+1 so a mid-SIT truncation still surfaces as an
+        // error rather than vanishing).
         let mut entries = Vec::with_capacity(self.sb.segment_count_main as usize);
         let mut first_err = None;
-        let n_blocks = self.sb.sit_block_count();
+        let sit_avail = self
+            .src
+            .len()
+            .saturating_sub(self.sb.blk_off(self.sb.sit_blkaddr))
+            / self.sb.block_size;
+        let claimed_blocks = self.sb.claimed_main_segments.div_ceil(per_block);
+        let n_blocks = self.sb.sit_block_count().max(1).max(
+            claimed_blocks.min(sit_avail + 1),
+        );
         for boff in 0..n_blocks {
             let blk = t.sit_blk(boff);
             let b = self
@@ -130,8 +162,10 @@ impl F2fsFs {
                         return Err(e);
                     }
                     first_err.get_or_insert(e);
-                    for _ in 0..per_block.min(self.sb.segment_count_main as u64 - boff * per_block)
-                    {
+                    for _ in 0..per_block.min(
+                        (self.sb.segment_count_main as u64)
+                            .saturating_sub(boff * per_block),
+                    ) {
                         entries.push(None);
                     }
                 }
@@ -141,8 +175,10 @@ impl F2fsFs {
                         return Err(e);
                     }
                     first_err.get_or_insert(e);
-                    for _ in 0..per_block.min(self.sb.segment_count_main as u64 - boff * per_block)
-                    {
+                    for _ in 0..per_block.min(
+                        (self.sb.segment_count_main as u64)
+                            .saturating_sub(boff * per_block),
+                    ) {
                         entries.push(None);
                     }
                 }
@@ -906,6 +942,17 @@ impl FileSystem for F2fsFs {
             "segment_count_main".into(),
             sb.segment_count_main.to_string(),
         );
+        if sb.sb_overruns_source {
+            meta.insert(
+                "sb_overruns_source".into(),
+                format!(
+                    "claimed {} main segments; {} fit in the {}-byte image",
+                    sb.claimed_main_segments,
+                    sb.segment_count_main,
+                    self.src.len()
+                ),
+            );
+        }
         meta.insert("section_count".into(), sb.section_count.to_string());
         meta.insert("node_ino".into(), sb.node_ino.to_string());
         meta.insert("meta_ino".into(), sb.meta_ino.to_string());

@@ -113,18 +113,18 @@ pub(crate) struct EntryLoc {
 
 /// A mounted BTRFS volume.
 pub struct BtrfsFs {
-    src: Arc<dyn ByteSource>,
-    sb: Superblock,
+    pub(crate) src: Arc<dyn ByteSource>,
+    pub(crate) sb: Superblock,
     /// The primary superblock was unusable; a mirror was mounted.
     used_mirror: bool,
     pub(crate) opts: MountOptions,
-    map: ChunkMap,
+    pub(crate) map: ChunkMap,
     /// Live trees (FS_TREE first, then subvolumes by objectid), then
     /// old-generation trees (newest first).
     trees: Vec<TreeIndex>,
     /// live tree index by objectid.
     live_tree_of: HashMap<u64, usize>,
-    extent_index: ExtentIndex,
+    pub(crate) extent_index: ExtentIndex,
     /// Free logical ranges from the free-space tree (when present).
     free_tree_ranges: Vec<(u64, u64)>,
     /// `(subvol, extent logical)` extents referenced by *live* trees.
@@ -146,7 +146,7 @@ pub struct BtrfsFs {
 }
 
 impl BtrfsFs {
-    pub(crate) fn mount(src: Arc<dyn ByteSource>, opts: MountOptions) -> Result<Self> {
+    pub fn mount(src: Arc<dyn ByteSource>, opts: MountOptions) -> Result<Self> {
         let (sb, used_mirror) = superblock::read_superblock(src.as_ref())?;
         let nodesize = sb.nodesize;
         let csum_type = sb.csum_type;

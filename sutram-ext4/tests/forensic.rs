@@ -1419,7 +1419,7 @@ fn inline_dir_xattr_spill_ranges() {
     img[o + 4] = 11; // name_len
     img[o + 5] = 7; // system index
     common::w16(&mut img, o + 6, 241); // value_offs (inode-relative)
-    common::w32(&mut img, o + 12, 20); // value_size
+    common::w32(&mut img, o + 12, 15); // value_size — 241+15 = inode end
     img[o + 20..o + 31].copy_from_slice(b"system.data");
     let entries: Vec<_> = Ext4Parser
         .mount(Arc::new(img) as Arc<dyn ByteSource>)
@@ -1457,10 +1457,11 @@ fn duplicate_dir_dirent_not_rewalked() {
     // A second dirent naming the same dir inode: the entry is emitted but
     // the directory is not re-queued or re-walked.
     let mut img = common::build_ext4();
-    // Root dir "x" entry at pos 304 has rec_len 720. Shrink to 300 and
-    // insert "subdir2" → ino 12 at pos 604 covering the block tail.
-    let x = common::dirent_off(40, 304);
-    common::w16(&mut img, x + 4, 300);
+    // Root dir "x" entry at pos 308 has rec_len 716 (to block end).
+    // Shrink to 296 and insert "subdir2" → ino 12 at pos 604 covering
+    // the block tail.
+    let x = common::dirent_off(40, 308);
+    common::w16(&mut img, x + 4, 296);
     common::put_dirent(&mut img, 40, 604, 12, (1024 - 604) as u16, b"subdir2", common::FT_DIR);
     let entries: Vec<_> = Ext4Parser
         .mount(Arc::new(img) as Arc<dyn ByteSource>)

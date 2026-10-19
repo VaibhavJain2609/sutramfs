@@ -914,7 +914,7 @@ fn logiter_decodes_rcrd_chkd_baad_and_skips_garbage() {
     w16(&mut bogus2, 0x18, 0xF000); // extent runs off the page
     let rcrd = lfs_page(
         b"RCRD",
-        &[(0x40, rec), (0x90, bogus1), (0x98, bogus2)],
+        &[(0x40, rec), (0x90, bogus1), (0xD8, bogus2)],
     );
     let baad = lfs_page(b"BAAD", &[]);
     let chkd = lfs_page(b"CHKD", &[(0x30, 0x4A00u64.to_le_bytes().to_vec())]);

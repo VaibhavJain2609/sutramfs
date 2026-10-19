@@ -133,7 +133,10 @@ impl ExtentReader {
             Prod::Inline { data, algo } => (data.clone(), *algo, 0u64),
             Prod::Blob { algo, ranges, skip } => {
                 let mut buf = Vec::with_capacity(
-                    ranges.iter().map(|(_, l)| *l).sum::<u64>().min(1 << 24) as usize,
+                    ranges
+                        .iter()
+                        .fold(0u64, |a, &(_, l)| a.saturating_add(l))
+                        .min(1 << 24) as usize,
                 );
                 for &(off, len) in ranges.iter() {
                     let part = self.src.read_slice(off, len as usize)?;
@@ -146,7 +149,7 @@ impl ExtentReader {
             }
             _ => return Ok(()),
         };
-        let want = (seg.len + skip).min(MAX_DECOMPRESSED) as usize;
+        let want = seg.len.saturating_add(skip).min(MAX_DECOMPRESSED) as usize;
         let out = if algo == compression::NONE {
             compressed
         } else {

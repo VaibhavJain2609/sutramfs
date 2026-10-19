@@ -260,6 +260,8 @@ fn test_sb() -> SuperBlock {
         feature: feature::SB_CHKSUM,
         version: "test".into(),
         crc_ok: true,
+        claimed_main_segments: 16,
+        sb_overruns_source: false,
     }
 }
 

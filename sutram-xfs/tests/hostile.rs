@@ -142,3 +142,27 @@ fn random_image_is_safe_in_strict_mode() {
         let _ = fs.walk().count();
     }
 }
+
+#[test]
+fn inflated_agcount_is_clamped_to_source() {
+    // A corrupt superblock can claim billions of AGs (dblocks/agcount are
+    // only cross-checked against *claimed* geometry). Without the mount
+    // clamp, scan_ags would loop for hours accumulating mount_errors.
+    let mut img = common::Img::new().finish();
+    // sb fields are big-endian: agcount @88, dblocks @8, agblocks @80.
+    // Keep (agcount-1)*agblocks < dblocks so the sb validator accepts.
+    img[8..16].copy_from_slice(&u64::MAX.to_be_bytes()); // dblocks
+    img[88..92].copy_from_slice(&0xFFFFu32.to_be_bytes()); // agcount ~65k
+    // Re-checksum so the sb verifies (has_crc mounts verify it).
+    img[224..228].fill(0);
+    let c = common::crc32c(0xFFFF_FFFF, 0, &img[..512]);
+    img[224..228].copy_from_slice(&(!c).to_le_bytes());
+    let fs = mount_lenient(img).expect("clamped mount must succeed");
+    let meta = &fs.info().meta;
+    assert!(
+        meta.contains_key("sb_overruns_source"),
+        "overrun verdict missing: {meta:?}"
+    );
+    // Walk must terminate.
+    let _ = fs.walk().count();
+}

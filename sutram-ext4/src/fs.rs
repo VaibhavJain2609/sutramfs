@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use sutram_fs::util;
@@ -75,6 +76,8 @@ pub struct Ext4Fs {
     ibm_cache: Mutex<HashMap<u32, Arc<Vec<u8>>>>,
     /// jbd2 superblock summary, when a journal inode exists and parses.
     pub(crate) journal: Option<JournalInfo>,
+    /// Inodes read so far whose `i_checksum` failed verification.
+    pub(crate) inode_csum_bad: std::sync::atomic::AtomicUsize,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -99,6 +102,7 @@ impl Ext4Fs {
             bbm_cache: Mutex::new(HashMap::new()),
             ibm_cache: Mutex::new(HashMap::new()),
             journal: None,
+            inode_csum_bad: std::sync::atomic::AtomicUsize::new(0),
         };
         fs.scan_live();
         fs.journal = fs.probe_journal();
@@ -137,8 +141,15 @@ impl Ext4Fs {
         if (raw.len() as u64) < need {
             return Err(FsError::truncated(off, need, raw.len() as u64));
         }
-        Inode::parse(&raw, ino, off)
-            .ok_or_else(|| FsError::corrupt(off, "inode shorter than minimum size"))
+        let mut inode = Inode::parse(&raw, ino, off)
+            .ok_or_else(|| FsError::corrupt(off, "inode shorter than minimum size"))?;
+        if let Some(seed) = self.sb.csum_seed() {
+            inode.csum_ok = crate::csum::inode_ok(seed, &inode.raw, ino);
+            if inode.csum_ok == Some(false) {
+                self.inode_csum_bad.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Ok(inode)
     }
 
     /// Read one filesystem block.
@@ -861,6 +872,17 @@ impl FileSystem for Ext4Fs {
         meta.insert("mkfs_time_raw".into(), sb.mkfs_time.to_string());
         meta.insert("last_orphan".into(), sb.last_orphan.to_string());
         meta.insert("journal_inode".into(), sb.journal_inum.to_string());
+        if let Some(ok) = sb.csum_ok {
+            meta.insert("sb_csum".into(), if ok { "ok" } else { "MISMATCH" }.into());
+        }
+        if sb.csum_seed().is_some() {
+            let bad = self.groups.iter().filter(|g| g.csum_ok == Some(false)).count();
+            meta.insert("gdt_csum_bad".into(), bad.to_string());
+            meta.insert(
+                "inode_csum_bad".into(),
+                self.inode_csum_bad.load(Ordering::Relaxed).to_string(),
+            );
+        }
         meta.insert(
             "backup_superblock_count".into(),
             sb.backup_sb_blocks().len().to_string(),
@@ -1247,6 +1269,7 @@ impl Iterator for BlockCarve {
                     offset: pos,
                     len: probe_len as u64,
                     kind,
+                    exact: false,
                     header,
                 }));
             }

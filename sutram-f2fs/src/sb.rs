@@ -93,6 +93,12 @@ pub(crate) struct SuperBlock {
     pub version: String,
     /// Set when the superblock CRC verified (`SB_CHKSUM` only).
     pub crc_ok: bool,
+    /// `segment_count_main` as read from disk — kept after the mount-time
+    /// clamp so `FsInfo` can report a `sb_overruns_source` verdict.
+    pub claimed_main_segments: u64,
+    /// `true` when the on-disk `segment_count_main` claimed more main-area
+    /// segments than the source can physically hold.
+    pub sb_overruns_source: bool,
 }
 
 impl SuperBlock {
@@ -308,6 +314,8 @@ impl SuperBlock {
             volume_name,
             extension_count,
             cp_payload,
+            claimed_main_segments: seg_main as u64,
+            sb_overruns_source: false,
             feature,
             version,
             crc_ok,

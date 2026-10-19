@@ -58,7 +58,7 @@ impl FsParser for ExFatParser {
 
 /// A mounted exFAT volume.
 pub struct ExFatFs {
-    src: Arc<dyn ByteSource>,
+    pub(crate) src: Arc<dyn ByteSource>,
     pub(crate) bs: BootSector,
     pub(crate) opts: MountOptions,
     /// Raw allocation-bitmap bytes: bit `c - 2` of the bitmap is cluster
@@ -78,7 +78,7 @@ pub struct ExFatFs {
 }
 
 impl ExFatFs {
-    pub(crate) fn mount(src: Arc<dyn ByteSource>, opts: MountOptions) -> Result<Self> {
+    pub fn mount(src: Arc<dyn ByteSource>, opts: MountOptions) -> Result<Self> {
         let bs = BootSector::parse(src.as_ref())?;
         if opts.strict && !bs.checksum_ok {
             return Err(FsError::corrupt(

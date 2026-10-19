@@ -15,6 +15,10 @@
 //!   are reported lost, yielding `Intact` / `PartiallyOverwritten` /
 //!   `Unrecoverable` / `Unknown` per entry with byte-exact
 //!   `allocated_ranges`.
+//! * **Remnant carving** — [`scan_remnants`] sweeps free clusters for
+//!   orphaned dirent sets (deleted directories' residue), verifying
+//!   LFN↔8.3 checksums and assessing data-chain recovery; JSONL via
+//!   [`scan_to_jsonl`].
 //! * **Provenance** — `FsEntry::disk_offset` is the dir-entry's absolute
 //!   offset; `allocated_ranges` are cluster byte extents; file slack is
 //!   reported via `slack_offset`/`slack_len` meta keys.
@@ -30,10 +34,12 @@
 mod boot;
 mod dirent;
 mod fs;
+pub mod remnants;
 mod walk;
 
 pub use boot::FatType;
 pub use fs::{FatFs, FatParser};
+pub use remnants::{scan_remnants, scan_to_jsonl, to_jsonl, FatRemnant, RemnantStats};
 
 #[cfg(test)]
 mod tests;

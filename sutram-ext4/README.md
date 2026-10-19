@@ -124,9 +124,12 @@ unreliable.
 
 ## Known limitations
 
-- **No checksum verification** — `metadata_csum`/`metadata_csum_seed`,
-  GDT, inode and journal crc32c checksums are reported as feature flags but
-  never verified (no crc32c dependency; intentional).
+- **Checksums verified** — `metadata_csum` crc32c is checked on the
+  superblock (`FsInfo.meta["sb_csum"]`), every group descriptor
+  (`gdt_csum_bad` count) and every inode read (`inode_csum_bad` count;
+  per-entry `meta["inode_csum"]="bad"`). Mismatches are tamper/torn-write
+  evidence — reported, never fatal. Journal block checksums
+  (`csum_v2`/`csum_v3`) are still not verified.
 - **jbd2 transaction replay is not implemented** — the journal is parsed
   as evidence (descriptor/commit/revoke blocks, per-tag journaled copies)
   but never applied to live filesystem state: a journaled inode table or

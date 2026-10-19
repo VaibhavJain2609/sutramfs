@@ -45,6 +45,11 @@ metadata survive wholesale.
   `recovery_note_*` meta keys name the live files that took the clusters.
 - **Orphan chains** — bitmap-allocated clusters claimed by no entry are
   emitted under `/$ORPHANED/chain_N` (`meta["orphan"]="true"`).
+- **Remnant carving** — `scan_remnants(&fs)` sweeps bitmap-free clusters
+  for orphaned entry sets (deleted directories' residue). Only sets whose
+  `SetChecksum` verifies — with in-use bits restored for deleted sets —
+  are emitted, so slack noise cannot produce false positives; each hit
+  gets the full recovery assessment; `scan_to_jsonl` emits JSONL.
 - **Slack** — per-file `slack_offset`/`slack_len`;
   `unallocated_ranges()` enumerates bitmap-free byte ranges for carving
   (`carve_region` signature-scans them via `sutram-magic`).

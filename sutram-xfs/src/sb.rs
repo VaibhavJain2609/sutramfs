@@ -164,13 +164,18 @@ impl Superblock {
     }
 
     /// Byte offset of the start of AG `agno`.
+    ///
+    /// Saturates on hostile geometry — `agno`/`agblocks`/`blocksize` are
+    /// all on-disk-derived and their product can exceed u64.
     pub fn ag_off(&self, agno: u32) -> u64 {
-        agno as u64 * self.agblocks as u64 * self.blocksize as u64
+        (agno as u64)
+            .saturating_mul(self.agblocks as u64)
+            .saturating_mul(self.blocksize as u64)
     }
 
-    /// Byte offset of fs block `fsb`.
+    /// Byte offset of fs block `fsb` (saturating — `fsb` is on-disk data).
     pub fn fsb_off(&self, fsb: u64) -> u64 {
-        fsb * self.blocksize as u64
+        fsb.saturating_mul(self.blocksize as u64)
     }
 
     /// AG number containing fs block `fsb`.
@@ -205,9 +210,10 @@ impl Superblock {
 
     /// Absolute byte offset of inode `ino`'s dinode record.
     pub fn ino_off(&self, ino: u64) -> u64 {
-        let base = self.ag_off(self.ino_agno(ino))
-            + self.ino_agbno(ino) as u64 * self.blocksize as u64;
-        base + self.ino_offset(ino) as u64 * self.inodesize as u64
+        let base = self.ag_off(self.ino_agno(ino)).saturating_add(
+            self.ino_agbno(ino) as u64 * self.blocksize as u64,
+        );
+        base.saturating_add(self.ino_offset(ino) as u64 * self.inodesize as u64)
     }
 
     /// True when `ino` decodes to a plausible location.
@@ -364,7 +370,6 @@ impl Superblock {
 
     /// Second-stage validation needing the actual source (bounds, CRC).
     fn validate(mut self, src: &dyn ByteSource) -> Result<Self> {
-        let fs_bytes = self.dblocks * self.blocksize as u64;
         if src.len() < self.blocksize as u64 {
             return Err(FsError::truncated(0, self.blocksize as u64, src.len()));
         }
@@ -394,7 +399,6 @@ impl Superblock {
             let stored = u32::from_le_bytes([buf[224], buf[225], buf[226], buf[227]]);
             self.crc_ok = crc::verify(&buf, 224, stored);
         }
-        let _ = fs_bytes;
         Ok(self)
     }
 

@@ -225,11 +225,11 @@ impl UsnIter {
         }
     }
 
-    /// Disk offset of a `$J` stream offset, via allocated regions.
-    fn disk_of(&self, logical: u64) -> Option<u64> {
+    fn disk_of_full(&self, start: u64, end: u64) -> Option<u64> {
         for &(lo, disk, len) in &self.regions {
-            if logical >= lo && logical < lo.saturating_add(len) {
-                return Some(disk + (logical - lo));
+            let hi = lo.saturating_add(len);
+            if start >= lo && end <= hi {
+                return Some(disk + (start - lo));
             }
         }
         None
@@ -250,7 +250,13 @@ impl Iterator for UsnIter {
                 self.pos += 8; // padding / sparse hole — skip
                 continue;
             }
-            match parse_usn(&self.buf, off, self.disk_of(off as u64)) {
+            let end = off as u64 + len as u64;
+            let disk = if !(USN_MIN..=USN_MAX).contains(&len) {
+                None
+            } else {
+                self.disk_of_full(off as u64, end)
+            };
+            match parse_usn(&self.buf, off, disk) {
                 Ok(rec) => {
                     self.pos += rec.record_len.max(8) as usize;
                     return Some(Ok(rec));
@@ -998,7 +1004,13 @@ impl LogIter {
                             self.pending.push_back(Ok(LogEvent::Record(rec)));
                             p += extent.max(8);
                         }
-                        None => p += 8,
+                        None => {
+                            p += if le::u64(&page, p).unwrap_or(0) != 0 {
+                                LOGREC_HDR
+                            } else {
+                                8
+                            };
+                        }
                     }
                 }
             }

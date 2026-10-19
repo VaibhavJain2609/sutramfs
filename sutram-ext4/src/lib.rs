@@ -34,12 +34,16 @@
 //! * Lenient by default: corruption yields `Err(FsError)` records inside
 //!   the walk stream; `MountOptions::strict` aborts on the first error.
 //!
-//! Checksums (`metadata_csum`, `metadata_csum_seed`, GDT/inode/journal
-//! crc32c) are **not verified** — they're reported as feature flags only;
-//! see README "Known limitations".
+//! * **Checksum verification** — `metadata_csum` crc32c is verified on
+//!   the superblock (`FsInfo.meta["sb_csum"]`), every group descriptor
+//!   (`gdt_csum_bad` count) and every inode read (`inode_csum_bad` count,
+//!   per-entry `meta["inode_csum"]="bad"`). Mismatches are tamper/torn-
+//!   write evidence — reported, never fatal. Journal `csum_v2/v3` block
+//!   checksums are still reported unverified (see README).
 
 #![forbid(unsafe_code)]
 
+mod csum;
 mod dirent;
 mod extent;
 mod fs;

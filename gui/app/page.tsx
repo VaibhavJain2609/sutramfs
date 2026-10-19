@@ -72,6 +72,7 @@ interface DeviceInfo {
   is_raw: boolean;
   readable: boolean;
   device: {
+    node: string;
     bus: string;
     size: number;
     internal: boolean;

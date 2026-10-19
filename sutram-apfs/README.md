@@ -73,6 +73,14 @@ publicly documented format (the *Apple File System Reference*).
 - **Free-space / carving map** — `unallocated_ranges()` reports every block
   not claimed by the live object graph. Superseded-generation objects are
   deliberately *not* claimed, so deleted data is reachable in the free map.
+- **Remnant carving** — `scan_remnants` / `scan_to_jsonl` sweep every
+  container block, Fletcher-64-verify each `obj_hdr_t`, and emit valid
+  objects *not* in the live graph: superseded COW versions, freed
+  omap/B-tree nodes, stale `nx_superblock_t` copies, and orphaned
+  `FSTREE` leaf blocks still carrying deleted jrec records. Each line
+  reports `oid`, `xid`, type/subtype, storage class, and absolute disk
+  offset; `post_checkpoint` flags objects written after the mounted
+  checkpoint.
   Spaceman counters (`sm_dev_free_count`, chunk/CIB geometry) are parsed
   into `FsInfo`.
 - **Encryption awareness without decryption** — `fs_flags` lacking

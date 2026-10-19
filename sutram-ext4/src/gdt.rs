@@ -33,6 +33,9 @@ pub(crate) struct GroupDesc {
     pub itable_unused: u32,
     /// Absolute byte offset of this descriptor (provenance).
     pub disk_offset: u64,
+    /// `bg_checksum` verification (`None` when the filesystem has no
+    /// `metadata_csum`, or the field was never written).
+    pub csum_ok: Option<bool>,
 }
 
 impl GroupDesc {
@@ -56,6 +59,7 @@ impl GroupDesc {
             flags: get16(0x12) as u16,
             itable_unused: get16(0x1C),
             disk_offset,
+            csum_ok: None,
         };
         if has_64bit {
             d.block_bitmap |= get32(0x20) << 32;
@@ -82,11 +86,17 @@ pub(crate) fn read_gdt(src: &dyn ByteSource, sb: &Superblock) -> Result<Vec<Grou
     if (raw.len() as u64) < total {
         return Err(FsError::truncated(off, total, raw.len() as u64));
     }
+    let seed = sb.csum_seed();
     let mut out = Vec::with_capacity(sb.groups_count as usize);
     for g in 0..sb.groups_count {
         let rel = g as usize * desc as usize;
         match GroupDesc::parse(&raw, rel, has_64bit, off + rel as u64) {
-            Some(d) => out.push(d),
+            Some(mut d) => {
+                if let Some(s) = seed {
+                    d.csum_ok = crate::csum::gdt_ok(s, g, &raw[rel..rel + desc as usize], sb.desc_size);
+                }
+                out.push(d);
+            }
             None => {
                 return Err(FsError::corrupt(
                     off + rel as u64,

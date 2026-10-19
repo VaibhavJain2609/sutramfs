@@ -85,7 +85,12 @@ pub(crate) struct BootSector {
     /// Byte offset of cluster 2 (first data cluster).
     pub data_offset: u64,
     /// Data cluster count (drives the FAT12/16/32 classification).
+    /// Clamped to what the source actually holds when the BPB claims
+    /// more sectors — see `bpb_overruns_source`.
     pub count_of_clusters: u64,
+    /// True when `total_sectors` exceeds the source's sector count:
+    /// truncated image or corrupt BPB.
+    pub bpb_overruns_source: bool,
     /// Bytes per cluster.
     pub cluster_size: u64,
     /// Volume serial (if the extended BPB is signed).
@@ -154,11 +159,19 @@ impl BootSector {
                 ),
             ));
         }
-        let data_sectors = total_sectors - first_data_sector;
-        let count_of_clusters = data_sectors / spc;
-        let fat_type = if count_of_clusters < 4085 {
+        // FAT12/16/32 classification uses the *claimed* geometry (the
+        // on-disk format the BPB describes), but the iterable cluster
+        // count is clamped to what the source actually holds — a corrupt
+        // or truncated BPB must not spin cluster scans into the billions.
+        let claimed_clusters = (total_sectors - first_data_sector) / spc;
+        let src_sectors = src.len() / bps;
+        let bpb_overruns_source = total_sectors > src_sectors;
+        let avail_sectors = src_sectors
+            .saturating_sub(first_data_sector.min(src_sectors));
+        let count_of_clusters = claimed_clusters.min(avail_sectors / spc);
+        let fat_type = if claimed_clusters < 4085 {
             FatType::Fat12
-        } else if count_of_clusters < 65525 {
+        } else if claimed_clusters < 65525 {
             FatType::Fat16
         } else {
             FatType::Fat32
@@ -200,6 +213,7 @@ impl BootSector {
             root_dir_size: root_dir_sectors * bps,
             data_offset: first_data_sector * bps,
             count_of_clusters,
+            bpb_overruns_source,
             cluster_size: bps * spc,
             volume_id,
             volume_label,

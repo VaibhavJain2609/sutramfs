@@ -24,6 +24,10 @@
 //! * Snapshots: `mount_snapshot` bounds omap lookups to the snapshot's xid.
 //! * Encryption is detected and reported (`encrypted` / `extent_encrypted`
 //!   metadata) but never decrypted.
+//! * **Remnant carving** — [`scan_remnants`] sweeps every container block,
+//!   Fletcher-64-verifies each object header, and emits valid objects
+//!   outside the live graph: superseded COW versions, freed omap/B-tree
+//!   nodes, stale `nx_superblock_t` copies. JSONL via [`scan_to_jsonl`].
 //! * Lenient by default: corruption surfaces as `Err` items inside the
 //!   walk stream rather than aborting the mount.
 //!
@@ -37,10 +41,14 @@ mod jrec;
 mod nx;
 mod object;
 mod omap;
+pub mod remnants;
 mod spaceman;
 mod walk;
 
 pub use fs::{ApfsFs, ApfsParser, SnapshotInfo, VolumeInfo};
+pub use remnants::{
+    scan_remnants, scan_to_jsonl, ApfsRemnant, RemnantStats,
+};
 
 #[cfg(test)]
 mod tests;

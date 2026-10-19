@@ -71,6 +71,10 @@ pub(crate) struct Inode {
     pub crtime: Option<(u32, u32)>,
     /// The full raw inode bytes.
     pub raw: Vec<u8>,
+    /// `i_checksum` verification, set by [`crate::fs::Ext4Fs::read_inode`]
+    /// — `None` without `metadata_csum` or when the field was never
+    /// written (all zero).
+    pub csum_ok: Option<bool>,
 }
 
 impl Inode {
@@ -139,6 +143,7 @@ impl Inode {
             mtime_extra: ext_u32(0x88),
             crtime,
             raw: raw.to_vec(),
+            csum_ok: None,
         })
     }
 
@@ -293,12 +298,12 @@ pub(crate) fn ext4_ts(sec: u32, extra: u32, enc: &'static str) -> FsTimestamp {
 fn xattr_prefix(index: u8) -> &'static str {
     match index {
         1 => "user.",
-        2 => "system.posix_acl_access",
-        3 => "system.posix_acl_default",
+        2 => "system.posix_acl_access.",
+        3 => "system.posix_acl_default.",
         4 => "trusted.",
         6 => "security.",
         7 => "system.",
-        8 => "system.richacl",
+        8 => "system.richacl.",
         _ => "",
     }
 }

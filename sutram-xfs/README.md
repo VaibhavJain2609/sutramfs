@@ -27,7 +27,7 @@ rejected.
 | xattrs | local fork + attr leaf (`XARM` remote values fetched, bounded) |
 | Free space | `bnobt` walk → `unallocated_ranges()` (carving ground) |
 | Deleted files | free-inode residue scan, stale dirent recovery from freed runs, `agi_unlinked` chains, orphan scan (`include_orphans`) |
-| Journal | **flagged** in `FsInfo.meta["log"]` (internal fsblock, observed magic); replay not implemented |
+| Journal | internal log parsed into xlog records (`journal_events()`): cycle/lsn/tail_lsn, ophdr transaction items (`XFS_LI_*` decoding), v2 crc32c verification; surfaced as `/$XFSLOG/` pseudo-entries via `journal_entries()`; replay not implemented |
 
 ## Recovery semantics
 
@@ -97,9 +97,14 @@ a two-level inobt walk (node → leaf pointer-area layout).
 
 ## Known limitations
 
-* **Journal replay is not implemented.** The log's location, extent and
-  observed record magic are reported (`FsInfo.meta["log"]`) but dirty
-  metadata transactions are not replayed — a documented TODO.
+* **Journal replay is not implemented.** The internal log is parsed into
+  `xlog_rec_header` records — cycle/lsn/tail_lsn, transaction ophdrs,
+  `XFS_LI_*` item magics and v2 crc32c verification are exposed via
+  `XfsFs::journal_events()` and `FileSystem::journal_entries()`
+  (`/$XFSLOG/rec_NNNNN` pseudo-files, raw bytes readable) — but dirty
+  transactions are evidence only, never replayed. A record that
+  straddles the circular log's wrap point is emitted header-only.
+  External logs (`logstart=0`) are flagged, not read.
 * Directory leaf/node/freeindex index blocks are skipped in favour of
   scanning data blocks directly — same content, plus residue.
 * cntbt is not walked (bnobt alone carries the free-space map);

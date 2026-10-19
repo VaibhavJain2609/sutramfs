@@ -52,7 +52,8 @@ export const api = {
       `/api/hash?handle=${encodeURIComponent(handle)}&path=${encodeURIComponent(path)}`,
     ).then(jsonOrThrow),
 
-  health: () => fetch("/api/health").then(jsonOrThrow),
+  health: (): Promise<import("./types").Health> =>
+    fetch("/api/health").then(jsonOrThrow),
 };
 
 export interface WalkCallbacks {

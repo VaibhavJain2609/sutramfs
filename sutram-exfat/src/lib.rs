@@ -24,6 +24,10 @@
 //!   `Unknown`, with `allocated_ranges` narrowed to surviving extents.
 //! * **Orphan chains** — bitmap-allocated clusters no entry claims are
 //!   emitted under `/$ORPHANED/chain_N`.
+//! * **Remnant carving** — [`scan_remnants`] sweeps unallocated clusters
+//!   for deleted entry sets, emitting only checksum-verified hits
+//!   (`SetChecksum` re-summed with in-use bits restored); JSONL via
+//!   [`scan_to_jsonl`].
 //! * **Provenance** — `disk_offset` is the primary entry's absolute offset;
 //!   `allocated_ranges` are cluster byte extents; file slack is reported
 //!   via `slack_offset`/`slack_len`.
@@ -41,9 +45,11 @@
 mod boot;
 mod dirent;
 mod fs;
+pub mod remnants;
 mod walk;
 
 pub use fs::{ExFatFs, ExFatParser};
+pub use remnants::{scan_remnants, scan_to_jsonl, to_jsonl, ExFatRemnant, RemnantStats};
 
 #[cfg(test)]
 mod tests;

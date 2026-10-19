@@ -256,7 +256,12 @@ impl SutramFs for SutramFsService {
                         }
                         convert::entry_to_proto(&e)
                     }
-                    Err(err) => convert::error_to_proto(&err),
+                    Err(err) => {
+                        if !req.path_prefix.is_empty() {
+                            continue;
+                        }
+                        convert::error_to_proto(&err)
+                    }
                 };
                 emitted += 1;
                 if tx.blocking_send(Ok(proto)).is_err() {
@@ -274,6 +279,12 @@ impl SutramFs for SutramFsService {
 
     type ReadStream =
         Pin<Box<dyn Stream<Item = Result<pb::ReadChunk, Status>> + Send + 'static>>;
+    type ReadRawStream =
+        Pin<Box<dyn Stream<Item = Result<pb::ReadChunk, Status>> + Send + 'static>>;
+    type CarveStream =
+        Pin<Box<dyn Stream<Item = Result<pb::CarveHitProto, Status>> + Send + 'static>>;
+    type JournalStream =
+        Pin<Box<dyn Stream<Item = Result<pb::FsEntryProto, Status>> + Send + 'static>>;
 
     async fn read(
         &self,
@@ -371,6 +382,148 @@ impl SutramFs for SutramFsService {
             }));
         });
         let mut resp = Response::new(Box::pin(ReceiverStream::new(rx)) as Self::ReadStream);
+        attach_meta(&mut resp, &meta);
+        Ok(resp)
+    }
+
+    async fn read_raw(
+        &self,
+        request: Request<pb::ReadRawRequest>,
+    ) -> Result<Response<Self::ReadRawStream>, Status> {
+        let meta = extract_meta(request.metadata());
+        let req = request.into_inner();
+        let mount = self
+            .lookup(&req.handle_id)
+            .ok_or_else(|| convert::unknown_handle(&req.handle_id))?;
+        let src = mount.fs.source();
+        let chunk = if req.chunk_size == 0 {
+            DEFAULT_READ_CHUNK
+        } else {
+            (req.chunk_size as usize).clamp(1, MAX_READ_CHUNK)
+        };
+        let (tx, rx) = mpsc::channel(READ_CHANNEL);
+        tokio::task::spawn_blocking(move || {
+            let start = req.offset;
+            let total = src.len().saturating_sub(start);
+            let remaining = if req.len == 0 { total } else { req.len.min(total) };
+            let mut buf = vec![0u8; chunk];
+            let mut sent = 0u64;
+            while sent < remaining {
+                let room = (remaining - sent).min(chunk as u64) as usize;
+                if room == 0 {
+                    break;
+                }
+                match src.read_at(start + sent, &mut buf[..room]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let off = start + sent;
+                        sent += n as u64;
+                        let last = sent >= remaining;
+                        if tx
+                            .blocking_send(Ok(pb::ReadChunk {
+                                offset: off,
+                                data: buf[..n].to_vec(),
+                                eof: last,
+                            }))
+                            .is_err()
+                        {
+                            return;
+                        }
+                        if last {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.blocking_send(Err(Status::internal(format!(
+                            "raw read failed: {e}"
+                        ))));
+                        return;
+                    }
+                }
+            }
+            let _ = tx.blocking_send(Ok(pb::ReadChunk {
+                offset: start + sent,
+                data: Vec::new(),
+                eof: true,
+            }));
+        });
+        let mut resp = Response::new(Box::pin(ReceiverStream::new(rx)) as Self::ReadRawStream);
+        attach_meta(&mut resp, &meta);
+        Ok(resp)
+    }
+
+    async fn carve(
+        &self,
+        request: Request<pb::CarveRequest>,
+    ) -> Result<Response<Self::CarveStream>, Status> {
+        let meta = extract_meta(request.metadata());
+        let req = request.into_inner();
+        let mount = self
+            .lookup(&req.handle_id)
+            .ok_or_else(|| convert::unknown_handle(&req.handle_id))?;
+        let align = if req.align == 0 { 512 } else { req.align };
+        let (tx, rx) = mpsc::channel(READ_CHANNEL);
+        tokio::task::spawn_blocking(move || {
+            let ranges: Vec<(u64, u64)> = match req.region.as_str() {
+                "whole" | "" => vec![(0, 0)],
+                "range" => vec![(req.offset, req.length)],
+                _ => mount.fs.unallocated_ranges(),
+            };
+            for (off, len) in ranges {
+                let opts = sutram_fs::CarveOptions::region(off, len, align);
+                let iter = match mount.fs.carve(&opts) {
+                    Ok(it) => it,
+                    Err(e) => {
+                        let _ = tx.blocking_send(Err(convert::status_err(&e)));
+                        return;
+                    }
+                };
+                for item in iter {
+                    match item {
+                        Ok(hit) => {
+                            if tx
+                                .blocking_send(Ok(convert::carve_hit_to_proto(&hit)))
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                        Err(e) => {
+                            if tx.blocking_send(Err(convert::status_err(&e))).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let mut resp = Response::new(Box::pin(ReceiverStream::new(rx)) as Self::CarveStream);
+        attach_meta(&mut resp, &meta);
+        Ok(resp)
+    }
+
+    async fn journal(
+        &self,
+        request: Request<pb::HandleRequest>,
+    ) -> Result<Response<Self::JournalStream>, Status> {
+        let meta = extract_meta(request.metadata());
+        let id = request.into_inner().id;
+        let mount = self
+            .lookup(&id)
+            .ok_or_else(|| convert::unknown_handle(&id))?;
+        let (tx, rx) = mpsc::channel(WALK_CHANNEL);
+        tokio::task::spawn_blocking(move || {
+            for item in mount.fs.journal_entries() {
+                let proto = match item {
+                    Ok(e) => convert::entry_to_proto(&e),
+                    Err(err) => convert::error_to_proto(&err),
+                };
+                if tx.blocking_send(Ok(proto)).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut resp = Response::new(Box::pin(ReceiverStream::new(rx)) as Self::JournalStream);
         attach_meta(&mut resp, &meta);
         Ok(resp)
     }

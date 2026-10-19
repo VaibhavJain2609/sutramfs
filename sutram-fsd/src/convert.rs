@@ -11,6 +11,7 @@ use sutram_fs::{
     DetectConfidence, EntryKind, FsEntry, FsEntryStatus, FsError, FsInfo, FsTimestamp,
     RecoveryState, Severity, Timestamps,
 };
+use sutram_magic::carve_spec;
 use tonic::Status;
 
 use crate::pb;
@@ -129,6 +130,18 @@ pub fn error_to_proto(err: &FsError) -> pb::FsEntryProto {
     pb::FsEntryProto {
         error: err.to_string(),
         ..Default::default()
+    }
+}
+
+/// `CarveHit` → `CarveHitProto`.
+pub fn carve_hit_to_proto(hit: &sutram_fs::CarveHit) -> pb::CarveHitProto {
+    pb::CarveHitProto {
+        offset: hit.offset,
+        len: hit.len,
+        kind: hit.kind.name().to_string(),
+        ext: carve_spec(hit.kind).ext.to_string(),
+        exact: hit.exact,
+        header: hit.header.clone(),
     }
 }
 

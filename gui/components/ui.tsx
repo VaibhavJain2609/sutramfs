@@ -16,11 +16,11 @@ export function Panel({
 }) {
   return (
     <section
-      className={`panel-print rounded-lg border border-[var(--color-edge)] bg-[var(--color-panel)] shadow-[0_1px_2px_rgba(0,0,0,0.3)] ${className}`}
+      className={`rounded-lg border border-[var(--color-edge)] bg-[var(--color-panel)] shadow-sm ${className}`}
     >
       {title && (
         <header className="flex items-center justify-between border-b border-[var(--color-edge)] px-3.5 py-2">
-          <h2 className="text-[var(--color-dim)] uppercase tracking-[0.08em] text-[10.5px] font-semibold">
+          <h2 className="text-[var(--color-dim)] text-[10.5px] font-semibold uppercase tracking-[0.08em]">
             {title}
           </h2>
           {right}
@@ -40,13 +40,14 @@ export function Badge({
   color?: string;
   className?: string;
 }) {
+  const c = color ?? "var(--color-edge2)";
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium leading-none border ${className}`}
+      className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[10.5px] font-medium leading-none ${className}`}
       style={{
         color: color ?? "var(--color-dim)",
-        borderColor: `color-mix(in srgb, ${color ?? "var(--color-edge2)"} 60%, transparent)`,
-        background: `color-mix(in srgb, ${color ?? "var(--color-edge2)"} 12%, transparent)`,
+        borderColor: `color-mix(in srgb, ${c} 60%, transparent)`,
+        background: `color-mix(in srgb, ${c} 12%, transparent)`,
       }}
     >
       {children}
@@ -55,14 +56,18 @@ export function Badge({
 }
 
 const btnBase =
-  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed select-none";
+  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px] font-medium transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/40 disabled:opacity-40 disabled:cursor-not-allowed";
 
-export const btn = `${btnBase} border border-[var(--color-edge)] bg-[var(--color-panel2)] text-[var(--color-fg)] hover:bg-[var(--color-panel3)] hover:border-[var(--color-edge2)]`;
-export const btnPrimary = `${btnBase} border border-[var(--color-accent)]/60 bg-[var(--color-accent)]/15 text-[var(--color-accent)] hover:bg-[var(--color-accent)]/25`;
-export const btnDanger = `${btnBase} border border-[var(--color-deleted)]/50 bg-[var(--color-deleted)]/10 text-[var(--color-deleted)] hover:bg-[var(--color-deleted)]/20`;
-export const btnGhost = `${btnBase} text-[var(--color-dim)] hover:text-[var(--color-fg)] hover:bg-[var(--color-panel3)]`;
+export const btn =
+  `${btnBase} border border-[var(--color-edge)] bg-[var(--color-panel2)] text-[var(--color-fg)] hover:bg-[var(--color-panel3)] hover:border-[var(--color-edge2)] cursor-pointer`;
+export const btnPrimary =
+  `${btnBase} border border-[var(--color-accent)]/60 bg-[var(--color-accent)]/15 text-[var(--color-accent)] hover:bg-[var(--color-accent)]/25 cursor-pointer`;
+export const btnDanger =
+  `${btnBase} border border-[var(--color-deleted)]/50 bg-[var(--color-deleted)]/10 text-[var(--color-deleted)] hover:bg-[var(--color-deleted)]/20 cursor-pointer`;
+export const btnGhost =
+  `${btnBase} text-[var(--color-dim)] hover:text-[var(--color-fg)] hover:bg-[var(--color-panel3)] cursor-pointer`;
 export const iconBtn =
-  "inline-flex items-center justify-center rounded-md p-1.5 text-[var(--color-dim)] hover:text-[var(--color-fg)] hover:bg-[var(--color-panel3)] cursor-pointer transition-colors";
+  "inline-flex items-center justify-center rounded-md p-1.5 text-[var(--color-dim)] hover:text-[var(--color-fg)] hover:bg-[var(--color-panel3)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]/40";
 
 export function Button({
   icon,
@@ -79,9 +84,9 @@ export function Button({
       ? btnPrimary
       : variant === "danger"
         ? btnDanger
-        : variant === "ghost"
-          ? btnGhost
-          : btn;
+      : variant === "ghost"
+        ? btnGhost
+      : btn;
   return (
     <button className={`${cls} ${className}`} {...rest}>
       {icon && <Icon name={icon} size={13} />}
@@ -91,10 +96,10 @@ export function Button({
 }
 
 export const input =
-  "w-full rounded-md border border-[var(--color-edge)] bg-[var(--color-bg)] px-2.5 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--color-accent)] placeholder:text-[var(--color-faint)]";
+  "w-full rounded-md border border-[var(--color-edge)] bg-[var(--color-bg)] px-2.5 py-1.5 text-[12.5px] text-[var(--color-fg)] outline-none transition-colors placeholder:text-[var(--color-faint)] focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/30";
 
 export const select =
-  "rounded-md border border-[var(--color-edge)] bg-[var(--color-panel2)] px-2 py-1.5 text-[12px] outline-none transition-colors focus:border-[var(--color-accent)] cursor-pointer";
+  "rounded-md border border-[var(--color-edge)] bg-[var(--color-panel2)] px-2 py-1.5 text-[12px] text-[var(--color-fg)] outline-none transition-colors focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/30 cursor-pointer";
 
 export function Toggle({
   checked,
@@ -210,7 +215,7 @@ export function Err({ msg }: { msg: string | null }) {
 
 export function Kbd({ children }: { children: React.ReactNode }) {
   return (
-    <kbd className="rounded border border-[var(--color-edge2)] bg-[var(--color-panel3)] px-1 py-0.5 text-[10px] text-[var(--color-dim)]">
+    <kbd className="rounded-sm border border-[var(--color-edge2)] bg-[var(--color-panel3)] px-1 py-0.5 text-[10px] text-[var(--color-dim)]">
       {children}
     </kbd>
   );

@@ -16,14 +16,16 @@ use crate::btree::{self, read_leaf, TreeKind, BNOBT, FINOBT, INOBT};
 use crate::dir::{self, DirBlock, RawDirent, DIR_LEAF_OFFSET};
 use crate::extent::{collect_extents, Extent};
 use crate::inode::{Inode, FMT_BTREE, FMT_DEV, FMT_EXTENTS, FMT_LOCAL};
+use crate::journal;
 use crate::sb::{Agf, Agi, Superblock};
 
 /// Cap on directory blocks scanned for one directory (anti-runaway).
 const MAX_DIR_BLOCKS: usize = 1 << 17;
 /// 'XSLM' — v5 remote symlink block magic.
 const SYMLINK_MAGIC: u32 = 0x5853_4C4D;
-/// 'XLOG' record magic — first word of a log record header.
-const LOG_REC_MAGIC: u32 = 0xFEED_BABE;
+/// 'XLOG' record magic — first word of a log record header
+/// (XLOG_HEADER_MAGIC_NUM).
+const LOG_REC_MAGIC: u32 = crate::journal::XLOG_MAGIC;
 
 /// Per-AG state gathered at mount.
 #[derive(Debug, Default)]
@@ -86,6 +88,9 @@ pub struct XfsFs {
     sparse_map: HashMap<u64, u64>,
     /// Errors collected during mount (emitted as walk records).
     pub(crate) mount_errors: Vec<FsError>,
+    /// AG scan bound after clamping the claimed `sb.agcount` to what the
+    /// source physically holds (`agcount` is a hostile-controlled field).
+    agcount_effective: u32,
     /// Filesystem label/uuid info cached for `info()`.
     info: FsInfo,
 }
@@ -97,15 +102,28 @@ impl XfsFs {
         if opts.strict && sb.crc_ok == Some(false) {
             return Err(FsError::corrupt(0, "superblock CRC mismatch"));
         }
+        // Hostile-geometry clamp: `sb.agcount` is derived from the
+        // *claimed* `dblocks`, which a corrupt superblock can inflate to
+        // u64::MAX. Iterating that many AGs would loop billions of
+        // failed reads and pile up `mount_errors` → OOM. Bound the
+        // scan to AGs that physically fit in the source.
+        let ags_fit = if sb.agblocks == 0 {
+            0
+        } else {
+            (src.len() / sb.blocksize as u64 / sb.agblocks as u64)
+                .min(sb.agcount as u64)
+        };
+        let effective_agcount = ags_fit as u32;
         let mut fs = XfsFs {
             src,
             opts: opts.clone(),
             info: FsInfo::default(),
-            ags: Vec::with_capacity(sb.agcount as usize),
+            ags: Vec::with_capacity(effective_agcount as usize),
             live_extents: Vec::new(),
             live_inos: HashSet::new(),
             sparse_map: HashMap::new(),
             mount_errors: Vec::new(),
+            agcount_effective: effective_agcount,
             sb,
         };
         fs.scan_ags();
@@ -114,11 +132,25 @@ impl XfsFs {
         Ok(fs)
     }
 
+    /// Stream xlog records from the internal log (`$LogFile`-equivalent
+    /// forensics). Empty when `sb.logstart == 0` (external/no log).
+    /// Parsed, never replayed.
+    pub fn journal_events(
+        &self,
+    ) -> Box<dyn Iterator<Item = Result<journal::LogRecord>> + Send + '_> {
+        if self.sb.logstart == 0 || self.sb.logblocks == 0 {
+            return Box::new(std::iter::empty());
+        }
+        let off = self.sb.fsb_off(self.sb.logstart);
+        let len = self.sb.logblocks as u64 * self.sb.blocksize as u64;
+        Box::new(journal::scan_log(self.src.as_ref(), off, len, &self.sb.uuid).into_iter())
+    }
+
     /// Parse every AG's AGF/AGI, walk bnobt + inobt (+finobt) leaves.
     /// Errors are collected per-AG in lenient mode so one corrupt AG can
     /// never hide the rest of the filesystem.
     fn scan_ags(&mut self) {
-        for agno in 0..self.sb.agcount {
+        for agno in 0..self.agcount_effective {
             let mut ag = AgState::default();
             let base = self.sb.ag_off(agno);
             let sect = self.sb.sectsize as usize;
@@ -768,6 +800,17 @@ impl XfsFs {
         let mut meta = HashMap::new();
         meta.insert("version".into(), sb.version.to_string());
         meta.insert("agcount".into(), sb.agcount.to_string());
+        if self.agcount_effective != sb.agcount {
+            meta.insert(
+                "sb_overruns_source".into(),
+                format!(
+                    "claimed {} AGs; {} fit in the {}-byte image",
+                    sb.agcount,
+                    self.agcount_effective,
+                    self.src.len()
+                ),
+            );
+        }
         meta.insert("agblocks".into(), sb.agblocks.to_string());
         meta.insert("sectsize".into(), sb.sectsize.to_string());
         meta.insert("inodesize".into(), sb.inodesize.to_string());
@@ -820,7 +863,7 @@ impl XfsFs {
         if let Some(ok) = sb.crc_ok {
             meta.insert("sb_crc_ok".into(), ok.to_string());
         }
-        // Journal presence — replay is a documented TODO.
+        // Journal presence + parse summary — replay is a documented TODO.
         if sb.logstart != 0 {
             let off = sb.fsb_off(sb.logstart);
             let magic = self
@@ -836,10 +879,35 @@ impl XfsFs {
             meta.insert(
                 "log".into(),
                 format!(
-                    "internal log at fsblock {:#x} ({} blocks); {}; journal replay not implemented",
+                    "internal log at fsblock {:#x} ({} blocks); {}; parsed via journal_events(), replay not implemented",
                     sb.logstart, sb.logblocks, observed
                 ),
             );
+            let (mut recs, mut ops, mut crc_ok_n, mut crc_bad_n, mut errs) =
+                (0u64, 0u64, 0u64, 0u64, 0u64);
+            for item in self.journal_events() {
+                match item {
+                    Ok(r) => {
+                        recs += 1;
+                        ops += r.ops.len() as u64;
+                        match r.crc_ok {
+                            Some(true) => crc_ok_n += 1,
+                            Some(false) => crc_bad_n += 1,
+                            None => {}
+                        }
+                    }
+                    Err(_) => errs += 1,
+                }
+            }
+            meta.insert("xlog_records".into(), recs.to_string());
+            meta.insert("xlog_ops".into(), ops.to_string());
+            if crc_ok_n + crc_bad_n > 0 {
+                meta.insert("xlog_crc_ok".into(), crc_ok_n.to_string());
+                meta.insert("xlog_crc_bad".into(), crc_bad_n.to_string());
+            }
+            if errs > 0 {
+                meta.insert("xlog_errors".into(), errs.to_string());
+            }
         } else {
             meta.insert("log".into(), "external or none (logstart=0)".into());
         }
@@ -1050,6 +1118,75 @@ impl FileSystem for XfsFs {
 
     fn source(&self) -> Arc<dyn ByteSource> {
         self.src.clone()
+    }
+
+    /// Log-record pseudo-entries under `/$XFSLOG/`: each record's raw
+    /// on-disk bytes (header + payload) are readable via `read_file`
+    /// through `allocated_ranges`.
+    fn journal_entries(&self) -> Box<dyn Iterator<Item = Result<FsEntry>> + Send + '_> {
+        Box::new(self.journal_events().enumerate().map(|(i, item)| {
+            item.map(|rec| {
+                let mut meta = HashMap::new();
+                meta.insert("xlog".into(), "record".into());
+                meta.insert("xlog_cycle".into(), rec.cycle.to_string());
+                meta.insert("xlog_version".into(), rec.version.to_string());
+                meta.insert("xlog_lsn".into(), format!("{:#x}", rec.lsn));
+                meta.insert("xlog_tail_lsn".into(), format!("{:#x}", rec.tail_lsn));
+                meta.insert("xlog_len".into(), rec.len.to_string());
+                meta.insert("xlog_ops".into(), rec.num_logops.to_string());
+                meta.insert("xlog_prev_block".into(), rec.prev_block.to_string());
+                if let Some(ok) = rec.crc_ok {
+                    meta.insert(
+                        "xlog_crc".into(),
+                        if ok { "ok" } else { "MISMATCH" }.into(),
+                    );
+                }
+                let mut commits = 0u32;
+                let mut unmounts = 0u32;
+                for op in &rec.ops {
+                    if op.flags & 0x02 != 0 {
+                        commits += 1;
+                    }
+                    if op.flags & 0x20 != 0 {
+                        unmounts += 1;
+                    }
+                }
+                if commits > 0 {
+                    meta.insert("xlog_commits".into(), commits.to_string());
+                }
+                if unmounts > 0 {
+                    meta.insert("xlog_unmount".into(), "true".into());
+                }
+                let items: Vec<&str> = rec
+                    .ops
+                    .iter()
+                    .filter_map(|o| o.item_name())
+                    .collect();
+                if !items.is_empty() {
+                    meta.insert("xlog_items".into(), items.join(","));
+                }
+                let data_end = if rec.data_off > 0 {
+                    rec.data_off + rec.len as u64
+                } else {
+                    rec.disk_offset + 512
+                };
+                FsEntry {
+                    path: format!("/$XFSLOG/rec_{i:05}"),
+                    name: format!("rec_{i:05}"),
+                    entry_id: i as u64,
+                    kind: EntryKind::Other,
+                    size: data_end - rec.disk_offset,
+                    disk_offset: rec.disk_offset,
+                    allocated_ranges: vec![(rec.disk_offset, data_end - rec.disk_offset)],
+                    timestamps: Timestamps::default(),
+                    status: FsEntryStatus::Deleted {
+                        recovery: RecoveryState::Unknown,
+                    },
+                    meta,
+                    magic: None,
+                }
+            })
+        }))
     }
 
     fn walk(&self) -> Box<dyn Iterator<Item = Result<FsEntry>> + Send + '_> {

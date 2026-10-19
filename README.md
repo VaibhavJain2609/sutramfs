@@ -17,20 +17,20 @@ masquerade verdicts on every file.
 | `sutram-io` | ByteSource abstraction, MBR/GPT, offset/concat/sparse views, Android sparse, EWF (planned) | ✅ |
 | `sutram-fs` | Core traits (`FsParser`/`FileSystem`), `FsEntry`, `RecoveryState`, timestamps | ✅ |
 | `sutram-magic` | File-signature DB + extension↔content mismatch verdicts with reasons | ✅ |
-| `sutram-fat` | FAT12/16/32 — deleted entries, orphan chains, slack, LFN | ✅ verified |
-| `sutram-exfat` | exFAT — deleted entry sets, bitmap-driven recovery | ✅ verified |
-| `sutram-ext4` | ext2/3/4 — extents+indirect, deleted-inode carving, jbd2 awareness | ✅ verified |
-| `sutram-btrfs` | BTRFS — subvolumes/snapshots, COW tree-history recovery, orphan items | ✅ verified |
-| `sutram-f2fs` | F2FS (Android userdata) — stale-segment/NAT recovery, orphan inodes, fscrypt flags | ✅ verified |
-| `sutram-xfs` | XFS v5 — big-endian, inobt/finobt, deleted inodes, BMBT | ✅ verified |
-| `sutram-hfs` | HFS+ — catalog B-tree, extents overflow, decmpfs, deleted residue | ✅ verified |
-| `sutram-ntfs` | NTFS — $MFT+fixup, SI-vs-FN dual timestamps, ADS, INDX slack, deleted records | ✅ verified |
-| `sutram-apfs` | APFS — Fletcher-64, checkpoint diffing, snapshots, deleted via prior checkpoints | ✅ verified |
+| `sutram-fat` | FAT12/16/32 — deleted entries, orphan chains, slack, LFN, free-cluster remnant carving | ✅ verified |
+| `sutram-exfat` | exFAT — deleted entry sets, bitmap-driven recovery, remnant carving (entry-set checksums) | ✅ verified |
+| `sutram-ext4` | ext2/3/4 — extents+indirect, deleted-inode carving, jbd2 awareness, metadata_csum verification | ✅ verified |
+| `sutram-btrfs` | BTRFS — subvolumes/snapshots, COW tree-history recovery, orphan items, stale tree-block remnant carving (CRC32C) | ✅ verified |
+| `sutram-f2fs` | F2FS (Android userdata) — stale-segment/NAT recovery, orphan inodes, fscrypt flags, free-segment remnant carving | ✅ verified |
+| `sutram-xfs` | XFS v5 — big-endian, inobt/finobt, deleted inodes, BMBT, xlog journal parsing | ✅ verified |
+| `sutram-hfs` | HFS+ — catalog B-tree, extents overflow, decmpfs, deleted residue, leaf/dead-node remnant carving | ✅ verified |
+| `sutram-ntfs` | NTFS — $MFT+fixup, SI-vs-FN dual timestamps, ADS, INDX slack, deleted records, raw FILE/INDX remnant carving | ✅ verified |
+| `sutram-apfs` | APFS — Fletcher-64, checkpoint diffing, snapshots, deleted via prior checkpoints, stale-object remnant carving | ✅ verified |
 | `sutram-part` | Android layer — sparse `simg`, `super.img` liblp, vbmeta, crypt_ftr | ✅ verified |
 | `sutram-reputation` | Magic→suspicion→hash-first VirusTotal (opt-in upload) + sandbox trait | ✅ verified |
 | `sutram-compress` | Shared codecs: LZNT1, LZ4, LZVN, LZO1X, zlib/deflate, zstd (feature) | ✅ |
 | `sutram-capi` | C FFI (`sutram.h`, cdylib) + PyO3 Python bindings | ✅ |
-| `sutram-cli` | `sutramfs` binary — detect/parts/android/info/ls/cat/carve | ✅ |
+| `sutram-cli` | `sutramfs` binary — detect/parts/android/info/ls/cat/carve/journal/remnants/rebuild | ✅ |
 
 ## Usage
 
@@ -56,7 +56,7 @@ Linux/macOS/Windows).
 ## Roadmap
 
 - ~~Pure-Rust EWF/E01 reader~~ ✅ (single-segment; E02+/EWF2 planned)
-- ~~Journal forensics~~ ✅ jbd2, $UsnJrnl/$LogFile, HFS+ journal buffer — parsed as evidence, never replayed
+- ~~Journal forensics~~ ✅ jbd2, $UsnJrnl/$LogFile, XFS xlog, HFS+ journal buffer — parsed as evidence, never replayed
 - ~~`sutram-compress`~~ ✅ (LZFSE stub; zstd behind feature)
 - ~~`sutram-capi`~~ ✅ C FFI + PyO3
 - cargo-fuzz targets: scaffolded in all 10 parser repos; corpus runs pending

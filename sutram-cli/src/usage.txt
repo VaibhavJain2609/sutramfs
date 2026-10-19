@@ -13,11 +13,19 @@ USAGE
                                                   (`extract` is an alias for `cat`)
   sutramfs carve   <image> [-p N] [-t FS] [--offset O --len L | --unallocated] [--align A]
                                                   signature-carve free space or a byte range
-  sutramfs remnants <image> [-p N] [--offset O --len L] [--aligned-only]
-                    [--sector-size N] [--rec-size N] [--indx-size N]
+  sutramfs journal <image> [-p N] [-t FS] [-o FMT]
+                                                  stream journal pseudo-entries
+                                                  (ext4 jbd2, XFS xlog, NTFS $UsnJrnl,
+                                                  HFS+ journal — any fs exposing them)
+  sutramfs remnants <image> [-p N] [-t fat|exfat|btrfs|f2fs|hfs|apfs] [--offset O --len L]
+                    [--aligned-only] [--sector-size N] [--rec-size N] [--indx-size N]
                     [--exclude-live-mft]
-                                                  carve orphaned NTFS FILE/INDX records
-                                                  (formatted / overwritten-$MFT recovery);
+                                                  carve orphaned records (NTFS FILE/INDX
+                                                  raw scan; fat|exfat free-cluster dirent
+                                                  sets; btrfs stale COW tree blocks;
+                                                  f2fs SIT-free segment residue; hfs
+                                                  catalog leaf/dead-node residue; apfs
+                                                  Fletcher-64-verified stale objects);
                                                   emits JSONL to stdout
   sutramfs rebuild  <image> [-p N] [--remnants FILE]... [--offset O --len L]
                     [--under PATH]... [-o csv|jsonl]

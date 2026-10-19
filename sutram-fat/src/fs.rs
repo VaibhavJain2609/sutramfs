@@ -46,7 +46,7 @@ impl FsParser for FatParser {
 
 /// A mounted FAT12/16/32 volume.
 pub struct FatFs {
-    src: Arc<dyn ByteSource>,
+    pub(crate) src: Arc<dyn ByteSource>,
     pub(crate) bs: BootSector,
     pub(crate) opts: MountOptions,
     /// Clusters claimed by *live* entries → owning path. Built once at
@@ -58,7 +58,7 @@ pub struct FatFs {
 }
 
 impl FatFs {
-    pub(crate) fn mount(src: Arc<dyn ByteSource>, opts: MountOptions) -> Result<Self> {
+    pub fn mount(src: Arc<dyn ByteSource>, opts: MountOptions) -> Result<Self> {
         let bs = BootSector::parse(src.as_ref())?;
         let mut fs = FatFs {
             src,
@@ -397,6 +397,12 @@ impl FileSystem for FatFs {
             "total_sectors".into(),
             self.bs.total_sectors.to_string(),
         );
+        if self.bs.bpb_overruns_source {
+            meta.insert(
+                "bpb_overruns_source".into(),
+                "total_sectors exceeds source length; data area clamped".into(),
+            );
+        }
         FsInfo {
             fs_type: self.bs.fat_type.name().into(),
             label: self.dir_label.clone().or_else(|| self.bs.volume_label.clone()),

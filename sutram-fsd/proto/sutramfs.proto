@@ -40,6 +40,9 @@ service SutramFs {
   // Scan a region for embedded-file signatures; hits carry resolved
   // extents (footer-bounded, declared-size, or capped).
   rpc Carve(CarveRequest) returns (stream CarveHitProto);
+  // Stream journal/change-log pseudo-entries (ext4 jbd2, NTFS $UsnJrnl/$LogFile,
+  // XFS xlog, HFS+ journal buffer) as prior-state evidence. Never replayed.
+  rpc Journal(HandleRequest) returns (stream FsEntryProto);
   // Volume summary for a mounted handle.
   rpc Info(HandleRequest) returns (FsInfoProto);
   // Drop a handle before its TTL expires.

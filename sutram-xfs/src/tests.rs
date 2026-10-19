@@ -1049,3 +1049,116 @@ fn attr_leaf_skip_and_remote_entry() {
     let attrs = crate::attr::collect_leaf(&blk2.as_slice(), &sb, &[e]).unwrap();
     assert!(attrs.is_empty());
 }
+
+// ---- xlog record parser ----------------------------------------------
+
+/// Build one v2 xlog record: cds=8 cycle_data, uuid anchor, one ophdr
+/// pair (begin+commit) with an XFS_LI_BUF payload, crc filled in.
+fn build_v2_log_record(uuid: &[u8; 16]) -> (Vec<u8>, usize) {
+    const CDS: usize = 8;
+    let rec_size = 0x30 + CDS * 4 + 24; // cycle_data + fmt/uuid/size/pad
+    // data: 2 ophdrs + 64B item payload beginning with XFS_LI_BUF magic
+    let data_len = 2 * 20 + 64;
+    let mut rec = vec![0u8; rec_size + data_len];
+    rec[0..4].copy_from_slice(&be32(0xFEED_BABB)); // h_magicno
+    rec[4..8].copy_from_slice(&be32(3)); // h_cycle
+    rec[8..12].copy_from_slice(&be32(2)); // h_version
+    rec[0x0C..0x10].copy_from_slice(&be32(data_len as u32)); // h_len
+    rec[0x10..0x18].copy_from_slice(&be64(0x1122_3344_5566_7788)); // h_lsn
+    rec[0x18..0x20].copy_from_slice(&be64(0x8877_6655_4433_2211)); // tail
+    // h_crc at 0x20 left zero during checksum build
+    rec[0x24..0x28].copy_from_slice(&be32(0xFFFF_FFFF)); // prev_block = -1
+    rec[0x28..0x2C].copy_from_slice(&be32(2)); // h_num_logops
+    // h_cycle_data[8] at 0x2C..0x4C filled with cycle value
+    for i in 0..CDS {
+        rec[0x2C + i * 4..0x30 + i * 4].copy_from_slice(&be32(3));
+    }
+    rec[0x4C..0x50].copy_from_slice(&be32(0)); // h_fmt
+    rec[0x50..0x60].copy_from_slice(uuid); // h_fs_uuid
+    rec[0x60..0x64].copy_from_slice(&be32(32 * 1024)); // h_size
+    // ophdr 0: begin, tid=7, len=64, clientid=XFS_TRANSACTION, flags=start
+    let d = rec_size;
+    rec[d..d + 4].copy_from_slice(&be32(7));
+    rec[d + 4..d + 8].copy_from_slice(&be32(64));
+    rec[d + 8..d + 12].copy_from_slice(&be32(0x69));
+    rec[d + 12..d + 16].copy_from_slice(&be32(0x01));
+    // ophdr 1: commit, len=0
+    let e = d + 20;
+    rec[e..e + 4].copy_from_slice(&be32(7));
+    rec[e + 8..e + 12].copy_from_slice(&be32(0x69));
+    rec[e + 12..e + 16].copy_from_slice(&be32(0x02));
+    // payload: XFS_LI_BUF item magic
+    rec[d + 40..d + 42].copy_from_slice(&be16(0x123C));
+    // crc: raw crc32c(!0, header-with-crc-zeroed ++ data), stored ~crc le
+    let mut crc = crc::crc32c(!0, &rec[..rec_size]);
+    crc = crc::crc32c(crc, &rec[rec_size..]);
+    rec[0x20..0x24].copy_from_slice(&(!crc).to_le_bytes());
+    (rec, rec_size)
+}
+
+#[test]
+fn xlog_v2_record_parses_and_verifies_crc() {
+    let uuid: [u8; 16] = *b"0123456789abcdef";
+    let (rec_bytes, rec_size) = build_v2_log_record(&uuid);
+    // Log region: record at offset 512 inside a 4 KiB buffer.
+    let mut img = vec![0u8; 4096];
+    img[512..512 + rec_bytes.len()].copy_from_slice(&rec_bytes);
+    let recs = crate::journal::scan_log(&img, 512, 3584, &uuid);
+    assert_eq!(recs.len(), 1);
+    let r = recs[0].as_ref().unwrap();
+    assert_eq!(r.disk_offset, 512);
+    assert_eq!(r.data_off, 512 + rec_size as u64);
+    assert_eq!(r.cycle, 3);
+    assert_eq!(r.version, 2);
+    assert_eq!(r.len as usize, 2 * 20 + 64);
+    assert_eq!(r.lsn, 0x1122_3344_5566_7788);
+    assert_eq!(r.tail_lsn, 0x8877_6655_4433_2211);
+    assert_eq!(r.prev_block, -1);
+    assert_eq!(r.num_logops, 2);
+    assert!(r.uuid_match);
+    assert_eq!(r.cycle_data_len, 8);
+    assert_eq!(r.crc_ok, Some(true));
+    assert_eq!(r.ops.len(), 2);
+    assert_eq!(r.ops[0].tid, 7);
+    assert_eq!(r.ops[0].client_name(), "XFS_TRANSACTION");
+    assert_eq!(r.ops[0].flag_names(), vec!["start"]);
+    assert_eq!(r.ops[0].item_name(), Some("BUF"));
+    assert_eq!(r.ops[1].flag_names(), vec!["commit"]);
+}
+
+#[test]
+fn xlog_crc_mismatch_detected() {
+    let uuid: [u8; 16] = *b"0123456789abcdef";
+    let (mut rec_bytes, _) = build_v2_log_record(&uuid);
+    // Corrupt one payload byte after sealing the crc.
+    let last = rec_bytes.len() - 1;
+    rec_bytes[last] ^= 0xFF;
+    let mut img = vec![0u8; 4096];
+    img[512..512 + rec_bytes.len()].copy_from_slice(&rec_bytes);
+    let recs = crate::journal::scan_log(&img, 512, 3584, &uuid);
+    let r = recs[0].as_ref().unwrap();
+    assert_eq!(r.crc_ok, Some(false));
+}
+
+#[test]
+fn xlog_foreign_uuid_record_emitted_without_ops() {
+    let uuid: [u8; 16] = *b"0123456789abcdef";
+    let (mut rec_bytes, _) = build_v2_log_record(&uuid);
+    // Different uuid → stale-cycle/foreign record: header only, no crc.
+    rec_bytes[0x50] ^= 0xFF;
+    let mut img = vec![0u8; 4096];
+    img[512..512 + rec_bytes.len()].copy_from_slice(&rec_bytes);
+    let recs = crate::journal::scan_log(&img, 512, 3584, &uuid);
+    assert_eq!(recs.len(), 1);
+    let r = recs[0].as_ref().unwrap();
+    assert!(!r.uuid_match);
+    assert_eq!(r.crc_ok, None);
+    assert!(r.ops.is_empty());
+}
+
+#[test]
+fn xlog_zeroed_log_yields_no_records() {
+    let uuid: [u8; 16] = *b"0123456789abcdef";
+    let img = vec![0u8; 4096];
+    assert!(crate::journal::scan_log(&img, 512, 3584, &uuid).is_empty());
+}

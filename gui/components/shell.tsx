@@ -7,26 +7,37 @@ import { useMounts } from "@/lib/mounts";
 import { useActivity } from "@/lib/activity";
 import { api } from "@/lib/api";
 import { Icon, type IconName } from "@/lib/icons";
-import { Kbd, iconBtn } from "./ui";
+import { Panel, Kbd, iconBtn } from "./ui";
+import type { Health } from "@/lib/types";
 
 const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: "/", label: "Image", icon: "hard-drive" },
   { href: "/browse", label: "Browse", icon: "folder" },
   { href: "/timeline", label: "Timeline", icon: "activity" },
+  { href: "/journal", label: "Journal", icon: "clock" },
   { href: "/carve", label: "Carve", icon: "pickaxe" },
   { href: "/recovery", label: "Recovery", icon: "recycle" },
   { href: "/report", label: "Report", icon: "file-text" },
 ];
 
-function HealthDot() {
-  const [ok, setOk] = useState<boolean | null>(null);
+function HealthStatus() {
+  const [health, setHealth] = useState<Health | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+
   useEffect(() => {
     let live = true;
-    const check = () =>
-      api
-        .health()
-        .then((h) => live && setOk(h.daemon === "connected"))
-        .catch(() => live && setOk(false));
+    const check = async () => {
+      setBusy(true);
+      try {
+        const h = await api.health();
+        if (live) setHealth(h);
+      } catch {
+        if (live) setHealth(null);
+      } finally {
+        if (live) setBusy(false);
+      }
+    };
     check();
     const t = setInterval(check, 15000);
     return () => {
@@ -34,18 +45,98 @@ function HealthDot() {
       clearInterval(t);
     };
   }, []);
+
+  const connected = health?.daemon === "connected";
   const color =
-    ok === null
+    health == null
       ? "var(--color-dim)"
-      : ok
+      : connected
         ? "var(--color-live)"
         : "var(--color-deleted)";
+  const label = health == null ? "checking…" : connected ? "connected" : health.daemon;
+
   return (
-    <span
-      title={ok ? "sutramfsd connected" : "sutramfsd unavailable"}
-      className="inline-block h-2 w-2 rounded-full pulse-dot"
-      style={{ background: color }}
-    />
+    <span className="flex items-center gap-1.5">
+      <button
+        className="flex items-center gap-1.5 rounded px-1 py-0.5 text-[11px] text-[var(--color-dim)] hover:bg-[var(--color-panel3)] hover:text-[var(--color-fg)]"
+        onClick={() => setOpen(true)}
+        disabled={busy}
+      >
+        <span
+          className="inline-block h-2 w-2 rounded-full pulse-dot"
+          style={{ background: color }}
+        />
+        sutramfsd
+        <span className="max-w-48 truncate">{label}</span>
+      </button>
+
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 no-print"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            className="w-[480px] rounded-lg border border-[var(--color-edge)] bg-[var(--color-panel)] p-1 shadow-[0_1px_2px_rgba(0,0,0,0.3)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Panel
+              title="Daemon status"
+              right={
+                <button
+                  className={iconBtn}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      setHealth(await api.health());
+                    } catch {
+                      setHealth(null);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  title="refresh"
+                >
+                  <Icon name="refresh" size={14} />
+                </button>
+              }
+              pad
+            >
+              <div className="space-y-3 text-[12px]">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="inline-block h-2 w-2 rounded-full"
+                    style={{ background: color }}
+                  />
+                  <span className="font-medium">{label}</span>
+                </div>
+                {health && (
+                  <>
+                    <div className="text-[var(--color-dim)]">
+                      address: <span className="mono text-[var(--color-fg)]">{health.addr}</span>
+                    </div>
+                    <div className="text-[var(--color-dim)]">
+                      daemon binary: <span className="mono break-all text-[var(--color-fg)]">{health.sutramfsd}</span>
+                    </div>
+                    <div className="text-[var(--color-dim)]">
+                      CLI binary: <span className="mono break-all text-[var(--color-fg)]">{health.sutramfs}</span>
+                    </div>
+                    <div className="max-h-40 overflow-auto rounded border border-[var(--color-edge)] bg-[var(--color-bg)] p-2 font-mono text-[11px]">
+                      {health.log.length ? (
+                        health.log.map((l, i) => (
+                          <div key={i} className="whitespace-pre-wrap">{l}</div>
+                        ))
+                      ) : (
+                        <span className="text-[var(--color-faint)]">no logs yet</span>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            </Panel>
+          </div>
+        </div>
+      )}
+    </span>
   );
 }
 
@@ -131,9 +222,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">{children}</main>
         <footer className="no-print flex items-center gap-4 border-t border-[var(--color-edge)] bg-[var(--color-panel)] px-3 py-1.5 text-[11px] text-[var(--color-dim)]">
-          <span className="flex items-center gap-1.5">
-            <HealthDot /> sutramfsd
-          </span>
+          <HealthStatus />
           <span className="flex items-center gap-1.5">
             <Icon name="hard-drive" size={11} />
             {mounts.length} mount{mounts.length === 1 ? "" : "s"}
