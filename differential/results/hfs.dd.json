@@ -1,0 +1,423 @@
+{
+ "image": "hfs.dd",
+ "path": "images/hfs.dd",
+ "config": {
+  "name": "hfs.dd",
+  "path": "images/hfs.dd",
+  "fs": "hfs",
+  "id_mode": "inode",
+  "case_insensitive": true,
+  "tsk_fs": "hfs"
+ },
+ "generated_at": "2026-12-07T06:11:07Z",
+ "image_sha256": "665d4edc2f4846a0b0d2cef6c62629ab4ce6ce9197d5512732ae7e29c749f541",
+ "image_bytes": 67108864,
+ "sutram_detect": {
+  "best": "hfs",
+  "rc": 0,
+  "stderr": ""
+ },
+ "sutram": {
+  "entries": 1,
+  "walk_errors": [
+   "ERROR corrupt structure at 0x0: node 1: non-monotonic record offset 2444",
+   "ERROR corrupt structure at 0x0: node 1: non-monotonic record offset 326"
+  ],
+  "rc": 0,
+  "info": {
+   "rc": 0,
+   "stderr": "",
+   "type": "HFS+",
+   "block_size": "4096",
+   "blocks": "16384",
+   "free_blocks": "15992",
+   "nodes": "0",
+   "meta.folder_count": "4",
+   "meta.backup_date": "0x00000000",
+   "meta.catalog_free_nodes": "126",
+   "meta.modify_date": "0xe6e260cd",
+   "meta.rsrc_clump_size": "65536",
+   "meta.catalog_clump_size": "524288",
+   "meta.software_lock": "false",
+   "meta.write_count": "9",
+   "meta.wrapped": "false",
+   "meta.unmounted_clean": "true",
+   "meta.catalog_leaf_records": "20",
+   "meta.encodings_bitmap": "0x0000000000000001",
+   "meta.catalog_max_key_len": "516",
+   "meta.catalog_btree_type": "0x00",
+   "meta.next_alloc": "2950",
+   "meta.file_count": "5",
+   "meta.catalog_last_leaf": "1",
+   "meta.last_mounted": "10.0",
+   "meta.journaled": "false",
+   "meta.catalog_depth": "1",
+   "meta.catalog_root_node": "1",
+   "meta.create_date": "0xe6e2ae23",
+   "meta.catalog_nodes": "128",
+   "meta.checked_date": "0xe6e260cb",
+   "meta.data_clump_size": "65536",
+   "meta.alt_volume_header": "false",
+   "meta.next_cnid": "26",
+   "meta.version": "4",
+   "meta.signature": "H+",
+   "meta.catalog_tree_attributes": "0x00000006",
+   "meta.finder_info": "00000000 00000000 00000000 00000000 00000000 00000000 2e73750c c2670ba4",
+   "meta.catalog_key_compare": "case-folding",
+   "meta.attributes": "0x80000100"
+  },
+  "hash_notes": []
+ },
+ "references": {
+  "tsk": {
+   "tool": "tsk",
+   "errors": [],
+   "volume": {
+    "fs_type": "HFS+",
+    "labels": [
+     "HFSTEST"
+    ],
+    "block_size": 4096,
+    "serial": "2e73750cc2670ba4",
+    "rc": 0
+   },
+   "entries_total": 14,
+   "metrics": {
+    "ref_entries": 9,
+    "ref_virtual_excluded": 5,
+    "sutram_entries": 0,
+    "sutram_root_excluded": 1,
+    "matched": 0,
+    "matched_by_path": 0,
+    "matched_by_id": 0,
+    "only_ref": 9,
+    "only_sutram": 0,
+    "recall_vs_ref": 0.0,
+    "precision_vs_ref": null,
+    "path_exact": 0,
+    "name_diffs": 0,
+    "type_mismatch": 0,
+    "size_mismatch_files": 0,
+    "size_mismatch_dirs": 0,
+    "alloc_mismatch": 0,
+    "id_or_addr_mismatch": 0,
+    "dirent_addr_calibration": null,
+    "deleted": {
+     "ref_deleted": 0,
+     "sutram_deleted": 0,
+     "ref_deleted_found_by_sutram": 0,
+     "sutram_deleted_found_by_ref": 0,
+     "both_deleted": 0,
+     "sutram_recall_of_ref_deleted": null,
+     "ref_recall_of_sutram_deleted": null
+    },
+    "timestamps": {
+     "m": {
+      "compared": 0,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "a": {
+      "compared": 0,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "c": {
+      "compared": 0,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "b": {
+      "compared": 0,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 0,
+      "one_side_unset": 0
+     }
+    },
+    "content_allocated": {
+     "pairs": 0,
+     "compared": 0,
+     "equal": 0,
+     "mismatch": 0,
+     "not_comparable": 0
+    },
+    "content_deleted": {
+     "pairs": 0,
+     "compared": 0,
+     "equal": 0,
+     "mismatch": 0,
+     "not_comparable": 0
+    },
+    "diff_categories": {
+     "sutram_bug_suspected": 11
+    },
+    "diff_kinds": {
+     "walk_error": 2,
+     "only_ref": 9
+    }
+   },
+   "virtual_excluded": [
+    "/$ExtentsFile",
+    "/$CatalogFile",
+    "/$BadBlockFile",
+    "/$AllocationFile",
+    "/$AttributesFile"
+   ],
+   "diffs": [
+    {
+     "kind": "walk_error",
+     "rule": "WALK_ERROR",
+     "detail": "ERROR corrupt structure at 0x0: node 1: non-monotonic record offset 2444",
+     "category": "sutram_bug_suspected",
+     "explanation": "sutram walk() yielded an Err record on an image the reference parses cleanly."
+    },
+    {
+     "kind": "walk_error",
+     "rule": "WALK_ERROR",
+     "detail": "ERROR corrupt structure at 0x0: node 1: non-monotonic record offset 326",
+     "category": "sutram_bug_suspected",
+     "explanation": "sutram walk() yielded an Err record on an image the reference parses cleanly."
+    },
+    {
+     "kind": "only_ref",
+     "ref": {
+      "path": "/.fseventsd",
+      "id": "18",
+      "type": "dir",
+      "size": 0,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790750797.0,
+       "a": 1790750796.0,
+       "c": 1790750797.0,
+       "b": 1790750796.0
+      },
+      "meta": {
+       "mode": "d/drwx------",
+       "uid": "501",
+       "gid": "20"
+      }
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "SUTRAM_WALK_ABORTED",
+     "explanation": "sutram's walk emitted errors and stopped early, so this entry was never reached."
+    },
+    {
+     "kind": "only_ref",
+     "ref": {
+      "path": "/.fseventsd/000000000030d206",
+      "id": "24",
+      "type": "file",
+      "size": 117,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790750797.0,
+       "a": 1790750797.0,
+       "c": 1790750797.0,
+       "b": 1790750797.0
+      },
+      "meta": {
+       "mode": "r/rrw-------",
+       "uid": "501",
+       "gid": "20"
+      }
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "SUTRAM_WALK_ABORTED",
+     "explanation": "sutram's walk emitted errors and stopped early, so this entry was never reached."
+    },
+    {
+     "kind": "only_ref",
+     "ref": {
+      "path": "/.fseventsd/000000000030d207",
+      "id": "25",
+      "type": "file",
+      "size": 71,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790750797.0,
+       "a": 1790750797.0,
+       "c": 1790750797.0,
+       "b": 1790750797.0
+      },
+      "meta": {
+       "mode": "r/rrw-------",
+       "uid": "501",
+       "gid": "20"
+      }
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "SUTRAM_WALK_ABORTED",
+     "explanation": "sutram's walk emitted errors and stopped early, so this entry was never reached."
+    },
+    {
+     "kind": "only_ref",
+     "ref": {
+      "path": "/.fseventsd/fseventsd-uuid",
+      "id": "19",
+      "type": "file",
+      "size": 36,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790750797.0,
+       "a": 1790750797.0,
+       "c": 1790750797.0,
+       "b": 1790750796.0
+      },
+      "meta": {
+       "mode": "r/rrw-------",
+       "uid": "501",
+       "gid": "20"
+      }
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "SUTRAM_WALK_ABORTED",
+     "explanation": "sutram's walk emitted errors and stopped early, so this entry was never reached."
+    },
+    {
+     "kind": "only_ref",
+     "ref": {
+      "path": "/.HFS+ Private Directory Data^",
+      "id": "17",
+      "type": "dir",
+      "size": 0,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790750795.0,
+       "a": 1790750795.0,
+       "c": 1790750795.0,
+       "b": 1790750795.0
+      },
+      "meta": {
+       "mode": "d/dr-xr-xr-t",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "SUTRAM_WALK_ABORTED",
+     "explanation": "sutram's walk emitted errors and stopped early, so this entry was never reached."
+    },
+    {
+     "kind": "only_ref",
+     "ref": {
+      "path": "/dir1",
+      "id": "21",
+      "type": "dir",
+      "size": 0,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790750796.0,
+       "a": 1790750796.0,
+       "c": 1790750796.0,
+       "b": 1790750796.0
+      },
+      "meta": {
+       "mode": "d/drwxr-xr-x",
+       "uid": "501",
+       "gid": "20"
+      }
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "SUTRAM_WALK_ABORTED",
+     "explanation": "sutram's walk emitted errors and stopped early, so this entry was never reached."
+    },
+    {
+     "kind": "only_ref",
+     "ref": {
+      "path": "/dir1/file1.bin",
+      "id": "22",
+      "type": "file",
+      "size": 5,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790750796.0,
+       "a": 1790750796.0,
+       "c": 1790750796.0,
+       "b": 1790750796.0
+      },
+      "meta": {
+       "mode": "r/rrw-r--r--",
+       "uid": "501",
+       "gid": "20"
+      }
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "SUTRAM_WALK_ABORTED",
+     "explanation": "sutram's walk emitted errors and stopped early, so this entry was never reached."
+    },
+    {
+     "kind": "only_ref",
+     "ref": {
+      "path": "/hello.txt",
+      "id": "20",
+      "type": "file",
+      "size": 10,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790750796.0,
+       "a": 1790750796.0,
+       "c": 1790750796.0,
+       "b": 1790750796.0
+      },
+      "meta": {
+       "mode": "r/rrw-r--r--",
+       "uid": "501",
+       "gid": "20"
+      }
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "SUTRAM_WALK_ABORTED",
+     "explanation": "sutram's walk emitted errors and stopped early, so this entry was never reached."
+    },
+    {
+     "kind": "only_ref",
+     "ref": {
+      "path": "/^^^^HFS+ Private Data",
+      "id": "16",
+      "type": "dir",
+      "size": 0,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": null,
+       "a": null,
+       "c": null,
+       "b": 1790750795.0
+      },
+      "meta": {
+       "mode": "d/d---------",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "SUTRAM_WALK_ABORTED",
+     "explanation": "sutram's walk emitted errors and stopped early, so this entry was never reached."
+    }
+   ],
+   "pairs": []
+  }
+ },
+ "tool_versions": {
+  "sutram": "sutramfs @ a3fc6159+dirty",
+  "tsk": "The Sleuth Kit ver 4.15.0",
+  "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
+  "hashwalk": "built"
+ }
+}

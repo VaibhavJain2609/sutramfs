@@ -1,0 +1,6 @@
+# Cargo build output of the helper tools
+tools/*/target/
+# Raw per-run tool output (bodyfiles, fsstat text, record dumps) — regenerate with run.py
+results/raw/
+__pycache__/
+*.pyc

@@ -1,0 +1,1491 @@
+{
+ "image": "fat32.dd",
+ "path": "images/fat32.dd",
+ "config": {
+  "name": "fat32.dd",
+  "path": "images/fat32.dd",
+  "fs": "fat",
+  "id_mode": "dirent",
+  "case_insensitive": true,
+  "tsk_fs": "fat"
+ },
+ "generated_at": "2026-12-07T06:11:06Z",
+ "image_sha256": "4897ee5289a736f1999f391cfa1c9e7cc81154712713e1c82abb507883060ecc",
+ "image_bytes": 41943040,
+ "sutram_detect": {
+  "best": "fat",
+  "rc": 0,
+  "stderr": ""
+ },
+ "sutram": {
+  "entries": 23,
+  "walk_errors": [],
+  "rc": 0,
+  "info": {
+   "rc": 0,
+   "stderr": "",
+   "type": "FAT32",
+   "label": "SUTRAMTEST",
+   "uuid": "4621-13F5",
+   "block_size": "512",
+   "blocks": "80628",
+   "free_blocks": "80550",
+   "meta.bytes_per_sector": "512",
+   "meta.total_sectors": "81920",
+   "meta.sectors_per_cluster": "1",
+   "meta.reserved_sectors": "32",
+   "meta.fat_size_sectors": "630",
+   "meta.root_entries": "0",
+   "meta.media": "0xf0",
+   "meta.fat_variant": "FAT32",
+   "meta.num_fats": "2",
+   "meta.oem": "BSD  4.4"
+  },
+  "hash_notes": []
+ },
+ "references": {
+  "tsk": {
+   "tool": "tsk",
+   "errors": [],
+   "volume": {
+    "fs_type": "FAT32",
+    "labels": [
+     "SUTRAMTEST",
+     "File System Type Label: FAT32"
+    ],
+    "block_size": 512,
+    "serial": "0x462113f5",
+    "rc": 0
+   },
+   "entries_total": 27,
+   "metrics": {
+    "ref_entries": 22,
+    "ref_virtual_excluded": 5,
+    "sutram_entries": 22,
+    "sutram_root_excluded": 1,
+    "matched": 22,
+    "matched_by_path": 20,
+    "matched_by_id": 2,
+    "only_ref": 0,
+    "only_sutram": 0,
+    "recall_vs_ref": 1.0,
+    "precision_vs_ref": 1.0,
+    "path_exact": 9,
+    "name_diffs": 13,
+    "type_mismatch": 0,
+    "size_mismatch_files": 0,
+    "size_mismatch_dirs": 3,
+    "alloc_mismatch": 0,
+    "id_or_addr_mismatch": 0,
+    "dirent_addr_calibration": {
+     "offset_slots": 20669,
+     "agreeing_pairs": 20,
+     "total_pairs": 20
+    },
+    "deleted": {
+     "ref_deleted": 4,
+     "sutram_deleted": 4,
+     "ref_deleted_found_by_sutram": 4,
+     "sutram_deleted_found_by_ref": 4,
+     "both_deleted": 4,
+     "sutram_recall_of_ref_deleted": 1.0,
+     "ref_recall_of_sutram_deleted": 1.0
+    },
+    "timestamps": {
+     "m": {
+      "compared": 22,
+      "exact": 22,
+      "within_tol": 22,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "a": {
+      "compared": 22,
+      "exact": 22,
+      "within_tol": 22,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "c": {
+      "compared": 0,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "b": {
+      "compared": 22,
+      "exact": 22,
+      "within_tol": 22,
+      "mismatch": 0,
+      "one_side_unset": 0
+     }
+    },
+    "content_allocated": {
+     "pairs": 15,
+     "compared": 15,
+     "equal": 15,
+     "mismatch": 0,
+     "not_comparable": 0
+    },
+    "content_deleted": {
+     "pairs": 4,
+     "compared": 2,
+     "equal": 2,
+     "mismatch": 0,
+     "not_comparable": 2
+    },
+    "diff_categories": {
+     "representational": 3,
+     "sutram_bug_suspected": 13
+    },
+    "diff_kinds": {
+     "size": 3,
+     "name": 13
+    }
+   },
+   "virtual_excluded": [
+    "/SUTRAMTEST  (Volume Label Entry)",
+    "/$MBR",
+    "/$FAT1",
+    "/$FAT2",
+    "/$OrphanFiles"
+   ],
+   "diffs": [
+    {
+     "kind": "size",
+     "ref": {
+      "path": "/.fseventsd",
+      "id": "5",
+      "type": "dir",
+      "size": 512,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770280.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770281.0
+      },
+      "meta": {
+       "mode": "d/dr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd",
+      "id": "3",
+      "type": "dir",
+      "size": 0,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770280.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770281.53
+      },
+      "addr": 661568,
+      "meta": {
+       "attributes": "0x12",
+       "lfn": ".fseventsd",
+       "hidden": "true",
+       "dos_name": "FSEVEN~1",
+       "lfn_checksum_ok": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503692288,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770280000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503692441,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770281530000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_size": 512,
+     "sutram_size": 0,
+     "entry_type": "dir",
+     "category": "representational",
+     "rule": "DIR_SIZE_CONVENTION",
+     "explanation": "directory size convention differs (TSK: allocated cluster-chain/inode size; sutram: 0 or logical size)."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/hello.txt",
+      "id": "6",
+      "type": "file",
+      "size": 37,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770286.0
+      },
+      "sha256": "27975b9851a6da55af27496211544fc8c89c0db3fff3bf6d3aa78ef8c1b41a72",
+      "hash_bytes": 37,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/HELLO.TXT",
+      "id": "13",
+      "type": "file",
+      "size": 37,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770286.92
+      },
+      "addr": 661600,
+      "sha256": "27975b9851a6da55af27496211544fc8c89c0db3fff3bf6d3aa78ef8c1b41a72",
+      "hash_bytes": 37,
+      "meta": {
+       "slack_offset": "0xa2e25",
+       "attributes": "0x20",
+       "slack_len": "475",
+       "dos_name": "HELLO.TXT"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503888988,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770286920000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/hello.txt",
+     "sutram_path": "/HELLO.TXT",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/fake.exe",
+      "id": "9",
+      "type": "file",
+      "size": 19,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770286.0
+      },
+      "sha256": "30d458ad78d93d7a56178726c3700e0d056f2ab1eb00101cc70385bb6c7e4d5b",
+      "hash_bytes": 19,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/FAKE.EXE",
+      "id": "22",
+      "type": "file",
+      "size": 19,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770286.99
+      },
+      "addr": 661696,
+      "sha256": "30d458ad78d93d7a56178726c3700e0d056f2ab1eb00101cc70385bb6c7e4d5b",
+      "hash_bytes": 19,
+      "meta": {
+       "slack_len": "493",
+       "dos_name": "FAKE.EXE",
+       "slack_offset": "0xa4013",
+       "attributes": "0x20"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503888995,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770286990000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/fake.exe",
+     "sutram_path": "/FAKE.EXE",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/subdir",
+      "id": "12",
+      "type": "dir",
+      "size": 512,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "meta": {
+       "mode": "d/drwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR",
+      "id": "23",
+      "type": "dir",
+      "size": 0,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "addr": 661792,
+      "meta": {
+       "attributes": "0x10",
+       "dos_name": "SUBDIR"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503888996,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287000000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/subdir",
+     "sutram_path": "/SUBDIR",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "size",
+     "ref": {
+      "path": "/subdir",
+      "id": "12",
+      "type": "dir",
+      "size": 512,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "meta": {
+       "mode": "d/drwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR",
+      "id": "23",
+      "type": "dir",
+      "size": 0,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "addr": 661792,
+      "meta": {
+       "attributes": "0x10",
+       "dos_name": "SUBDIR"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503888996,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287000000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_size": 512,
+     "sutram_size": 0,
+     "entry_type": "dir",
+     "category": "representational",
+     "rule": "DIR_SIZE_CONVENTION",
+     "explanation": "directory size convention differs (TSK: allocated cluster-chain/inode size; sutram: 0 or logical size)."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/subdir/deep",
+      "id": "341",
+      "type": "dir",
+      "size": 512,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "meta": {
+       "mode": "d/drwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR/DEEP",
+      "id": "32",
+      "type": "dir",
+      "size": 0,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "addr": 672320,
+      "meta": {
+       "dos_name": "DEEP",
+       "attributes": "0x10"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503888996,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287000000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/subdir/deep",
+     "sutram_path": "/SUBDIR/DEEP",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "size",
+     "ref": {
+      "path": "/subdir/deep",
+      "id": "341",
+      "type": "dir",
+      "size": 512,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "meta": {
+       "mode": "d/drwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR/DEEP",
+      "id": "32",
+      "type": "dir",
+      "size": 0,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "addr": 672320,
+      "meta": {
+       "dos_name": "DEEP",
+       "attributes": "0x10"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503888996,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287000000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_size": 512,
+     "sutram_size": 0,
+     "entry_type": "dir",
+     "category": "representational",
+     "rule": "DIR_SIZE_CONVENTION",
+     "explanation": "directory size convention differs (TSK: allocated cluster-chain/inode size; sutram: 0 or logical size)."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/subdir/deep/nested.md",
+      "id": "485",
+      "type": "file",
+      "size": 7,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "sha256": "370a8c04b8a65bb4494275eec227f1b694db04c76da6b0b8ae88ed1ab19790a3",
+      "hash_bytes": 7,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR/DEEP/NESTED.MD",
+      "id": "67",
+      "type": "file",
+      "size": 7,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.14
+      },
+      "addr": 676928,
+      "sha256": "370a8c04b8a65bb4494275eec227f1b694db04c76da6b0b8ae88ed1ab19790a3",
+      "hash_bytes": 7,
+      "meta": {
+       "slack_offset": "0xa9a07",
+       "attributes": "0x20",
+       "slack_len": "505",
+       "dos_name": "NESTED.MD"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503889010,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287140000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/subdir/deep/nested.md",
+     "sutram_path": "/SUBDIR/DEEP/NESTED.MD",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/subdir/deep/._nested.md",
+      "id": "487",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR/DEEP/._nested.md",
+      "id": "59",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.14
+      },
+      "addr": 676992,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "attributes": "0x22",
+       "hidden": "true",
+       "dos_name": "_NESTE~3.MD",
+       "lfn": "._nested.md",
+       "lfn_checksum_ok": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503889010,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287140000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/subdir/deep/._nested.md",
+     "sutram_path": "/SUBDIR/DEEP/._nested.md",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/subdir/._deep",
+      "id": "343",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR/._deep",
+      "id": "33",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.01
+      },
+      "addr": 672384,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "lfn": "._deep",
+       "dos_name": "_DEE~3",
+       "hidden": "true",
+       "lfn_checksum_ok": "true",
+       "attributes": "0x22"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503888997,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287010000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/subdir/._deep",
+     "sutram_path": "/SUBDIR/._deep",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/subdir/big.bin",
+      "id": "344",
+      "type": "file",
+      "size": 5001,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "sha256": "bf2321469469ab0936ac8563f3c01753e9916a63c685ae8b67982eae7fe88709",
+      "hash_bytes": 5001,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR/BIG.BIN",
+      "id": "49",
+      "type": "file",
+      "size": 5001,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.01
+      },
+      "addr": 672416,
+      "sha256": "bf2321469469ab0936ac8563f3c01753e9916a63c685ae8b67982eae7fe88709",
+      "hash_bytes": 5001,
+      "meta": {
+       "slack_len": "119",
+       "slack_offset": "0xa8989",
+       "attributes": "0x20",
+       "dos_name": "BIG.BIN"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503888997,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287010000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/subdir/big.bin",
+     "sutram_path": "/SUBDIR/BIG.BIN",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/subdir/._big.bin",
+      "id": "346",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR/._big.bin",
+      "id": "41",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.01
+      },
+      "addr": 672480,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "lfn_checksum_ok": "true",
+       "dos_name": "_BI~3.BIN",
+       "lfn": "._big.bin",
+       "hidden": "true",
+       "attributes": "0x22"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503888997,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287010000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/subdir/._big.bin",
+     "sutram_path": "/SUBDIR/._big.bin",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/subdir/_eleted2.dat",
+      "id": "347",
+      "type": "file",
+      "size": 10,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "sha256": "80889c580a9a5e8f7b502fed555eea4df77ee2c4ba23c3cf6fce1698e6e4ef0f",
+      "hash_bytes": 10,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR/_ELETED2.DAT",
+      "id": "85",
+      "type": "file",
+      "size": 10,
+      "allocated": false,
+      "status": "deleted:intact",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.15
+      },
+      "addr": 672512,
+      "sha256": "80889c580a9a5e8f7b502fed555eea4df77ee2c4ba23c3cf6fce1698e6e4ef0f",
+      "hash_bytes": 10,
+      "meta": {
+       "deleted_marker": "0xe5",
+       "attributes": "0x20",
+       "dos_name": "_ELETED2.DAT",
+       "slack_len": "502",
+       "slack_offset": "0xabe0a"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503889011,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287150000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/subdir/_eleted2.dat",
+     "sutram_path": "/SUBDIR/_ELETED2.DAT",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/_eleteme.txt",
+      "id": "15",
+      "type": "file",
+      "size": 16,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "sha256": "e83b60886c9ebe3ac99d1c61cac7e379c67e0dbb6330b736ff57a434c077a492",
+      "hash_bytes": 16,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/_ELETEME.TXT",
+      "id": "76",
+      "type": "file",
+      "size": 16,
+      "allocated": false,
+      "status": "deleted:intact",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.14
+      },
+      "addr": 661888,
+      "sha256": "e83b60886c9ebe3ac99d1c61cac7e379c67e0dbb6330b736ff57a434c077a492",
+      "hash_bytes": 16,
+      "meta": {
+       "deleted_marker": "0xe5",
+       "slack_len": "496",
+       "dos_name": "_ELETEME.TXT",
+       "slack_offset": "0xaac10",
+       "attributes": "0x20"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503889010,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287140000000
+       }
+      }
+     },
+     "via": "path",
+     "ref_path": "/_eleteme.txt",
+     "sutram_path": "/_ELETEME.TXT",
+     "case_only": true,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_NT_CASE_FLAGS",
+     "explanation": "8.3 entry has no LFN; its lowercase rendering comes from the NT case bits in dirent byte 0x0C (0x08 base, 0x10 ext). TSK/Windows/Linux honour them, sutram shows upper case."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/subdir/._deleted2.dat",
+      "id": "350",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/SUBDIR/_DELET~4.DAT",
+      "id": "77",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted:partially overwritten (512/4096 bytes recoverable)",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.15
+      },
+      "addr": 672608,
+      "sha256": "25b80f4ea8e758daa49a2c1612a9147427ee66b15ab43df0bfeddc54b0f1a791",
+      "hash_bytes": 512,
+      "meta": {
+       "lfn": "t",
+       "recovery_note_0": "cluster chain truncated: 1 of 8 expected clusters linked",
+       "hidden": "true",
+       "dos_name": "_DELET~4.DAT",
+       "attributes": "0x22",
+       "deleted_marker": "0xe5",
+       "lfn_checksum_ok": "false",
+       "lfn_partial": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503889011,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287150000000
+       }
+      }
+     },
+     "via": "id",
+     "ref_path": "/subdir/._deleted2.dat",
+     "sutram_path": "/SUBDIR/_DELET~4.DAT",
+     "case_only": false,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_DELETED_LFN_DROPPED",
+     "explanation": "deleted entry's LFN slots survive but sutram falls back to the 8.3 alias (LFN checksum is computed over the 0xE5-clobbered name)."
+    },
+    {
+     "kind": "name",
+     "ref": {
+      "path": "/._deleteme.txt",
+      "id": "18",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.0
+      },
+      "sha256": "af91ee63c85a63bb9a66f4dfad5d5709520ad134c2bbe0caf53501f5e815bcda",
+      "hash_bytes": 512,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/_DELET~4.TXT",
+      "id": "68",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted:unrecoverable",
+      "times": {
+       "m": 1790770286.0,
+       "a": 1790726400.0,
+       "c": null,
+       "b": 1790770287.15
+      },
+      "addr": 661984,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "hash_bytes": 0,
+      "meta": {
+       "dos_name": "_DELET~4.TXT",
+       "recovery_note_0": "cluster chain truncated: 1 of 8 expected clusters linked",
+       "deleted_marker": "0xe5",
+       "lfn_checksum_ok": "false",
+       "lfn": "t",
+       "attributes": "0x22",
+       "lfn_partial": "true",
+       "recovery_note_1": "1 cluster(s) reallocated to live file(s): 68→/FSEVEN~1/000000~2",
+       "hidden": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102522503888896,
+        "enc": "fat-dos-write",
+        "gran_s": 2.0,
+        "value_ns": 1790770286000000000
+       },
+       "a": {
+        "raw": 102520869355520,
+        "enc": "fat-dos-access-date",
+        "gran_s": 86400.0,
+        "value_ns": 1790726400000000000
+       },
+       "b": {
+        "raw": 102522503889011,
+        "enc": "fat-dos-create",
+        "gran_s": 0.01,
+        "value_ns": 1790770287150000000
+       }
+      }
+     },
+     "via": "id",
+     "ref_path": "/._deleteme.txt",
+     "sutram_path": "/_DELET~4.TXT",
+     "case_only": false,
+     "category": "sutram_bug_suspected",
+     "rule": "FAT_DELETED_LFN_DROPPED",
+     "explanation": "deleted entry's LFN slots survive but sutram falls back to the 8.3 alias (LFN checksum is computed over the 0xE5-clobbered name)."
+    }
+   ],
+   "pairs": [
+    {
+     "via": "path",
+     "ref": "/.fseventsd",
+     "ref_id": "5",
+     "sutram": "/.fseventsd",
+     "sutram_id": "3"
+    },
+    {
+     "via": "path",
+     "ref": "/.fseventsd/fseventsd-uuid",
+     "ref_id": "23",
+     "sutram": "/.fseventsd/fseventsd-uuid",
+     "sutram_id": "4"
+    },
+    {
+     "via": "path",
+     "ref": "/.fseventsd/00000000002bc01c",
+     "ref_id": "26",
+     "sutram": "/.fseventsd/00000000002bc01c",
+     "sutram_id": "68"
+    },
+    {
+     "via": "path",
+     "ref": "/.fseventsd/00000000002bc01d",
+     "ref_id": "29",
+     "sutram": "/.fseventsd/00000000002bc01d",
+     "sutram_id": "69"
+    },
+    {
+     "via": "path",
+     "ref": "/hello.txt",
+     "ref_id": "6",
+     "sutram": "/HELLO.TXT",
+     "sutram_id": "13"
+    },
+    {
+     "via": "path",
+     "ref": "/._hello.txt",
+     "ref_id": "8",
+     "sutram": "/._hello.txt",
+     "sutram_id": "5"
+    },
+    {
+     "via": "path",
+     "ref": "/fake.exe",
+     "ref_id": "9",
+     "sutram": "/FAKE.EXE",
+     "sutram_id": "22"
+    },
+    {
+     "via": "path",
+     "ref": "/._fake.exe",
+     "ref_id": "11",
+     "sutram": "/._fake.exe",
+     "sutram_id": "14"
+    },
+    {
+     "via": "path",
+     "ref": "/subdir",
+     "ref_id": "12",
+     "sutram": "/SUBDIR",
+     "sutram_id": "23"
+    },
+    {
+     "via": "path",
+     "ref": "/subdir/deep",
+     "ref_id": "341",
+     "sutram": "/SUBDIR/DEEP",
+     "sutram_id": "32"
+    },
+    {
+     "via": "path",
+     "ref": "/subdir/deep/nested.md",
+     "ref_id": "485",
+     "sutram": "/SUBDIR/DEEP/NESTED.MD",
+     "sutram_id": "67"
+    },
+    {
+     "via": "path",
+     "ref": "/subdir/deep/._nested.md",
+     "ref_id": "487",
+     "sutram": "/SUBDIR/DEEP/._nested.md",
+     "sutram_id": "59"
+    },
+    {
+     "via": "path",
+     "ref": "/subdir/._deep",
+     "ref_id": "343",
+     "sutram": "/SUBDIR/._deep",
+     "sutram_id": "33"
+    },
+    {
+     "via": "path",
+     "ref": "/subdir/big.bin",
+     "ref_id": "344",
+     "sutram": "/SUBDIR/BIG.BIN",
+     "sutram_id": "49"
+    },
+    {
+     "via": "path",
+     "ref": "/subdir/._big.bin",
+     "ref_id": "346",
+     "sutram": "/SUBDIR/._big.bin",
+     "sutram_id": "41"
+    },
+    {
+     "via": "path",
+     "ref": "/subdir/_eleted2.dat",
+     "ref_id": "347",
+     "sutram": "/SUBDIR/_ELETED2.DAT",
+     "sutram_id": "85"
+    },
+    {
+     "via": "path",
+     "ref": "/._subdir",
+     "ref_id": "14",
+     "sutram": "/._subdir",
+     "sutram_id": "24"
+    },
+    {
+     "via": "path",
+     "ref": "/_eleteme.txt",
+     "ref_id": "15",
+     "sutram": "/_ELETEME.TXT",
+     "sutram_id": "76"
+    },
+    {
+     "via": "path",
+     "ref": "/this is a very long filename with spaces and ünicode.txt",
+     "ref_id": "1352",
+     "sutram": "/this is a very long filename with spaces and ünicode.txt",
+     "sutram_id": "95"
+    },
+    {
+     "via": "path",
+     "ref": "/._this is a very long filename with spaces and ünicode.txt",
+     "ref_id": "1358",
+     "sutram": "/._this is a very long filename with spaces and ünicode.txt",
+     "sutram_id": "87"
+    },
+    {
+     "via": "id",
+     "ref": "/subdir/._deleted2.dat",
+     "ref_id": "350",
+     "sutram": "/SUBDIR/_DELET~4.DAT",
+     "sutram_id": "77"
+    },
+    {
+     "via": "id",
+     "ref": "/._deleteme.txt",
+     "ref_id": "18",
+     "sutram": "/_DELET~4.TXT",
+     "sutram_id": "68"
+    }
+   ]
+  }
+ },
+ "tool_versions": {
+  "sutram": "sutramfs @ a3fc6159+dirty",
+  "tsk": "The Sleuth Kit ver 4.15.0",
+  "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
+  "hashwalk": "built"
+ }
+}
