@@ -11,6 +11,25 @@
 //! ```
 //! `-o` formats: `tree` (default), `json` (JSONL), `csv`, `bodyfile` (mactime).
 #![forbid(unsafe_code)]
+#![deny(clippy::print_stdout)]
+
+/// Write to stdout; a closed pipe ends the process quietly instead of
+/// panicking (the only sanctioned stdout path besides `out::emit`).
+fn stdout_write(args: std::fmt::Arguments<'_>) {
+    let mut o = io::stdout().lock();
+    if let Err(e) = o.write_fmt(args) {
+        if e.kind() == io::ErrorKind::BrokenPipe {
+            std::process::exit(0);
+        }
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+macro_rules! outln {
+    () => { stdout_write(format_args!("\n")) };
+    ($($a:tt)*) => { stdout_write(format_args!("{}\n", format_args!($($a)*))) };
+}
 
 mod out;
 
@@ -18,7 +37,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use sutram_fs::{DetectConfidence, FsEntry, FsParser, MountOptions};
+use sutram_fs::{DetectConfidence, FsParser, MountOptions};
 use sutram_io::ByteSource;
 
 fn parsers() -> Vec<Box<dyn FsParser>> {
@@ -169,6 +188,8 @@ fn main() -> ExitCode {
 fn run(r: Result<(), String>) -> ExitCode {
     match r {
         Ok(()) => ExitCode::SUCCESS,
+        // A reader that closed the pipe (`| head`) is not a failure.
+        Err(e) if e.contains("Broken pipe") => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
@@ -185,9 +206,9 @@ fn cmd_detect(args: &[String]) -> Result<(), String> {
         .map(|p| (p.name(), p.detect(src.as_ref())))
         .collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.1));
-    println!("{:<10} confidence", "parser");
+    outln!("{:<10} confidence", "parser");
     for (name, conf) in rows {
-        println!("{name:<10} {conf:?}");
+        outln!("{name:<10} {conf:?}");
     }
     Ok(())
 }
@@ -197,7 +218,7 @@ fn cmd_parts(args: &[String]) -> Result<(), String> {
     let src = open_image(&c.image).map_err(|e| format!("open: {e}"))?;
     let parts = sutram_io::partitions(src.as_ref()).map_err(|e| format!("{e}"))?;
     if parts.is_empty() {
-        println!("no partition table found (image may be a bare filesystem)");
+        outln!("no partition table found (image may be a bare filesystem)");
         return Ok(());
     }
     for p in parts {
@@ -206,7 +227,7 @@ fn cmd_parts(args: &[String]) -> Result<(), String> {
             .clone()
             .or_else(|| p.ptype.map(|t| format!("0x{t:02x}")))
             .unwrap_or_else(|| "?".into());
-        println!(
+        outln!(
             "#{:<2} {:>12} {:>12} {:<8} {} {}",
             p.index,
             p.offset,
@@ -223,12 +244,12 @@ fn cmd_android(args: &[String]) -> Result<(), String> {
     let (c, _) = parse_common(args)?;
     let src = open_image(&c.image).map_err(|e| format!("open: {e}"))?;
     let layout = sutram_part::analyze(src).map_err(|e| format!("{e}"))?;
-    println!("container: {:?}", layout.container);
+    outln!("container: {:?}", layout.container);
     for cf in &layout.crypto {
-        println!("crypto:    {:?} {} — {}", cf.kind, cf.partition, cf.note);
+        outln!("crypto:    {:?} {} — {}", cf.kind, cf.partition, cf.note);
     }
     for p in &layout.partitions {
-        println!(
+        outln!(
             "{:<20} {:>10} bytes  role={:?} group={} {}",
             p.name,
             p.source.len(),
@@ -238,7 +259,7 @@ fn cmd_android(args: &[String]) -> Result<(), String> {
         );
     }
     for w in &layout.warnings {
-        println!("warning:   {w}");
+        outln!("warning:   {w}");
     }
     Ok(())
 }
@@ -247,23 +268,23 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
     let (c, _) = parse_common(args)?;
     let fs = c.mount()?;
     let i = fs.info();
-    println!("type:        {}", i.fs_type);
+    outln!("type:        {}", i.fs_type);
     if let Some(l) = &i.label {
-        println!("label:       {l}");
+        outln!("label:       {l}");
     }
     if let Some(u) = &i.uuid {
-        println!("uuid:        {u}");
+        outln!("uuid:        {u}");
     }
-    println!("block_size:  {}", i.block_size);
-    println!("blocks:      {}", i.total_blocks);
+    outln!("block_size:  {}", i.block_size);
+    outln!("blocks:      {}", i.total_blocks);
     if let Some(f) = i.free_blocks {
-        println!("free_blocks: {f}");
+        outln!("free_blocks: {f}");
     }
     if let Some(n) = i.total_nodes {
-        println!("nodes:       {n}");
+        outln!("nodes:       {n}");
     }
     for (k, v) in &i.meta {
-        println!("meta.{k}: {v}");
+        outln!("meta.{k}: {v}");
     }
     Ok(())
 }
@@ -302,6 +323,7 @@ fn cmd_ls(args: &[String]) -> Result<(), String> {
     }
     let iter = fs.walk();
     let mut n = 0usize;
+    let mut errors = 0usize;
     for item in iter {
         match item {
             Ok(e) => {
@@ -312,38 +334,84 @@ fn cmd_ls(args: &[String]) -> Result<(), String> {
                 n += 1;
             }
             // Walk errors go to stderr so json/csv/bodyfile stay parseable.
-            Err(e) => eprintln!("ERROR {e}"),
+            Err(e) => {
+                eprintln!("ERROR {e}");
+                // Truncation means the evidence ended early: the listing is
+                // not just lossy but incomplete, so it must fail the run.
+                if matches!(e, sutram_fs::FsError::Truncated { .. }) {
+                    errors += 1;
+                }
+            }
         }
     }
     if format == "tree" {
         writeln!(w, "-- {n} entries").map_err(|e| e.to_string())?;
     }
-    w.flush().map_err(|e| e.to_string())
+    w.flush().map_err(|e| e.to_string())?;
+    if errors > 0 {
+        return Err(format!("{errors} truncation error(s): image is truncated, listing is incomplete"));
+    }
+    Ok(())
 }
 
 fn cmd_cat(args: &[String]) -> Result<(), String> {
     // `--recover` is advisory: cat already attempts recovery reads of
     // deleted entries, so accept (and drop) the flag the usage advertises.
+    let by_name = args.iter().any(|a| a == "--name");
     let args: Vec<String> = args
         .iter()
-        .filter(|a| a.as_str() != "--recover")
+        .filter(|a| a.as_str() != "--recover" && a.as_str() != "--name")
         .cloned()
         .collect();
     let (c, pos) = parse_common(&args)?;
-    let target = pos.get(1).ok_or("usage: sutramfs cat <image> <path>")?;
+    let target = pos
+        .get(1)
+        .ok_or("usage: sutramfs cat <image> <path> [--name]")?;
     let fs = c.mount()?;
-    let mut found: Option<FsEntry> = None;
-    for e in fs.walk().flatten() {
-        if e.path == *target || e.name == *target {
-            found = Some(e);
-            break;
+    let q = if by_name {
+        sutram_fs::resolve::Query::Name(target)
+    } else {
+        sutram_fs::resolve::Query::Path(target)
+    };
+    let e = match sutram_fs::resolve::resolve(fs.as_ref(), &q) {
+        Ok(r) => {
+            for w in &r.walk_errors {
+                eprintln!("WARN walk error during lookup: {w}");
+            }
+            r.entry
         }
-    }
-    let e = found.ok_or_else(|| format!("no entry '{target}'"))?;
+        Err((err, walk_errors)) => {
+            for w in &walk_errors {
+                eprintln!("WARN walk error during lookup: {w}");
+            }
+            return Err(match err {
+                sutram_fs::resolve::ResolveError::NotFound => format!("no entry '{target}'"),
+                sutram_fs::resolve::ResolveError::Ambiguous(c) => {
+                    let mut m = format!("ambiguous: '{target}' matches {} entries:", c.len());
+                    for e in &c {
+                        m.push_str(&format!("\n  {} (id {}, {:?})", e.path, e.entry_id, e.status));
+                    }
+                    m
+                }
+            });
+        }
+    };
     let mut r = fs.read_file(&e).map_err(|e| format!("read: {e}"))?;
     let mut out = io::stdout().lock();
-    let n = io::copy(&mut r, &mut out).map_err(|e| e.to_string())?;
+    let n = match io::copy(&mut r, &mut out) {
+        Ok(n) => n,
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+        Err(err) => {
+            return Err(format!("read of {} failed (data incomplete): {err}", e.path));
+        }
+    };
     eprintln!("# {} bytes recovered from {} ({:?})", n, e.path, e.status);
+    if !e.is_deleted() && n < e.size {
+        return Err(format!(
+            "truncated: only {n} of {} bytes available for {}",
+            e.size, e.path
+        ));
+    }
     Ok(())
 }
 
@@ -386,11 +454,20 @@ fn cmd_carve(args: &[String]) -> Result<(), String> {
         ));
     }
     let mut hits = 0usize;
+    let mut skipped = 0usize;
+    // Unreadable ranges are reported and skipped; the scan continues.
     let mut scan = |off: u64, len_: u64| -> Result<(), String> {
         for h in fs.carve_region(off, len_, align).map_err(|e| e.to_string())? {
-            let h = h.map_err(|e| e.to_string())?;
-            println!("{:#x}  {:>8}  {:?}", h.offset, h.len, h.kind);
-            hits += 1;
+            match h {
+                Ok(h) => {
+                    outln!("{:#x}  {:>8}  {:?}", h.offset, h.len, h.kind);
+                    hits += 1;
+                }
+                Err(e) => {
+                    eprintln!("WARN skipped unreadable range: {e}");
+                    skipped += 1;
+                }
+            }
         }
         Ok(())
     };
@@ -402,6 +479,9 @@ fn cmd_carve(args: &[String]) -> Result<(), String> {
         scan(offset, end - offset)?;
     }
     eprintln!("-- {hits} carve hits");
+    if skipped > 0 {
+        eprintln!("-- {skipped} unreadable range(s) skipped");
+    }
     Ok(())
 }
 

@@ -160,26 +160,63 @@ fn csv(e: &FsEntry) -> String {
     )
 }
 
-/// mactime bodyfile: name|inode|mode|uid|gid|size|atime|mtime|ctime|crtime
+/// Permission bits from `meta["mode"]` (octal, optionally `0`/`0o` prefixed
+/// or with file-type bits); `None` when absent/unparseable.
+fn mode_bits(e: &FsEntry) -> Option<u32> {
+    let m = e.meta.get("mode")?.trim();
+    let m = m.strip_prefix("0o").unwrap_or(m);
+    u32::from_str_radix(m, 8).ok().map(|v| v & 0o777)
+}
+
+/// TSK `mode_as_string`: `<name type>/<meta type><rwxrwxrwx>`.
+fn mode_string(e: &FsEntry) -> String {
+    let (n, m) = match e.kind {
+        EntryKind::Directory => ('d', 'd'),
+        EntryKind::Symlink => ('l', 'l'),
+        EntryKind::File => ('r', 'r'),
+        EntryKind::Other => ('-', '-'),
+    };
+    let bits = mode_bits(e).unwrap_or(0o777);
+    let mut s = format!("{n}/{m}");
+    for shift in [6u32, 3, 0] {
+        let b = (bits >> shift) & 7;
+        s.push(if b & 4 != 0 { 'r' } else { '-' });
+        s.push(if b & 2 != 0 { 'w' } else { '-' });
+        s.push(if b & 1 != 0 { 'x' } else { '-' });
+    }
+    s
+}
+
+/// Field-safe name: `|` and control characters (incl. CR/LF) become `^`,
+/// so every row stays on one line with exactly 11 fields.
+fn bodyfile_name(e: &FsEntry) -> String {
+    let mut n: String = e
+        .path
+        .chars()
+        .map(|c| if c == '|' || c.is_control() { '^' } else { c })
+        .collect();
+    if e.is_deleted() {
+        n.push_str(" (deleted)");
+    }
+    n
+}
+
+/// TSK 3.x bodyfile:
+/// `MD5|name|inode|mode_as_string|UID|GID|size|atime|mtime|ctime|crtime`
 fn bodyfile(e: &FsEntry) -> String {
     let sec = |t: &Option<FsTimestamp>| {
         t.as_ref()
             .and_then(|t| t.value)
-            .map(|v| (v / 1_000_000_000).to_string())
+            .map(|v| v.div_euclid(1_000_000_000).to_string())
             .unwrap_or_else(|| "0".into())
     };
-    let mode = e
-        .meta
-        .get("mode")
-        .cloned()
-        .unwrap_or_else(|| kind_str(e.kind).into());
     let uid = e.meta.get("uid").cloned().unwrap_or_else(|| "0".into());
     let gid = e.meta.get("gid").cloned().unwrap_or_else(|| "0".into());
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-        e.path,
+        "0|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        bodyfile_name(e),
         e.entry_id,
-        mode,
+        mode_string(e),
         uid,
         gid,
         e.size,

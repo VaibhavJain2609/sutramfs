@@ -318,11 +318,12 @@ fn ls_bodyfile_is_mactime_parseable() {
     let mut rows = 0;
     for line in s.lines().filter(|l| !l.trim().is_empty()) {
         let f: Vec<&str> = line.split('|').collect();
-        assert_eq!(f.len(), 10, "bodyfile field count: {line}");
-        assert!(f[0].starts_with('/'), "name field: {line}");
+        assert_eq!(f.len(), 11, "bodyfile field count: {line}");
+        assert_eq!(f[0], "0", "md5 field: {line}");
+        assert!(f[1].starts_with('/'), "name field: {line}");
         // inode + size + MACB fields must be integers.
         for (i, fld) in f.iter().enumerate() {
-            if matches!(i, 1 | 5 | 6 | 7 | 8 | 9) {
+            if matches!(i, 2 | 4 | 5 | 6 | 7 | 8 | 9 | 10) {
                 assert!(fld.parse::<i64>().is_ok(), "field {i} in: {line}");
             }
         }
@@ -336,7 +337,7 @@ fn ls_mactime_alias_emits_bodyfile() {
     let img = common::temp_image(&common::fat12(), "mact");
     let s = ok(run(&["ls", img.path().to_str().unwrap(), "-o", "mactime"]));
     assert!(
-        s.lines().all(|l| l.split('|').count() == 10),
+        s.lines().all(|l| l.split('|').count() == 11),
         "mactime rows: {s}"
     );
 }
@@ -362,7 +363,7 @@ fn ls_deleted_json_rows_are_deleted() {
 #[test]
 fn cat_recovers_file_contents() {
     let img = common::temp_image(&common::fat12(), "cat");
-    let s = ok(run(&["cat", img.path().to_str().unwrap(), "HELLO.TXT"]));
+    let s = ok(run(&["cat", img.path().to_str().unwrap(), "/HELLO.TXT"]));
     assert!(s.contains("hello world!"), "stdout: {s}");
 }
 
@@ -383,7 +384,7 @@ fn cat_extract_alias_works() {
 #[test]
 fn cat_missing_path_fails() {
     let img = common::temp_image(&common::fat12(), "catmiss");
-    let err = fail(run(&["cat", img.path().to_str().unwrap(), "NOPE.BIN"]));
+    let err = fail(run(&["cat", img.path().to_str().unwrap(), "/NOPE.BIN"]));
     assert!(err.contains("no entry"), "stderr: {err}");
 }
 
@@ -401,7 +402,7 @@ fn cat_deleted_file_recovers() {
     let s = ok(run(&[
         "cat",
         img.path().to_str().unwrap(),
-        "_ELETED.TXT",
+        "/_ELETED.TXT",
         "--recover",
     ]));
     assert!(s.contains("0123456789"), "stdout: {s}");
@@ -519,4 +520,98 @@ fn android_command_runs_on_bare_image() {
     // command exits cleanly in either direction without a panic.
     let out = run(&["android", img.path().to_str().unwrap()]);
     assert!(out.status.code() == Some(0) || out.status.code() == Some(1));
+}
+
+#[test]
+fn bodyfile_has_11_fields() {
+    let img = common::temp_image(&common::fat12(), "bf11");
+    let s = ok(run(&["ls", img.path().to_str().unwrap(), "-o", "bodyfile"]));
+    let mut saw_deleted = false;
+    for line in s.lines() {
+        let f: Vec<&str> = line.split('|').collect();
+        assert_eq!(f.len(), 11, "{line}");
+        assert_eq!(f[0], "0", "{line}");
+        // TSK mode string, e.g. r/rrwxrwxrwx or d/drwxrwxrwx
+        assert!(f[3].len() >= 10 && f[3].as_bytes()[1] == b'/', "mode: {line}");
+        if f[1].contains("ELETED.TXT") {
+            assert!(f[1].ends_with(" (deleted)"), "{line}");
+            saw_deleted = true;
+        }
+    }
+    assert!(saw_deleted, "no deleted row in: {s}");
+}
+
+#[test]
+fn truncated_fat_reports_error() {
+    let mut img = common::fat12();
+    img.truncate(2 * 512); // boot sector + FAT only; root dir is gone
+    let t = common::temp_image(&img, "truncfat");
+    let out = run(&["ls", t.path().to_str().unwrap()]);
+    assert!(!out.status.success(), "must exit non-zero");
+    let err = String::from_utf8_lossy(&out.stderr).to_lowercase();
+    assert!(err.contains("truncated"), "stderr: {err}");
+}
+
+#[test]
+fn broken_pipe_no_panic() {
+    use std::process::Stdio;
+    let img = common::temp_image(&common::fat12(), "bpipe");
+    for cmd in [vec!["carve"], vec!["info"], vec!["detect"]] {
+        let mut args = cmd.clone();
+        args.push(img.path().to_str().unwrap());
+        let mut child = sutramfs()
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take()); // close read end immediately
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!err.contains("panicked"), "{cmd:?}: {err}");
+        assert_ne!(out.status.code(), Some(101), "{cmd:?}");
+    }
+}
+
+#[test]
+fn cat_prefers_live_over_deleted() {
+    // Deleted `_ELETED.TXT` (slot 2, walked first) and a live file with the
+    // same path (slot 4): the live one must win.
+    let mut v = common::fat12();
+    common::fat12_set(&mut v, 7, 0xFFF);
+    common::dirent(&mut v, common::ROOT_OFF, 4, b"_ELETED TXT", 0x20, 7, 4);
+    let off = common::clus_off(7);
+    v[off..off + 4].copy_from_slice(b"LIVE");
+    let img = common::temp_image(&v, "livedel");
+    let s = ok(run(&["cat", img.path().to_str().unwrap(), "/_ELETED.TXT"]));
+    assert_eq!(s, "LIVE");
+}
+
+#[test]
+fn cat_case_insensitive_fat() {
+    let img = common::temp_image(&common::fat12(), "catcase");
+    let s = ok(run(&["cat", img.path().to_str().unwrap(), "/hello.txt"]));
+    assert!(s.contains("hello world!"), "stdout: {s}");
+}
+
+#[test]
+fn cat_bare_name_needs_name_flag() {
+    let img = common::temp_image(&common::fat12(), "catname");
+    let p = img.path().to_str().unwrap();
+    let err = fail(run(&["cat", p, "INNER.TXT"]));
+    assert!(err.contains("no entry"), "{err}");
+    let s = ok(run(&["cat", p, "--name", "INNER.TXT"]));
+    assert_eq!(s, "inner");
+}
+
+#[test]
+fn cat_ambiguous_name_lists_candidates() {
+    let mut v = common::fat12();
+    // Second INNER.TXT in the root so the bare name matches twice.
+    common::fat12_set(&mut v, 7, 0xFFF);
+    common::dirent(&mut v, common::ROOT_OFF, 4, b"INNER   TXT", 0x20, 7, 4);
+    let img = common::temp_image(&v, "catamb");
+    let err = fail(run(&["cat", img.path().to_str().unwrap(), "--name", "INNER.TXT"]));
+    assert!(err.contains("ambiguous"), "{err}");
+    assert!(err.contains("/INNER.TXT") && err.contains("/SUBDIR/INNER.TXT"), "{err}");
 }
