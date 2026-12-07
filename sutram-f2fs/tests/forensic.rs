@@ -561,3 +561,14 @@ fn orphan_list_spans_multiple_blocks() {
         );
     }
 }
+
+#[test]
+fn every_orphaned_path_entry_has_orphan_flag() {
+    let fs = mount();
+    let es = entries(&*fs);
+    let under: Vec<&FsEntry> = es.iter().filter(|e| e.path.starts_with("/$ORPHANED/")).collect();
+    assert!(!under.is_empty());
+    for e in under {
+        assert_eq!(e.meta.get("orphan").map(String::as_str), Some("true"), "{}", e.path);
+    }
+}

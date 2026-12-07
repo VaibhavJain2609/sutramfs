@@ -776,6 +776,19 @@ impl Iterator for Walk<'_> {
     type Item = Result<FsEntry>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        let mut item = self.next_inner();
+        // Everything placed under /$ORPHANED/ is an orphan (BUG-017).
+        if let Some(Ok(e)) = item.as_mut() {
+            if e.path.starts_with("/$ORPHANED/") {
+                e.meta.insert("orphan".into(), "true".into());
+            }
+        }
+        item
+    }
+}
+
+impl Walk<'_> {
+    fn next_inner(&mut self) -> Option<Result<FsEntry>> {
         loop {
             if self.finished {
                 return None;
