@@ -474,3 +474,164 @@ fn fstimestamp_value_is_optional_never_fabricated() {
     };
     assert_eq!(set.value, Some(1_577_836_800_000_000_000)); // 2020-01-01 UTC
 }
+
+/// Wraps a buffer, failing any read that overlaps `[bad_lo, bad_hi)`.
+struct WindowFailSrc {
+    data: Vec<u8>,
+    bad_lo: u64,
+    bad_hi: u64,
+}
+
+impl ByteSource for WindowFailSrc {
+    fn len(&self) -> u64 {
+        self.data.len() as u64
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let end = offset + buf.len() as u64;
+        if offset < self.bad_hi && end > self.bad_lo {
+            return Err(std::io::Error::other("bad sector"));
+        }
+        self.data.read_at(offset, buf)
+    }
+}
+
+#[test]
+fn carve_skips_bad_window() {
+    let png = test_png();
+    let mut data = vec![0u8; 12288];
+    data[..png.len()].copy_from_slice(&png);
+    data[8192..8192 + png.len()].copy_from_slice(&png);
+    let fs = TinyFs {
+        src: Arc::new(WindowFailSrc {
+            data,
+            bad_lo: 4096,
+            bad_hi: 8192,
+        }) as Arc<dyn ByteSource>,
+    };
+    let items: Vec<_> = fs.carve_region(0, 12288, 512).unwrap().collect();
+    let offs: Vec<u64> = items
+        .iter()
+        .filter_map(|i| i.as_ref().ok().map(|h| h.offset))
+        .collect();
+    assert_eq!(offs, vec![0, 8192]);
+    assert!(items.iter().any(|i| i.is_err()));
+}
+
+mod resolve_tests {
+    use crate::resolve::{resolve, Query, ResolveError};
+    use crate::*;
+    use std::sync::Arc;
+
+    struct ListFs {
+        fs_type: &'static str,
+        items: Vec<(&'static str, u64, bool)>, // path, id, deleted
+        err: bool,
+    }
+
+    impl FileSystem for ListFs {
+        fn info(&self) -> FsInfo {
+            FsInfo {
+                fs_type: self.fs_type.into(),
+                ..Default::default()
+            }
+        }
+        fn source(&self) -> Arc<dyn ByteSource> {
+            Arc::new(Vec::<u8>::new())
+        }
+        fn walk(&self) -> Box<dyn Iterator<Item = Result<FsEntry>> + Send + '_> {
+            let mut v: Vec<Result<FsEntry>> = self
+                .items
+                .iter()
+                .map(|(p, id, del)| {
+                    Ok(FsEntry {
+                        path: (*p).into(),
+                        name: p.rsplit('/').next().unwrap().into(),
+                        entry_id: *id,
+                        kind: EntryKind::File,
+                        size: 1,
+                        disk_offset: 0,
+                        allocated_ranges: vec![],
+                        timestamps: Default::default(),
+                        status: if *del {
+                            FsEntryStatus::Deleted {
+                                recovery: RecoveryState::Unrecoverable,
+                            }
+                        } else {
+                            FsEntryStatus::Live
+                        },
+                        meta: Default::default(),
+                        magic: None,
+                    })
+                })
+                .collect();
+            if self.err {
+                v.push(Err(FsError::corrupt(1, "x")));
+            }
+            Box::new(v.into_iter())
+        }
+        fn read_file(&self, _e: &FsEntry) -> Result<Box<dyn std::io::Read + Send>> {
+            Err(FsError::unsupported("n/a"))
+        }
+    }
+
+    fn fs(t: &'static str, items: Vec<(&'static str, u64, bool)>) -> ListFs {
+        ListFs {
+            fs_type: t,
+            items,
+            err: false,
+        }
+    }
+
+    #[test]
+    fn prefers_live_over_deleted_regardless_of_order() {
+        let f = fs("ext4", vec![("/a", 1, true), ("/a", 2, false)]);
+        let r = resolve(&f, &Query::Path("/a")).unwrap();
+        assert_eq!(r.entry.entry_id, 2);
+    }
+
+    #[test]
+    fn deleted_used_only_without_live_and_ambiguity_reported() {
+        let f = fs("ext4", vec![("/a", 1, true)]);
+        assert_eq!(resolve(&f, &Query::Path("/a")).unwrap().entry.entry_id, 1);
+        let f = fs("ext4", vec![("/a", 1, true), ("/a", 2, true)]);
+        assert!(matches!(
+            resolve(&f, &Query::Path("/a")),
+            Err((ResolveError::Ambiguous(v), _)) if v.len() == 2
+        ));
+        let f = fs("ext4", vec![("/a", 1, false), ("/a", 2, false)]);
+        assert!(matches!(
+            resolve(&f, &Query::Path("/a")),
+            Err((ResolveError::Ambiguous(_), _))
+        ));
+    }
+
+    #[test]
+    fn bare_name_only_with_name_query_and_ambiguous_across_dirs() {
+        let f = fs("ext4", vec![("/x/B", 1, false), ("/y/B", 2, false)]);
+        assert!(matches!(
+            resolve(&f, &Query::Path("B")),
+            Err((ResolveError::NotFound, _))
+        ));
+        assert!(matches!(
+            resolve(&f, &Query::Name("B")),
+            Err((ResolveError::Ambiguous(_), _))
+        ));
+    }
+
+    #[test]
+    fn case_insensitive_only_on_case_insensitive_fs() {
+        let f = fs("FAT32", vec![("/HELLO.TXT", 1, false)]);
+        assert_eq!(resolve(&f, &Query::Path("/hello.txt")).unwrap().entry.entry_id, 1);
+        let f = fs("ext4", vec![("/HELLO.TXT", 1, false)]);
+        assert!(resolve(&f, &Query::Path("/hello.txt")).is_err());
+    }
+
+    #[test]
+    fn entry_id_and_walk_errors_are_returned() {
+        let mut f = fs("ext4", vec![("/a", 7, false), ("/a", 8, true)]);
+        f.err = true;
+        let r = resolve(&f, &Query::EntryId(8)).unwrap();
+        assert_eq!(r.entry.path, "/a");
+        assert_eq!(r.walk_errors.len(), 1);
+    }
+}
