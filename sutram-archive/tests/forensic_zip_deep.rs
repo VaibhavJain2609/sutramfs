@@ -14,7 +14,7 @@ use std::io::{self, Read};
 use std::sync::Arc;
 
 use common::zip::{
-    extra_field, zip64_extra, EocdPatch, ZipBuilder, FLAG_DD, FLAG_ENCRYPTED, FLAG_UTF8,
+    extra_field, EocdPatch, ZipBuilder, FLAG_DD, FLAG_ENCRYPTED, FLAG_UTF8,
     METHOD_DEFLATE, METHOD_STORE,
 };
 use sutram_archive::ZipParser;
@@ -331,28 +331,24 @@ fn uidgid_extra() -> Vec<u8> {
 #[test]
 fn ut_ntfs_uidgid_and_unknown_extras_decode() {
     let mut extra = ut_extra();
-    let e = find(
-        &entries({
+    let es = entries({
             let mut b = ZipBuilder::new();
             b.add_member("ut.txt", b"d", METHOD_STORE, 0, &extra, &[]);
             b.finish(b"")
-        }),
-        "/ut.txt",
-    );
+    });
+    let e = find(&es, "/ut.txt");
     assert_eq!(e.timestamps.accessed.as_ref().unwrap().raw_value, 1_700_000_001);
     assert_eq!(e.timestamps.changed.as_ref().unwrap().raw_value, 1_700_000_002);
     assert_eq!(e.meta["ut_mtime_unix"], "1700000000");
     assert!(e.meta["extra_fields"].contains("0x5455"));
 
     // NTFS extra: accessed/changed come from FILETIMEs.
-    let e = find(
-        &entries({
+    let es = entries({
             let mut b = ZipBuilder::new();
             b.add_member("ntfs.txt", b"d", METHOD_STORE, 0, &ntfs_extra(), &[]);
             b.finish(b"")
-        }),
-        "/ntfs.txt",
-    );
+    });
+    let e = find(&es, "/ntfs.txt");
     assert!(e.timestamps.accessed.is_some());
     assert!(e.timestamps.changed.is_some());
     assert!(e.meta.contains_key("ntfs_mtime_filetime"));
@@ -362,14 +358,12 @@ fn ut_ntfs_uidgid_and_unknown_extras_decode() {
     extra.extend_from_slice(&extra_field(0xCAFE, b"xy"));
     extra.extend_from_slice(&0x9999u16.to_le_bytes()); // truncated tag
     extra.extend_from_slice(&300u16.to_le_bytes()); // claims 300, has ~0
-    let e = find(
-        &entries({
+    let es = entries({
             let mut b = ZipBuilder::new();
             b.add_member("ids.txt", b"d", METHOD_STORE, 0, &extra, &[]);
             b.finish(b"")
-        }),
-        "/ids.txt",
-    );
+    });
+    let e = find(&es, "/ids.txt");
     assert_eq!(e.meta["uid"], "5");
     assert_eq!(e.meta["gid"], "100");
     assert!(e.meta["extra_fields"].contains("0x7875"));
@@ -696,7 +690,7 @@ fn unsupported_compression_method_errors_on_read() {
     let es: Vec<FsEntry> = fs.walk().filter_map(|r| r.ok()).collect();
     let e = find(&es, "/packed.bz2");
     assert_eq!(e.meta["compression_method"], "bzip2");
-    let err = fs.read_file(e).unwrap_err();
+    let err = fs.read_file(e).err().expect("bzip2 must be unsupported");
     assert!(err.to_string().contains("bzip2"), "{err}");
 }
 
@@ -834,7 +828,7 @@ impl ByteSource for FaultSource {
     }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         if offset >= self.fail_at {
-            return Err(io::Error::new(io::ErrorKind::Other, "injected read fault"));
+            return Err(io::Error::other("injected read fault"));
         }
         let avail = (self.fail_at - offset).min(buf.len() as u64) as usize;
         let have = self.inner.len().saturating_sub(offset as usize);

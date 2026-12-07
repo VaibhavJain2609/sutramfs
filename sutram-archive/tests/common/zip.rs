@@ -163,6 +163,8 @@ impl ZipBuilder {
         off
     }
 
+    // Test builder: mirrors the 12 fixed fields of a central-directory record.
+    #[allow(clippy::too_many_arguments)]
     fn push_cd(
         &mut self,
         local_off: u64,
