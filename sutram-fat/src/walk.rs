@@ -401,6 +401,11 @@ impl Iterator for Walk<'_> {
                             });
                         }
                         Err(e) => {
+                            // The root pseudo-entry comes from the BPB, not the
+                            // directory bytes: still offer it, then the error.
+                            if path == "/" {
+                                self.queue.push_back(Ok(self.root_entry(&loc)));
+                            }
                             if let r @ Some(_) = self.fail(e) {
                                 return r;
                             }

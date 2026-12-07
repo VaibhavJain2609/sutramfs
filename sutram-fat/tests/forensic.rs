@@ -457,3 +457,27 @@ fn strict_mode_aborts_on_io_error() {
     // Strict mode: the first error is terminal — the walk ends there.
     assert_eq!(items_after_err, 0, "strict walk yielded items after an error");
 }
+
+#[test]
+fn truncated_fat_read_file_errors() {
+    use sutram_fs::EntryKind;
+    let full = common::build_fat32();
+    let fs = FatParser.mount(Arc::new(full.clone()) as Arc<dyn ByteSource>).unwrap();
+    let entries: Vec<_> = fs.walk().flatten().collect();
+    let (e, start) = entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::File && !e.is_deleted() && e.size > 1)
+        .filter_map(|e| e.allocated_ranges.first().map(|r| (e, r.0)))
+        .max_by_key(|x| x.1)
+        .expect("a live file with data");
+    let cut = full[..start as usize + 1].to_vec();
+    let fs = FatParser.mount(Arc::new(cut) as Arc<dyn ByteSource>).unwrap();
+    let mut buf = Vec::new();
+    let err = fs
+        .read_file(e)
+        .unwrap()
+        .read_to_end(&mut buf)
+        .expect_err("short data must not read as success");
+    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+    assert!(err.to_string().contains("truncated"));
+}

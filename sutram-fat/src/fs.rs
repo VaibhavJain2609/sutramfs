@@ -161,6 +161,13 @@ impl FatFs {
                     .src
                     .read_slice(self.bs.root_dir_offset, self.bs.root_dir_size as usize)
                     .map_err(FsError::Io)?;
+                if (data.len() as u64) < self.bs.root_dir_size {
+                    return Err(FsError::truncated(
+                        self.bs.root_dir_offset,
+                        self.bs.root_dir_size,
+                        data.len() as u64,
+                    ));
+                }
                 Ok((
                     data,
                     vec![(0, self.bs.root_dir_offset, self.bs.root_dir_size)],
@@ -169,6 +176,16 @@ impl FatFs {
             DirLoc::Chain(start) => {
                 let clusters = self.chain(start, usize::MAX)?;
                 if clusters.is_empty() {
+                    if self.bs.bpb_overruns_source && start >= 2 {
+                        // The start cluster lies in the clamped-away part of
+                        // the volume: the directory is beyond the image end.
+                        let (off, len) = self.cluster_range(start);
+                        return Err(FsError::truncated(
+                            off,
+                            len,
+                            self.src.len().saturating_sub(off),
+                        ));
+                    }
                     return Ok((Vec::new(), Vec::new()));
                 }
                 let mut data = Vec::with_capacity(clusters.len() * self.bs.cluster_size as usize);
@@ -182,7 +199,9 @@ impl FatFs {
                     map.push((logical, off, got));
                     logical += got;
                     if got < len {
-                        break; // truncated image — emit what we have
+                        // Truncated image: never present a short directory
+                        // as a complete (possibly empty) listing.
+                        return Err(FsError::truncated(off, len, got));
                     }
                 }
                 Ok((data, map))
@@ -498,7 +517,15 @@ impl Read for ExtentReader {
             self.off_in += n as u64;
             self.remaining -= n as u64;
             if n == 0 {
-                break;
+                // Evidence ended before the file did: never a clean EOF.
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    format!(
+                        "truncated image: data at {:#x} is beyond end of source ({} bytes missing)",
+                        off + self.off_in,
+                        self.remaining
+                    ),
+                ));
             }
             return Ok(n);
         }
