@@ -12,3 +12,6 @@ categories = ["filesystem", "parsing"]
 sutram-io      = { path = "../sutram-io",      version = "0.1" }
 sutram-fs      = { path = "../sutram-fs",      version = "0.1" }
 sutram-archive = { path = "../sutram-archive", version = "0.1" }
+
+[dev-dependencies]
+sha2 = "0.10"

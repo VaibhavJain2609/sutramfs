@@ -18,8 +18,10 @@ const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
     0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd192e819, 0xd6990624, 0xf40e3585,
-    0x106aa070, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
@@ -169,4 +171,93 @@ pub fn sha256_hex(data: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(data);
     to_hex(&h.finish())
+}
+
+#[cfg(test)]
+mod sha_tests {
+    use super::*;
+    use sha2::{Digest, Sha256 as Ref};
+
+    #[test]
+    fn sha256_nist_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        let mut h = Sha256::new();
+        let chunk = [b'a'; 1000];
+        for _ in 0..1000 {
+            h.update(&chunk);
+        }
+        assert_eq!(
+            to_hex(&h.finish()),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn sha256_k_table_matches_sha2_constants() {
+        // Round constants are the first 32 fractional bits of cbrt of the first 64 primes.
+        let mut primes = Vec::new();
+        let mut n = 2u32;
+        while primes.len() < 64 {
+            if primes.iter().all(|p| n % p != 0) {
+                primes.push(n);
+            }
+            n += 1;
+        }
+        for (i, p) in primes.iter().enumerate() {
+            // integer cube root of p * 2^96, floor, then low 32 bits
+            let target = (*p as u128) << 96;
+            let (mut lo, mut hi) = (0u128, 1u128 << 36);
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if mid.checked_pow(3).is_some_and(|c| c <= target) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            assert_eq!(K[i], (lo & 0xffff_ffff) as u32, "K[{i}]");
+        }
+    }
+
+    #[test]
+    fn sha256_streaming_chunk_sizes() {
+        let data: Vec<u8> = (0..(1 << 20) + 77).map(|i| (i * 31 + 7) as u8).collect();
+        let want = format!("{:x}", Ref::digest(&data));
+        for &cs in &[1usize, 63, 64, 65, 1 << 20] {
+            let sl = if cs == 1 { &data[..5000] } else { &data[..] };
+            let want = if cs == 1 { format!("{:x}", Ref::digest(sl)) } else { want.clone() };
+            let mut h = Sha256::new();
+            for c in sl.chunks(cs) {
+                h.update(c);
+            }
+            assert_eq!(to_hex(&h.finish()), want, "chunk {cs}");
+        }
+    }
+
+    #[test]
+    fn sha256_matches_sha2_crate() {
+        let mut s = 0x1234_5678_9abc_def1u64;
+        let mut next = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        };
+        for _ in 0..10_000 {
+            let len = (next() % 300) as usize;
+            let v: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+            assert_eq!(sha256_hex(&v), format!("{:x}", Ref::digest(&v)));
+        }
+    }
 }
