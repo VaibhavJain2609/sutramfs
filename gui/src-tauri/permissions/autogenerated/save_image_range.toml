@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-image-range"
+description = "Enables the save_image_range command without any pre-configured scope."
+commands.allow = ["save_image_range"]
+
+[[permission]]
+identifier = "deny-save-image-range"
+description = "Denies the save_image_range command without any pre-configured scope."
+commands.deny = ["save_image_range"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-entries"
+description = "Enables the export_entries command without any pre-configured scope."
+commands.allow = ["export_entries"]
+
+[[permission]]
+identifier = "deny-export-entries"
+description = "Denies the export_entries command without any pre-configured scope."
+commands.deny = ["export_entries"]

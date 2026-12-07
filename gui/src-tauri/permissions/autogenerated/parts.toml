@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-parts"
+description = "Enables the parts command without any pre-configured scope."
+commands.allow = ["parts"]
+
+[[permission]]
+identifier = "deny-parts"
+description = "Denies the parts command without any pre-configured scope."
+commands.deny = ["parts"]
