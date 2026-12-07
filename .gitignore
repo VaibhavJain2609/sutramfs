@@ -1,5 +1,5 @@
-# Build output
-/target/
+# Build output (any crate, tool or fuzz dir)
+target/
 gui/node_modules/
 gui/.next/
 gui/tsconfig.tsbuildinfo
@@ -15,3 +15,15 @@ differential/images/
 
 # Tool dirs
 .serena/
+
+# Local secrets (Jira credentials etc.)
+.env
+.env.*
+
+# local knowledge graph (graphify)
+graphify-out/
+
+# Local Jira tooling and its state (kept out of the public repo)
+.claude/jira_cli.py
+.claude/jira_import_state.json
+.claude/__pycache__/
