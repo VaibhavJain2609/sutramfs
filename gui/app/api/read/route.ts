@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { getClient } from "@/lib/grpc";
+import { contentDisposition } from "@/lib/content-disposition";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -58,11 +59,13 @@ export async function GET(req: NextRequest) {
     const name = fpath.split("/").pop() || "file";
     const headers: Record<string, string> = {
       "content-type": "application/octet-stream",
+      "x-content-type-options": "nosniff",
       "cache-control": "no-store",
     };
     if (p.get("download") === "1") {
-      headers["content-disposition"] =
-        `attachment; filename="${name.replace(/"/g, "_")}"`;
+      // Non-Latin-1 names would make the Response constructor throw (500);
+      // RFC 6266/5987 encoding keeps CR/LF, quotes and separators out.
+      headers["content-disposition"] = contentDisposition(name);
     }
     return new Response(stream, { headers });
   } catch (e: any) {

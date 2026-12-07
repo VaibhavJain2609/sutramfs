@@ -15,6 +15,12 @@ export interface MountInfo {
   offset: number;
   length: number;
   label?: string;
+  // client-side: options the volume was mounted with (for the report's Method)
+  options?: { strict: boolean; check_magic: boolean; include_orphans: boolean };
+  // client-side: partition index within the image, when mounted from a partition
+  partition?: number;
+  // client-side: filesystem info returned at mount time
+  info?: FsInfo;
 }
 
 export interface FsInfo {
@@ -104,7 +110,12 @@ export interface AndroidLayout {
 export interface CarveHit {
   offset: number;
   len: number;
+  /** Free-form label: CLI Debug name ("Png") in the browser, MagicType::name() on desktop. */
   kind: string;
+  /** Desktop only: suggested extension (may be empty). */
+  ext?: string;
+  /** Desktop only: true when the signature matched exactly. */
+  exact?: boolean;
 }
 
 export interface Health {
@@ -114,3 +125,9 @@ export interface Health {
   sutramfsd: string;
   log: string[];
 }
+
+/** One JSON object from `sutramfs remnants` (shape varies by filesystem). */
+export type RemnantRecord = Record<string, unknown>;
+
+/** One row of a `sutramfs rebuild` restore plan. */
+export type PlanRow = Record<string, unknown>;

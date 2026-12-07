@@ -5,20 +5,31 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "build:desktop-ui": "node -e \"process.env.SUTRAM_STATIC_EXPORT='1';require('child_process').execSync('next build',{stdio:'inherit'})\"",
+    "sidecar": "node scripts/prepare-sidecar.mjs",
+    "tauri": "tauri",
+    "tauri:dev": "npm run sidecar && tauri dev",
+    "tauri:build": "npm run sidecar -- --release && tauri build",
+    "test": "vitest run"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.13.4",
     "@grpc/proto-loader": "^0.7.13",
+    "@tauri-apps/api": "^2.13.0",
     "next": "^15.5.4",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.11",
+    "@tauri-apps/cli": "^2.13.0",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.10",
+    "jsdom": "^31.0.1",
     "tailwindcss": "^4.1.11",
-    "typescript": "^5.9.2"
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.7"
   }
 }

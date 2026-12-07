@@ -1,303 +1,348 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { streamNdjson } from "@/lib/api";
+import { useEffect, useMemo, useState } from "react";
+import { api, isTauri, type ExportProgress, type RebuildRow } from "@/lib/api";
 import { useMounts } from "@/lib/mounts";
 import { useToast } from "@/lib/toast";
+import { useWalk, useWorkspace } from "@/lib/workspace";
 import { useActivity } from "@/lib/activity";
-import { fmtHex } from "@/lib/format";
+import { csvCell, saveBlob } from "@/lib/download";
+import { basename, dirname, errMsg, fmtBytes, fmtCount } from "@/lib/format";
+import { entryState, isGone, recoverPct, recoveryBucket } from "@/lib/findings";
+import type { FsEntry } from "@/lib/types";
 import {
-  Badge, btn, Button, Empty, Err, input, Panel, ProgressBar, Spinner, Toggle,
+  Button, Card, Check, Empty, Err, Field, inputCls, LinkButton, PageHeader, ProgressBar,
+  Segmented, Spinner, Tag, th, thFirst, theadRow,
 } from "@/components/ui";
-import { Icon } from "@/lib/icons";
+import MountPicker from "@/components/mount-picker";
+import { WalkNotice } from "@/components/walk-notice";
 
-// NTFS dead-filesystem recovery: scan for orphaned FILE/INDX records
-// (`sutramfs remnants`), then build a restore plan (`sutramfs rebuild`).
+const PAGE = 300;
+const TONE = { Intact: "var(--color-success-dot)", Partial: "var(--color-partial)", Lost: "var(--color-dot)", Unknown: "var(--color-line-strong)" };
 
-export default function RecoveryPage() {
+function key(e: FsEntry) {
+  return `${e.entry_id}|${e.path}`;
+}
+
+function DeletedFiles() {
+  const { mounts } = useMounts();
+  const toast = useToast();
+  const { volume, setVolume, ensureWalk, addLog, addExport } = useWorkspace();
+  const walk = useWalk(volume);
+  const mount = mounts.find((m) => m.id === volume);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [manifest, setManifest] = useState(true);
+  const [times, setTimes] = useState(true);
+  const [only, setOnly] = useState<"all" | "Intact" | "Partial" | "Lost">("all");
+  const [shown, setShown] = useState(PAGE);
+  const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (volume) ensureWalk(volume);
+    setSel(new Set());
+  }, [volume, ensureWalk]);
+
+  const gone = useMemo(
+    () =>
+      walk.entries
+        .filter((e) => isGone(e) && e.kind === "file" && !e.error)
+        .sort((a, b) => (recoverPct(b) ?? -1) - (recoverPct(a) ?? -1) || b.size - a.size),
+    [walk.entries],
+  );
+  const buckets = useMemo(() => {
+    const b = { Intact: 0, Partial: 0, Lost: 0, Unknown: 0 };
+    for (const e of gone) b[recoveryBucket(e)]++;
+    return b;
+  }, [gone]);
+  const rows = only === "all" ? gone : gone.filter((e) => recoveryBucket(e) === only);
+  const chosen = gone.filter((e) => sel.has(key(e)));
+
+  const recover = async () => {
+    if (!chosen.length) return;
+    setErr(null);
+    setProgress({ done: 0, total: chosen.length, current: "" });
+    try {
+      const res = await api.exportEntries(volume, chosen.map((e) => e.path), { manifest, onProgress: setProgress });
+      if (!res) return;
+      const failed = res.files.filter((f) => f.error);
+      for (const f of res.files) {
+        if (f.error) continue;
+        const e = chosen.find((c) => c.path === f.source);
+        addExport({
+          t: Date.now(), mount: volume, path: f.source, name: basename(f.source), bytes: f.bytes || e?.size || 0,
+          sha256: f.sha256 ?? undefined,
+          modified: e?.timestamps.modified.has_value ? e?.timestamps.modified.unix_nanos : undefined,
+          created: e?.timestamps.created.has_value ? e?.timestamps.created.unix_nanos : undefined,
+        });
+      }
+      if (times) {
+        const head = "path,state,recovery,size,created_utc,modified_utc,accessed_utc,changed_utc,deleted_utc\n";
+        const body = chosen
+          .map((e) => {
+            const t = e.timestamps;
+            const iso = (x: typeof t.modified) => (x.has_value ? new Date(x.unix_nanos / 1e6).toISOString() : "");
+            return [e.path, entryState(e), e.recovery, e.size, iso(t.created), iso(t.modified), iso(t.accessed), iso(t.changed), iso(t.deleted)].map(csvCell).join(",");
+          })
+          .join("\n");
+        saveBlob("original-timestamps.csv", head + body, "text/csv");
+      }
+      addLog(`Recovered ${res.files.length - failed.length} files${manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}`);
+      if (failed.length) setErr(failed.map((f) => `${f.source}: ${f.error}`).join("\n"));
+      toast.push(`Recovered ${res.files.length - failed.length} of ${res.files.length} files`, failed.length ? "error" : "success");
+      setSel(new Set());
+    } catch (e) {
+      setErr(errMsg(e));
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  if (!mount)
+    return (
+      <Card>
+        <Empty icon="recycle" title="No volume mounted" hint="Mount a volume to list its deleted files." action={<LinkButton href="/" variant="primary">Add evidence</LinkButton>} />
+      </Card>
+    );
+
+  const total = gone.length || 1;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-3">
+        <MountPicker value={volume} onChange={setVolume} />
+        {walk.running && (
+          <span className="flex items-center gap-2 text-[12.5px] text-[var(--color-muted)]" role="status">
+            <Spinner size={12} /> Walking · {fmtCount(walk.entries.length)} entries
+          </span>
+        )}
+      </div>
+      <WalkNotice id={volume} walk={walk} />
+
+      <Card>
+        <div className="flex h-3.5 gap-0.5 overflow-hidden rounded-[7px]" role="img" aria-label="Recoverability of deleted files">
+          {(["Intact", "Partial", "Lost", "Unknown"] as const).map((b) =>
+            buckets[b] ? <div key={b} style={{ flex: buckets[b] / total, background: TONE[b] }} /> : null,
+          )}
+          {!gone.length && <div className="flex-1 bg-[var(--color-line-soft)]" />}
+        </div>
+        <div className="mt-2.5 flex flex-wrap gap-x-5.5 gap-y-2 text-[12.5px]">
+          <span><span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px]" style={{ background: TONE.Intact }} /> Intact <b>{fmtCount(buckets.Intact)}</b> · every cluster still unallocated</span>
+          <span><span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px]" style={{ background: TONE.Partial }} /> Partial <b>{fmtCount(buckets.Partial)}</b> · some clusters reused</span>
+          <span><span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px]" style={{ background: TONE.Lost }} /> Lost <b>{fmtCount(buckets.Lost)}</b> · metadata only</span>
+          {buckets.Unknown > 0 && <span><span aria-hidden className="mr-1 inline-block h-2.5 w-2.5 rounded-[3px]" style={{ background: TONE.Unknown }} /> Not assessed <b>{fmtCount(buckets.Unknown)}</b></span>}
+        </div>
+      </Card>
+
+      <section aria-label="Deleted files" className="overflow-hidden rounded-xl border border-[var(--color-line)] bg-white">
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-[var(--color-line)] px-4 py-3">
+          <Segmented
+            label="Recoverability"
+            value={only}
+            onChange={(v) => { setOnly(v); setShown(PAGE); }}
+            options={[
+              { value: "all", label: "All" },
+              { value: "Intact", label: "Intact" },
+              { value: "Partial", label: "Partial" },
+              { value: "Lost", label: "Lost" },
+            ]}
+          />
+          <Button size="sm" variant="ghost" onClick={() => setSel(new Set(rows.filter((e) => recoveryBucket(e) !== "Lost").map(key)))}>
+            Select all recoverable
+          </Button>
+          <span className="ml-auto text-[12.5px] text-[var(--color-muted)]">{fmtCount(rows.length)} deleted files</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[680px] border-collapse">
+            <thead>
+              <tr className={theadRow}>
+                <th className={thFirst} style={{ width: 28 }}><span className="sr-only">Select</span></th>
+                <th className={th}>File</th>
+                <th className={th}>Original location</th>
+                <th className={th}>Size</th>
+                <th className={th} style={{ minWidth: 170 }}>Recoverable</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.slice(0, shown).map((e) => {
+                const k = key(e);
+                const p = recoverPct(e);
+                const b = recoveryBucket(e);
+                const lost = b === "Lost";
+                return (
+                  <tr key={k} className="border-t border-[var(--color-line-soft)]" style={{ background: sel.has(k) ? "var(--color-sel-soft)" : undefined }}>
+                    <td className="px-4 py-2.5">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${e.name}`}
+                        disabled={lost}
+                        className="h-4 w-4 accent-[var(--color-accent)] disabled:cursor-not-allowed"
+                        checked={sel.has(k)}
+                        onChange={() => {
+                          const n = new Set(sel);
+                          if (n.has(k)) n.delete(k);
+                          else n.add(k);
+                          setSel(n);
+                        }}
+                      />
+                    </td>
+                    <td className="max-w-[260px] truncate px-2 py-2.5 font-medium" title={e.path}>
+                      {e.name || basename(e.path)}
+                      {entryState(e) === "Orphan" && <span className="ml-1.5"><Tag color="var(--color-orphan)" bg="var(--color-orphan-bg)">orphan</Tag></span>}
+                    </td>
+                    <td className="mono max-w-[260px] truncate px-2 py-2.5 text-[12.5px] text-[var(--color-muted)]" title={dirname(e.path)}>
+                      {entryState(e) === "Orphan" ? "$ORPHANED (parent lost)" : dirname(e.path)}
+                    </td>
+                    <td className="mono px-2 py-2.5 text-[12.5px] text-[var(--color-muted)]">{fmtBytes(e.size)}</td>
+                    <td className="px-2 py-2.5 pr-4">
+                      <div className="flex items-center gap-2.5">
+                        <ProgressBar value={p ?? 0} max={100} color={TONE[b]} label={`${e.name} recoverable`} />
+                        <span className="mono min-w-[52px] text-[12px] text-[var(--color-ink-2)]">{p === null ? "unknown" : `${p}%`}</span>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {rows.length > shown && (
+          <div className="border-t border-[var(--color-line-soft)] p-3 text-center">
+            <Button size="sm" onClick={() => setShown((s) => s + PAGE)}>Show more ({fmtCount(rows.length - shown)} remaining)</Button>
+          </div>
+        )}
+        {!walk.running && gone.length === 0 && (
+          <Empty icon="recycle" title="No deleted files found" hint="The walk found no deleted or orphaned files on this volume. Try the carving page for content in unallocated space." />
+        )}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3.5 border-t border-[var(--color-line)] bg-[var(--color-sidebar)] px-4 py-3.5">
+          <Field label="Save to">
+            <span className="mono flex min-h-[34px] min-w-[260px] items-center rounded-lg border border-[var(--color-line-strong)] bg-[var(--color-subtle)] px-2.5 text-[12.5px] text-[var(--color-ink-2)]">
+              {isTauri() ? "Chosen in a folder dialog when you recover" : "Your browser's download folder"}
+            </span>
+          </Field>
+          <Check checked={manifest} onChange={setManifest} label="Write a SHA-256 manifest" />
+          <Check checked={times} onChange={setTimes} label="Record original timestamps" />
+          <Button variant="primary" className="ml-auto" onClick={recover} disabled={!chosen.length || !!progress}>
+            {progress
+              ? `Recovering ${progress.done} of ${progress.total}…`
+              : chosen.length
+                ? `Recover ${chosen.length} file${chosen.length === 1 ? "" : "s"}`
+                : "Select files to recover"}
+          </Button>
+        </div>
+      </section>
+      <Err msg={err} />
+    </>
+  );
+}
+
+function RebuildTree() {
   const { mounts } = useMounts();
   const toast = useToast();
   const { setStatus } = useActivity();
+  const { volume, remnants, addLog } = useWorkspace();
+  const current = mounts.find((m) => m.id === volume);
   const images = [...new Set(mounts.map((m) => m.image))];
   const [image, setImage] = useState("");
-  const [offset, setOffset] = useState("");
-  const [len, setLen] = useState("");
-  const [alignedOnly, setAlignedOnly] = useState(false);
-  const [excludeLive, setExcludeLive] = useState(true);
+  const [partition, setPartition] = useState("");
   const [under, setUnder] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<RebuildRow[] | null>(null);
+  const [log, setLog] = useState("");
+  const [err, setErr] = useState<string | null>(null);
 
-  const [scanning, setScanning] = useState(false);
-  const [scanErr, setScanErr] = useState<string | null>(null);
-  const [scanLog, setScanLog] = useState<string[]>([]);
-  const [remnants, setRemnants] = useState<any[]>([]);
-  const remnantsRef = useRef<string[]>([]);
-  const abortRef = useRef<AbortController | null>(null);
-  const logRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!image && current) {
+      setImage(current.image);
+      if (current.partition !== undefined) setPartition(String(current.partition));
+    }
+  }, [current, image]);
 
-  const [rebuilding, setRebuilding] = useState(false);
-  const [plan, setPlan] = useState<any[] | null>(null);
-  const [rebuildErr, setRebuildErr] = useState<string | null>(null);
-  const [rebuildLog, setRebuildLog] = useState("");
+  const useScan = !!remnants && remnants.done && remnants.image === image.trim() && remnants.records.length > 0;
 
-  const pushLog = (l: string) => {
-    setScanLog((p) => [...p.slice(-300), l]);
-    requestAnimationFrame(() => {
-      logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
-    });
-  };
-
-  const scan = async () => {
-    if (!image.trim()) return;
-    abortRef.current?.abort();
-    const ac = new AbortController();
-    abortRef.current = ac;
-    setScanning(true);
-    setScanErr(null);
-    setScanLog([]);
-    setRemnants([]);
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
     setPlan(null);
-    remnantsRef.current = [];
-    setStatus("scanning for NTFS remnants…");
+    setStatus("Rebuilding directory tree…");
     try {
-      const qs = new URLSearchParams({ image: image.trim() });
-      if (offset) qs.set("offset", offset);
-      if (len) qs.set("len", len);
-      if (alignedOnly) qs.set("aligned_only", "1");
-      if (excludeLive) qs.set("exclude_live_mft", "1");
-      const lines: any[] = [];
-      await streamNdjson(`/api/remnants?${qs}`, {
-        signal: ac.signal,
-        onEntry: (e) => {
-          remnantsRef.current.push(JSON.stringify(e));
-          lines.push(e);
-          if (lines.length % 20 === 0) setRemnants([...lines]);
-        },
-        onLog: pushLog,
-        onError: setScanErr,
-        onDone: (code) => pushLog(`-- scan finished (exit ${code})`),
+      const res = await api.rebuild({
+        image: image.trim(),
+        partition,
+        under: under || undefined,
+        remnantsJsonl: useScan ? remnants!.records.map((r) => JSON.stringify(r)).join("\n") : undefined,
       });
-      setRemnants(lines);
-      toast.push(`${lines.length} remnant records`, "success");
-    } catch (e: any) {
-      if (e.name !== "AbortError") {
-        setScanErr(e.message);
-        toast.push(e.message, "error");
-      }
+      setPlan(res.plan);
+      setLog(res.log);
+      addLog(`Built a restore plan for ${basename(image)}: ${res.plan.length} rows`);
+      toast.push(`${fmtCount(res.plan.length)} rows in the restore plan`, "success");
+    } catch (e) {
+      setErr(errMsg(e));
     } finally {
-      setScanning(false);
+      setBusy(false);
       setStatus("");
     }
   };
-
-  const rebuild = async () => {
-    if (!image.trim()) return;
-    setRebuilding(true);
-    setRebuildErr(null);
-    setPlan(null);
-    setRebuildLog("");
-    setStatus("rebuilding tree…");
-    try {
-      const res = await fetch("/api/rebuild", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          image: image.trim(),
-          offset: offset || undefined,
-          len: len || undefined,
-          under: under || undefined,
-          remnantsJsonl:
-            remnantsRef.current.length > 0
-              ? remnantsRef.current.join("\n")
-              : undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setPlan(data.plan);
-      setRebuildLog(data.log);
-      toast.push(`${data.plan.length} plan rows`, "success");
-    } catch (e: any) {
-      setRebuildErr(e.message);
-      toast.push(e.message, "error");
-    } finally {
-      setRebuilding(false);
-      setStatus("");
-    }
-  };
-
-  const byKind = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of remnants) {
-      const k = r.kind ?? r.record_type ?? "unknown";
-      m.set(k, (m.get(k) ?? 0) + 1);
-    }
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
-  }, [remnants]);
-
-  const planCols = plan
-    ? [...new Set(plan.flatMap((r) => Object.keys(r)))].filter((k) => k !== "raw")
-    : [];
-
-  const exportPlan = () => {
-    if (!plan) return;
-    const url = URL.createObjectURL(
-      new Blob([plan.map((r) => JSON.stringify(r)).join("\n")], { type: "application/json" }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "sutramfs-restore-plan.jsonl";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const field = (label: string, node: React.ReactNode) => (
-    <label className="block">
-      <span className="mb-1 block text-[11px] text-[var(--color-faint)]">{label}</span>
-      {node}
-    </label>
-  );
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <Panel title="NTFS remnants scan">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <div className="col-span-2 md:col-span-4">
-            {field("image", (
-              <>
-                <input className={`${input} mono`} list="sutram-images" placeholder="/path/to/disk.img"
-                  value={image} onChange={(e) => setImage(e.target.value)} />
-                <datalist id="sutram-images">
-                  {images.map((i) => <option key={i} value={i} />)}
-                </datalist>
-              </>
-            ))}
-          </div>
-          {field("offset", <input className={input} value={offset} onChange={(e) => setOffset(e.target.value)} placeholder="0" />)}
-          {field("length", <input className={input} value={len} onChange={(e) => setLen(e.target.value)} placeholder="to end" />)}
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-          <Toggle checked={alignedOnly} onChange={setAlignedOnly} label="aligned records only" />
-          <Toggle checked={excludeLive} onChange={setExcludeLive} label="exclude live $MFT" />
-          <span className="flex-1" />
-          {scanning ? (
-            <Button icon="stop" onClick={() => abortRef.current?.abort()}>stop</Button>
-          ) : (
-            <Button variant="primary" icon="search" onClick={scan} disabled={!image.trim()}>
-              scan
-            </Button>
-          )}
-        </div>
-        <Err msg={scanErr} />
-        {scanLog.length > 0 && (
-          <div
-            ref={logRef}
-            className="mono mt-3 max-h-36 overflow-auto rounded-md border border-[var(--color-edge)] bg-[var(--color-bg)] p-2 text-[11px] text-[var(--color-dim)]"
-          >
-            {scanLog.map((l, i) => <div key={i}>{l}</div>)}
-            {scanning && <div className="text-[var(--color-accent)]">▌</div>}
-          </div>
-        )}
-      </Panel>
-
-      {remnants.length > 0 && (
-        <Panel
-          title={`Remnants (${remnants.length})`}
-          right={
-            <div className="flex items-center gap-2">
-              {byKind.map(([k, n]) => (
-                <Badge key={k}>{k}: {n}</Badge>
-              ))}
-            </div>
-          }
-          pad={false}
-        >
-          <div className="max-h-64 overflow-auto">
-            <table className="w-full text-left text-[12px]">
-              <thead className="sticky top-0 bg-[var(--color-panel)] text-[var(--color-faint)]">
-                <tr className="border-b border-[var(--color-edge)]">
-                  <th className="px-3.5 py-1.5 font-medium">offset</th>
-                  <th className="px-1 py-1.5 font-medium">kind</th>
-                  <th className="px-1 py-1.5 font-medium">name / path</th>
-                </tr>
-              </thead>
-              <tbody>
-                {remnants.slice(0, 2000).map((r, i) => (
-                  <tr key={i} className="border-b border-[var(--color-edge)]/40 hover:bg-[var(--color-panel2)]">
-                    <td className="mono px-3.5 py-1">
-                      {r.offset !== undefined ? fmtHex(Number(r.offset)) : "-"}
-                    </td>
-                    <td className="px-1 py-1">{r.kind ?? r.record_type ?? "-"}</td>
-                    <td className="mono max-w-0 truncate px-1 py-1" title={r.path ?? r.name ?? ""}>
-                      {r.path ?? r.name ?? "-"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {remnants.length > 2000 && (
-              <p className="p-2 text-[11px] text-[var(--color-faint)]">
-                …and {(remnants.length - 2000).toLocaleString()} more
-              </p>
-            )}
-          </div>
-        </Panel>
-      )}
-
-      <Panel title="Restore plan">
-        <div className="flex flex-wrap items-end gap-3">
-          {field("rebuild under", (
-            <input className={`${input} w-64 mono`} value={under} onChange={(e) => setUnder(e.target.value)} placeholder="/" />
-          ))}
-          <Button
-            variant="primary" icon="recycle"
-            onClick={rebuild}
-            disabled={rebuilding || !image.trim()}
-          >
-            {rebuilding ? <Spinner size={12} /> : null}
-            {remnants.length ? "rebuild from scan" : "rebuild (fresh scan)"}
+    <Card title="Rebuild a damaged directory tree" right={<span className="text-[12px] text-[var(--color-muted)]">NTFS · from FILE / INDX remnants</span>}>
+      <p className="m-0 mb-3 text-[12.5px] text-[var(--color-muted)]">
+        Reconstructs the old folder structure from record remnants and matches live files back to their original paths.
+        {useScan ? ` Uses the ${fmtCount(remnants!.records.length)} records from your last Carving scan.` : " Runs a fresh record scan first; a scan on the Carving page is reused if it covers this image."}
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Image" className="min-w-[280px] flex-1">
+          <input className={`${inputCls} mono`} list="sutram-rebuild-images" value={image} onChange={(e) => setImage(e.target.value)} placeholder="/path/to/disk.img" />
+          <datalist id="sutram-rebuild-images">{images.map((i) => <option key={i} value={i} />)}</datalist>
+        </Field>
+        <Field label="Partition"><input className={`${inputCls} w-24`} value={partition} onChange={(e) => setPartition(e.target.value)} /></Field>
+        <Field label="Rebuild under"><input className={`${inputCls} mono w-48`} value={under} onChange={(e) => setUnder(e.target.value)} placeholder="/" /></Field>
+        <Button variant="primary" onClick={run} disabled={busy || !image.trim()}>{busy ? "Rebuilding…" : "Build restore plan"}</Button>
+        {plan && plan.length > 0 && (
+          <Button icon="export" onClick={() => saveBlob("sutram-restore-plan.jsonl", plan.map((r) => JSON.stringify(r)).join("\n"), "application/json")}>
+            Export JSONL
           </Button>
-          {plan && (
-            <Button icon="export" onClick={exportPlan}>export jsonl</Button>
-          )}
+        )}
+      </div>
+      <Err msg={err} className="mt-3" />
+      {log && <pre className="mono m-0 mt-3 text-[12px] whitespace-pre-wrap text-[var(--color-muted)]">{log}</pre>}
+      {plan && plan.length === 0 && <Empty icon="recycle" title="Nothing to rebuild" hint="No reconstructible folders were found in the remnants." />}
+      {plan && plan.length > 0 && (
+        <div className="mt-3 max-h-[420px] overflow-auto rounded-[10px] border border-[var(--color-line)]">
+          <table className="w-full min-w-[640px] border-collapse">
+            <thead className="sticky top-0">
+              <tr className={theadRow}>
+                <th className={thFirst}>Original path</th>
+                <th className={th}>Live file</th>
+                <th className={th}>Size</th>
+                <th className={th}>Records</th>
+              </tr>
+            </thead>
+            <tbody>
+              {plan.slice(0, 2000).map((r, i) => (
+                <tr key={i} className="border-t border-[var(--color-line-soft)]">
+                  <td className="mono max-w-[320px] truncate px-4 py-2 text-[12.5px]" title={r.restore ?? r.raw}>{r.restore ?? r.raw}</td>
+                  <td className="mono max-w-[260px] truncate px-2 py-2 text-[12.5px] text-[var(--color-ink-2)]" title={r.live}>{r.live || "–"}</td>
+                  <td className="mono px-2 py-2 text-[12.5px] text-[var(--color-muted)]">{r.size !== undefined ? fmtBytes(r.size) : ""}</td>
+                  <td className="mono px-2 py-2 pr-4 text-[12px] text-[var(--color-muted)]">
+                    {r.old_recno !== undefined ? `#${r.old_recno} → #${r.live_recno}` : ""}
+                    {r.ambiguous && <span className="ml-1.5"><Tag color="var(--color-deleted)" bg="var(--color-deleted-bg)">ambiguous</Tag></span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-        <Err msg={rebuildErr} />
-        {rebuildLog && (
-          <pre className="mono mt-2 text-[11px] text-[var(--color-dim)]">{rebuildLog}</pre>
-        )}
-        {plan && (
-          <div className="mt-3 max-h-96 overflow-auto rounded-md border border-[var(--color-edge)]">
-            {planCols.length > 0 ? (
-              <table className="w-full text-left text-[12px]">
-                <thead className="sticky top-0 bg-[var(--color-panel2)] text-[var(--color-faint)]">
-                  <tr>
-                    {planCols.map((c) => (
-                      <th key={c} className="px-2 py-1.5 font-medium">{c}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {plan.slice(0, 2000).map((r, i) => (
-                    <tr key={i} className="border-t border-[var(--color-edge)]/40">
-                      {planCols.map((c) => (
-                        <td key={c} className="mono max-w-0 truncate px-2 py-1" title={String(r[c] ?? "")}>
-                          {typeof r[c] === "object" ? JSON.stringify(r[c]) : String(r[c] ?? "")}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <pre className="mono whitespace-pre-wrap p-3 text-[11px]">
-                {JSON.stringify(plan.slice(0, 50), null, 2)}
-              </pre>
-            )}
-          </div>
-        )}
-        {plan && plan.length === 0 && (
-          <Empty icon="recycle" title="empty plan" hint="no reconstructible directories found" />
-        )}
-      </Panel>
+      )}
+    </Card>
+  );
+}
+
+export default function RecoveryPage() {
+  return (
+    <div className="flex flex-col gap-4.5 px-7 py-6">
+      <PageHeader title="Recovery" sub="Deleted and orphaned files, ranked by how much of their content survives" />
+      <DeletedFiles />
+      <RebuildTree />
     </div>
   );
 }

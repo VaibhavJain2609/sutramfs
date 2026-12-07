@@ -1,0 +1,515 @@
+"use client";
+
+// Session-wide workspace state shared by every page:
+//  * walk cache per mounted volume (one walk feeds Files, Overview,
+//    Timeline, Recovery and Report instead of each page re-walking)
+//  * the currently selected volume
+//  * bookmarks ("Add to report"), persisted in localStorage scoped per
+//    evidence image (see lib/case.ts) so cases never bleed into each other
+//  * a session activity log and export records (sessionStorage, scoped per
+//    case like the report) — a convenience trail, NOT a tamper-evident log
+//  * the last carve / remnant scan results, tagged with the image/partition
+//    they came from and hidden when another volume is selected
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { streamWalk } from "./api";
+import { useMounts } from "./mounts";
+import { errMsg, isAbort } from "./format";
+import {
+  caseIdFor,
+  caseKey,
+  imageBookmarksKey,
+  LEGACY_KEYS,
+  migrateLegacyKeys,
+  RECENTS_KEY,
+  removeKeys,
+  sessionExportsKey,
+  sessionLogKey,
+} from "./case";
+import type { CarveHit, FsEntry, RemnantRecord } from "./types";
+
+export interface WalkState {
+  entries: FsEntry[];
+  running: boolean;
+  done: boolean;
+  /** The examiner stopped the walk; `entries` holds the partial result. */
+  stopped: boolean;
+  err: string | null;
+  startedAt: number;
+  finishedAt: number;
+}
+
+export type WalkStatus = "not-started" | "running" | "done" | "incomplete";
+
+/**
+ * Coarse walk status. A stopped or failed walk is "incomplete" (it may hold
+ * partial entries), never "not started".
+ */
+export function walkStatus(w: WalkState | undefined): WalkStatus {
+  if (!w || w.startedAt === 0) return "not-started";
+  if (w.running) return "running";
+  if (w.done) return "done";
+  return "incomplete";
+}
+
+export interface Bookmark {
+  key: string;
+  mount: string;
+  path: string;
+  name: string;
+  addedAt: number;
+  entry: FsEntry;
+  /** Evidence image the bookmark belongs to (its case scope). */
+  image?: string;
+}
+
+export interface LogItem {
+  t: number;
+  what: string;
+}
+
+export interface ExportRecord {
+  t: number;
+  mount: string;
+  path: string;
+  name: string;
+  bytes: number;
+  sha256?: string;
+  modified?: number;
+  created?: number;
+}
+
+export interface CarveResult {
+  image: string;
+  /** Partition index as entered ("" = whole image). */
+  partition: string;
+  /** Absolute image offset the hit offsets are relative to. */
+  baseOffset: number;
+  hits: CarveHit[];
+  log: string;
+  at: number;
+}
+
+export interface RemnantResult {
+  image: string;
+  /** Partition index as entered ("" = whole image). */
+  partition: string;
+  records: RemnantRecord[];
+  log: string[];
+  at: number;
+  done: boolean;
+}
+
+interface Ctx {
+  walks: Record<string, WalkState>;
+  startWalk: (id: string) => Promise<void>;
+  stopWalk: (id: string) => void;
+  ensureWalk: (id: string) => void;
+  volume: string;
+  setVolume: (id: string) => void;
+  bookmarks: Bookmark[];
+  toggleBookmark: (mount: string, e: FsEntry) => void;
+  isBookmarked: (mount: string, path: string) => boolean;
+  log: LogItem[];
+  /**
+   * Append to the session log of the current case, or of `forCase` (a
+   * caseIdFor(...) value) when the action is about to change the case,
+   * e.g. mounting another image.
+   */
+  addLog: (what: string, forCase?: string) => void;
+  exports: ExportRecord[];
+  addExport: (r: ExportRecord) => void;
+  /** Last carve result, or null when it belongs to another volume. */
+  carve: CarveResult | null;
+  setCarve: (r: CarveResult | null) => void;
+  /**
+   * Start a carve run: returns a setter that only writes while this run is
+   * the newest and its volume was not unmounted in between.
+   */
+  claimCarve: () => (r: CarveResult) => boolean;
+  /** Last remnant scan, or null when it belongs to another volume. */
+  remnants: RemnantResult | null;
+  setRemnants: (r: RemnantResult | null) => void;
+  claimRemnants: () => (r: RemnantResult) => boolean;
+  /** Hash of the mounted image set; scopes per-case localStorage keys. */
+  caseId: string;
+  /** Forget persisted case data (bookmarks, report notes, recent images). */
+  clearCaseData: () => void;
+}
+
+const WorkspaceCtx = createContext<Ctx | null>(null);
+
+const EMPTY: WalkState = {
+  entries: [],
+  running: false,
+  done: false,
+  stopped: false,
+  err: null,
+  startedAt: 0,
+  finishedAt: 0,
+};
+
+const VOLUME_KEY = "sutramfs.volume";
+
+function load<T>(store: Storage, key: string, fallback: T): T {
+  try {
+    const raw = store.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function save(store: Storage, key: string, v: unknown) {
+  try {
+    store.setItem(key, JSON.stringify(v));
+  } catch {
+    /* quota / private mode — keep in memory only */
+  }
+}
+
+/** True when a scan of `image`/`partition` belongs to the selected mount. */
+export function scanMatchesVolume(
+  r: { image: string; partition: string },
+  sel: { image: string; partition?: number } | undefined,
+  mountedImages: Set<string>,
+): boolean {
+  // Scans of images that are not mounted at all stay visible (the carve
+  // page accepts any image path); otherwise they must match the selection.
+  if (!mountedImages.has(r.image)) return true;
+  if (!sel || sel.image !== r.image) return false;
+  return r.partition === "" || sel.partition === undefined || String(sel.partition) === r.partition;
+}
+
+export function bookmarkKey(mount: string, path: string) {
+  return `${mount}::${path}`;
+}
+
+export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const { mounts } = useMounts();
+  const [walks, setWalks] = useState<Record<string, WalkState>>({});
+  const aborts = useRef<Record<string, AbortController>>({});
+  const walksRef = useRef(walks);
+  walksRef.current = walks;
+
+  const [volume, setVolumeState] = useState("");
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [log, setLog] = useState<LogItem[]>([]);
+  const [exports, setExports] = useState<ExportRecord[]>([]);
+  const [carveRaw, setCarveRaw] = useState<CarveResult | null>(null);
+  const [remnantsRaw, setRemnantsRaw] = useState<RemnantResult | null>(null);
+  const carveTok = useRef(0);
+  const remnantTok = useRef(0);
+
+  // Case scope: bookmarks are stored per evidence image and only those of
+  // currently mounted images are loaded.
+  const imagesKey = useMemo(() => [...new Set(mounts.map((m) => m.image))].sort().join("\n"), [mounts]);
+  const caseId = useMemo(() => caseIdFor(imagesKey ? imagesKey.split("\n") : []), [imagesKey]);
+  const imageOf = useRef<Map<string, string>>(new Map());
+  imageOf.current = new Map(mounts.map((m) => [m.id, m.image]));
+
+  useEffect(() => {
+    const images = imagesKey ? imagesKey.split("\n") : [];
+    setBookmarks(images.flatMap((img) => load<Bookmark[]>(localStorage, imageBookmarksKey(img), []).map((b) => ({ ...b, image: img }))));
+  }, [imagesKey]);
+
+  useEffect(() => {
+    migrateLegacyKeys(localStorage, sessionStorage);
+    setVolumeState(load(sessionStorage, VOLUME_KEY, ""));
+  }, []);
+
+  // Session log and export records are scoped per case (same id as the
+  // report). Entries made while nothing is mounted are held in memory and
+  // handed to the first case that opens.
+  const caseRef = useRef(caseId);
+  const pendingLog = useRef<LogItem[]>([]);
+  const pendingExports = useRef<ExportRecord[]>([]);
+  useEffect(() => {
+    caseRef.current = caseId;
+    if (!caseId) {
+      setLog(pendingLog.current);
+      setExports(pendingExports.current);
+      return;
+    }
+    const nextLog = [...pendingLog.current, ...load<LogItem[]>(sessionStorage, sessionLogKey(caseId), [])]
+      .sort((a, b) => b.t - a.t)
+      .slice(0, 200);
+    const nextExports = [...pendingExports.current, ...load<ExportRecord[]>(sessionStorage, sessionExportsKey(caseId), [])]
+      .sort((a, b) => b.t - a.t)
+      .slice(0, 500);
+    if (pendingLog.current.length) save(sessionStorage, sessionLogKey(caseId), nextLog);
+    if (pendingExports.current.length) save(sessionStorage, sessionExportsKey(caseId), nextExports);
+    pendingLog.current = [];
+    pendingExports.current = [];
+    setLog(nextLog);
+    setExports(nextExports);
+  }, [caseId]);
+
+  // Keep the selected volume pointing at a live mount.
+  useEffect(() => {
+    if (!mounts.length) return;
+    if (!volume || !mounts.some((m) => m.id === volume)) {
+      setVolumeState(mounts[mounts.length - 1].id);
+    }
+  }, [mounts, volume]);
+
+  const setVolume = useCallback((id: string) => {
+    setVolumeState(id);
+    save(sessionStorage, VOLUME_KEY, id);
+  }, []);
+
+  const addLog = useCallback((what: string, forCase?: string) => {
+    const item: LogItem = { t: Date.now(), what };
+    const target = forCase ?? caseRef.current;
+    if (target !== caseRef.current) {
+      // The action opens another case: file it there, not in this one.
+      if (!target) {
+        pendingLog.current = [item, ...pendingLog.current].slice(0, 200);
+      } else {
+        const key = sessionLogKey(target);
+        save(sessionStorage, key, [item, ...load<LogItem[]>(sessionStorage, key, [])].slice(0, 200));
+      }
+      return;
+    }
+    if (!target) pendingLog.current = [item, ...pendingLog.current].slice(0, 200);
+    setLog((prev) => {
+      const next = [item, ...prev].slice(0, 200);
+      if (target) save(sessionStorage, sessionLogKey(target), next);
+      return next;
+    });
+  }, []);
+
+  const addExport = useCallback((r: ExportRecord) => {
+    const target = caseRef.current;
+    if (!target) pendingExports.current = [r, ...pendingExports.current].slice(0, 500);
+    setExports((prev) => {
+      const next = [r, ...prev].slice(0, 500);
+      if (target) save(sessionStorage, sessionExportsKey(target), next);
+      return next;
+    });
+  }, []);
+
+  const patch = useCallback((id: string, p: Partial<WalkState>) => {
+    setWalks((w) => ({ ...w, [id]: { ...(w[id] ?? EMPTY), ...p } }));
+  }, []);
+
+  const stopping = useRef<Set<string>>(new Set());
+  const stopWalk = useCallback((id: string) => {
+    if (!aborts.current[id]) return;
+    stopping.current.add(id);
+    aborts.current[id].abort();
+  }, []);
+
+  const startWalk = useCallback(
+    async (id: string) => {
+      aborts.current[id]?.abort();
+      stopping.current.delete(id);
+      const ac = new AbortController();
+      aborts.current[id] = ac;
+      const buf: FsEntry[] = [];
+      const startedAt = Date.now();
+      patch(id, { entries: [], running: true, done: false, stopped: false, err: null, startedAt, finishedAt: 0 });
+      // Batch React updates: a walk can emit hundreds of thousands of entries.
+      let dirty = false;
+      // A newer walk (or an unmount) replaced this controller: never patch
+      // its state from this stale run.
+      const stale = () => aborts.current[id] !== ac;
+      const flush = () => {
+        if (stale()) {
+          clearInterval(timer);
+          return;
+        }
+        if (!dirty) return;
+        dirty = false;
+        patch(id, { entries: buf.slice() });
+      };
+      const timer = setInterval(flush, 200);
+      const errs: string[] = [];
+      try {
+        await streamWalk(
+          { handle: id },
+          {
+            signal: ac.signal,
+            onEntry: (e) => {
+              buf.push({ ...e, mount: id });
+              dirty = true;
+            },
+            onError: (m) => errs.push(m),
+          },
+        );
+        clearInterval(timer);
+        if (stale()) return;
+        patch(id, {
+          entries: buf.slice(),
+          running: false,
+          done: true,
+          stopped: false,
+          err: errs.length ? errs.join(" · ") : null,
+          finishedAt: Date.now(),
+        });
+      } catch (e) {
+        clearInterval(timer);
+        if (stale()) return;
+        const stopped = isAbort(e) && stopping.current.delete(id);
+        patch(id, {
+          entries: buf.slice(),
+          running: false,
+          done: false,
+          stopped,
+          err: isAbort(e) ? "Stopped before the walk finished." : errMsg(e),
+          finishedAt: Date.now(),
+        });
+      }
+    },
+    [patch],
+  );
+
+  const ensureWalk = useCallback(
+    (id: string) => {
+      // Only a walk that was never attempted starts automatically. A walk the
+      // examiner stopped, or one that failed, keeps its partial entries until
+      // they explicitly ask for it again (startWalk).
+      if (!id || walkStatus(walksRef.current[id]) !== "not-started") return;
+      void startWalk(id);
+    },
+    [startWalk],
+  );
+
+  // Drop cached walks (and carve/remnant results) for volumes that were
+  // unmounted or remounted. A remount under the same id is detected by its
+  // fingerprint (the daemon issues a fresh expiry on every mount).
+  const mountSig = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    const sigs = new Map(mounts.map((m) => [m.id, `${m.image}\u0000${m.partition ?? ""}\u0000${m.offset}\u0000${m.expires_at_unix}`]));
+    const gone: string[] = [];
+    for (const [id, sig] of mountSig.current) if (sigs.get(id) !== sig) gone.push(id);
+    const goneImages = new Set(
+      gone.map((id) => mountSig.current.get(id)?.split("\u0000")[0] ?? "").filter(Boolean),
+    );
+    mountSig.current = sigs;
+    if (!gone.length) return;
+    for (const k of gone) {
+      aborts.current[k]?.abort();
+      delete aborts.current[k];
+    }
+    setWalks((w) => {
+      if (!gone.some((k) => k in w)) return w;
+      const next = { ...w };
+      for (const k of gone) delete next[k];
+      return next;
+    });
+    if (goneImages.size) {
+      setCarveRaw((c) => {
+        if (!c || !goneImages.has(c.image)) return c;
+        carveTok.current++;
+        return null;
+      });
+      setRemnantsRaw((r) => {
+        if (!r || !goneImages.has(r.image)) return r;
+        remnantTok.current++;
+        return null;
+      });
+    }
+  }, [mounts]);
+
+  const setCarve = useCallback((r: CarveResult | null) => {
+    carveTok.current++;
+    setCarveRaw(r);
+  }, []);
+  const setRemnants = useCallback((r: RemnantResult | null) => {
+    remnantTok.current++;
+    setRemnantsRaw(r);
+  }, []);
+  const claimCarve = useCallback(() => {
+    const tok = ++carveTok.current;
+    return (r: CarveResult) => {
+      if (carveTok.current !== tok) return false;
+      setCarveRaw(r);
+      return true;
+    };
+  }, []);
+  const claimRemnants = useCallback(() => {
+    const tok = ++remnantTok.current;
+    return (r: RemnantResult) => {
+      if (remnantTok.current !== tok) return false;
+      setRemnantsRaw(r);
+      return true;
+    };
+  }, []);
+
+  const selected = mounts.find((m) => m.id === volume);
+  const mountedImages = useMemo(() => new Set(imagesKey ? imagesKey.split("\n") : []), [imagesKey]);
+  const carve = carveRaw && scanMatchesVolume(carveRaw, selected, mountedImages) ? carveRaw : null;
+  const remnants = remnantsRaw && scanMatchesVolume(remnantsRaw, selected, mountedImages) ? remnantsRaw : null;
+
+  const toggleBookmark = useCallback((mount: string, e: FsEntry) => {
+    const image = imageOf.current.get(mount) ?? "";
+    setBookmarks((prev) => {
+      const key = bookmarkKey(mount, e.path);
+      const next = prev.some((b) => b.key === key)
+        ? prev.filter((b) => b.key !== key)
+        : [...prev, { key, mount, path: e.path, name: e.name || e.path, addedAt: Date.now(), entry: e, image }];
+      if (image) save(localStorage, imageBookmarksKey(image), next.filter((b) => b.image === image));
+      return next;
+    });
+  }, []);
+
+  const clearCaseData = useCallback(() => {
+    const images = imagesKey ? imagesKey.split("\n") : [];
+    removeKeys([
+      ...images.map(imageBookmarksKey),
+      ...(caseId ? [caseKey(caseId, "report-summary"), caseKey(caseId, "report-off")] : []),
+      RECENTS_KEY,
+      ...LEGACY_KEYS,
+    ]);
+    if (caseId) {
+      try {
+        sessionStorage.removeItem(sessionLogKey(caseId));
+        sessionStorage.removeItem(sessionExportsKey(caseId));
+      } catch {
+        /* ignore */
+      }
+    }
+    setBookmarks([]);
+    setLog([]);
+    setExports([]);
+  }, [imagesKey, caseId]);
+
+  const bookmarkSet = useMemo(() => new Set(bookmarks.map((b) => b.key)), [bookmarks]);
+  const isBookmarked = useCallback(
+    (mount: string, path: string) => bookmarkSet.has(bookmarkKey(mount, path)),
+    [bookmarkSet],
+  );
+
+  const value: Ctx = {
+    walks, startWalk, stopWalk, ensureWalk, volume, setVolume,
+    bookmarks, toggleBookmark, isBookmarked, log, addLog, exports, addExport,
+    carve, setCarve, claimCarve, remnants, setRemnants, claimRemnants, caseId, clearCaseData,
+  };
+  return <WorkspaceCtx.Provider value={value}>{children}</WorkspaceCtx.Provider>;
+}
+
+export function useWorkspace(): Ctx {
+  const c = useContext(WorkspaceCtx);
+  if (!c) throw new Error("useWorkspace outside WorkspaceProvider");
+  return c;
+}
+
+export function useWalk(id: string): WalkState {
+  const { walks } = useWorkspace();
+  return walks[id] ?? EMPTY;
+}
+
+/** Entries of every walked volume, concatenated. */
+export function useAllEntries(): FsEntry[] {
+  const { walks } = useWorkspace();
+  return useMemo(() => Object.values(walks).flatMap((w) => w.entries), [walks]);
+}
