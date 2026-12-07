@@ -1207,14 +1207,16 @@ fn unallocated_second_group_bitmap_fails() {
 #[test]
 fn inode_reader_eof_on_short_source() {
     // Truncate so big2.dat's second data block is gone — the reader hits
-    // a zero-length source read and stops instead of erroring.
+    // a zero-length source read: partial data is delivered, then an
+    // explicit truncation error (never a clean EOF).
     let mut img = common::build_ext4();
     img.truncate(common::blk_off(56));
     let fs = Ext4Parser.mount(Arc::new(img) as Arc<dyn ByteSource>).unwrap();
     let entries: Vec<_> = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
     let e = find(&entries, "big2.dat");
     let mut buf = Vec::new();
-    std::io::Read::read_to_end(&mut fs.read_file(e).unwrap(), &mut buf).unwrap();
+    let err = std::io::Read::read_to_end(&mut fs.read_file(e).unwrap(), &mut buf).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
     assert_eq!(buf.len(), 1024);
     assert_eq!(&buf[..10], b"BIG2-FIRST");
 }
@@ -1528,7 +1530,7 @@ fn carve_region_surfaces_io_errors() {
         }
         fn read_at(&self, off: u64, buf: &mut [u8]) -> std::io::Result<usize> {
             if off >= self.1 {
-                return Err(std::io::Error::new(std::io::ErrorKind::Other, "read fault"));
+                return Err(std::io::Error::other("read fault"));
             }
             let n = buf.len().min(self.0.len().saturating_sub(off as usize));
             buf[..n].copy_from_slice(&self.0[off as usize..off as usize + n]);
@@ -1591,4 +1593,38 @@ fn carved_dirent_into_out_of_range_inode() {
         .unwrap();
     let e = find(&entries, "far.out");
     assert_eq!(e.meta["inode_reused"], "true");
+}
+
+#[test]
+fn truncated_ext4_read_file_errors() {
+    let full = common::build_ext4();
+    let fs = Ext4Parser.mount(Arc::new(full.clone()) as Arc<dyn ByteSource>).unwrap();
+    let entries: Vec<FsEntry> = fs.walk().flatten().collect();
+    // A live file whose data is the furthest into the image.
+    let (e, start) = entries
+        .iter()
+        .filter(|e| e.kind == EntryKind::File && !e.is_deleted() && e.size > 0)
+        .filter_map(|e| e.allocated_ranges.first().map(|r| (e, r.0)))
+        .max_by_key(|x| x.1)
+        .expect("a live file with data");
+    let cut = full[..(start as usize + 1)].to_vec();
+    let fs = Ext4Parser.mount(Arc::new(cut) as Arc<dyn ByteSource>).unwrap();
+    let mut buf = Vec::new();
+    let res = fs.read_file(e).and_then(|mut r| {
+        r.read_to_end(&mut buf)
+            .map_err(sutram_fs::FsError::Io)
+            .map(|_| ())
+    });
+    let err = res.expect_err("short data must not read as success");
+    assert!(err.to_string().contains("truncated"), "{err}");
+}
+
+#[test]
+fn every_orphaned_path_entry_has_orphan_flag() {
+    let entries = all_entries();
+    let under: Vec<_> = entries.iter().filter(|e| e.path.starts_with("/$ORPHANED/")).collect();
+    assert!(!under.is_empty());
+    for e in under {
+        assert_eq!(e.meta.get("orphan").map(String::as_str), Some("true"), "{}", e.path);
+    }
 }
