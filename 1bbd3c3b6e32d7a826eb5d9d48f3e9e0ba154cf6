@@ -1,1 +1,3 @@
+FSS-652, FSS-663 (BUG-006, BUG-017) fix: Report truncated ext4 images and test the orphan flag
+
 Jira: FSS-652 (BUG-006), FSS-663 (BUG-017)
