@@ -13,17 +13,70 @@ differential/images/
 # OS junk
 .DS_Store
 
-# Tool dirs
-.serena/
-
 # Local secrets (Jira credentials etc.)
 .env
 .env.*
 
-# local knowledge graph (graphify)
+# ---------------------------------------------------------------------------
+# Claude Code and other AI coding agents (local config, memory, worktrees,
+# backlogs, Jira tooling) — never committed
+# ---------------------------------------------------------------------------
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+**/CLAUDE.md
+**/CLAUDE.local.md
+.mcp.json
+.claude.json
+AGENTS.md
+**/AGENTS.md
+.agents/
+.codex/
+.gemini/
+GEMINI.md
+.cursor/
+.cursorrules
+.cursorignore
+.windsurf/
+.windsurfrules
+.aider*
+.continue/
+.roo/
+.clinerules
+.github/copilot-instructions.md
+.serena/
+.specstory/
+.ai/
+ai-notes/
+agent-output/
 graphify-out/
 
-# Local Jira tooling and its state (kept out of the public repo)
-.claude/jira_cli.py
-.claude/jira_import_state.json
-.claude/__pycache__/
+# ---------------------------------------------------------------------------
+# Business and strategy documents — kept in a private location, never here
+# ---------------------------------------------------------------------------
+business/
+biz/
+docs/business/
+strategy/
+investor*/
+fundraising/
+financials/
+market-research/
+go-to-market/
+gtm/
+pitch/
+**/*business[-_ ]plan*
+**/*business[-_ ]model*
+**/*pitch[-_ ]deck*
+**/*investor*
+**/*financial[-_ ]model*
+**/*market[-_ ]research*
+**/*competitor*analysis*
+**/*competitive*analysis*
+**/*go[-_]to[-_]market*
+**/*pricing[-_ ]strategy*
+**/*open[-_]core*plan*
+**/*revenue*
+**/*fundraising*
+**/*term[-_ ]sheet*
+**/*cap[-_ ]table*
