@@ -11,7 +11,7 @@ and read file content including recoverable bytes of deleted entries.
 - All logic lives in safe Rust (`src/core.rs`, `src/json.rs`). The only
   `unsafe` code is the FFI boundary itself (`src/ffi.rs`), which:
   - validates every pointer argument (NULL → error, never a deref),
-  - wraps every call in `catch_unwind` so no panic crosses the boundary,
+  - wraps fallible operations in `catch_unwind` so no panic crosses the boundary,
   - documents ownership per function — see `include/sutram.h`.
 - `sutram_last_error()` returns a thread-local message for the last
   failing call.
@@ -55,6 +55,22 @@ sutram_close(fs);
 
 See `include/sutram.h` for the full contract (ownership, error strings,
 the entry JSON schema) and `examples/list.c` for a complete program.
+
+### C ABI version
+
+Compare `sutram_abi_version()` from the linked library with
+`SUTRAM_ABI_VERSION` from the header. If loading older libraries at
+runtime, check that the query symbol is available before calling it.
+Matching ABI versions do not guarantee that an older library exports
+functions added in newer releases.
+
+The ABI version starts at 1. Increment it in the header and in Rust only
+for breaking changes to public C data layouts or functions. Compatible
+additions and package releases alone do not change the ABI version.
+
+`SUTRAM_VERSION_MAJOR`, `SUTRAM_VERSION_MINOR`, and `SUTRAM_VERSION_PATCH`
+track the Cargo package version independently. `sutram_version()` still
+returns the linked library's full package version string.
 
 ## Python (feature `python`, off by default)
 

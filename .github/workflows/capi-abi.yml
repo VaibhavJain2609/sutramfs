@@ -1,0 +1,41 @@
+name: C API version checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/capi-abi.yml'
+      - 'sutram-*/**'
+  pull_request:
+    paths:
+      - '.github/workflows/capi-abi.yml'
+      - 'sutram-*/**'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  capi-abi:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sutram-capi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test Rust FFI
+        run: cargo test --all-targets
+      - name: Build shared library
+        run: cargo build --release
+      - name: Compile and run the C version test
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Iinclude tests/version.c \
+            -Ltarget/release -lsutram_capi -Wl,-rpath,"$PWD/target/release" \
+            -o target/release/capi-version-test
+          target/release/capi-version-test

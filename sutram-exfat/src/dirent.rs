@@ -151,15 +151,12 @@ pub(crate) fn exfat_ts(raw32: u32, cs: u8, tz: u8, has_cs: bool) -> FsTimestamp 
     let day = (date & 0x1F) as i64;
     let hour = ((time >> 11) & 0x1F) as i64;
     let min = ((time >> 5) & 0x3F) as i64;
-    let sec = ((time & 0x1F) as i64) * 2;
-    let nanos = if has_cs {
-        (cs.min(199) as i64) * 10_000_000
-    } else {
-        0
-    };
-    let local = if date == 0 {
+    let increment = if has_cs { i64::from(cs) } else { 0 };
+    let local = if date == 0 || increment >= 200 {
         None
     } else {
+        let sec = ((time & 0x1F) as i64) * 2 + increment / 100;
+        let nanos = (increment % 100) * 10_000_000;
         util::unix_nanos(year, month, day, hour, min, sec, nanos)
     };
     // Timestamps are stored in local time; apply the UTC offset when the
@@ -170,10 +167,7 @@ pub(crate) fn exfat_ts(raw32: u32, cs: u8, tz: u8, has_cs: bool) -> FsTimestamp 
     };
     FsTimestamp {
         value,
-        raw_value: ((date as u64) << 32)
-            | ((time as u64) << 16)
-            | ((cs as u64) << 8)
-            | tz as u64,
+        raw_value: ((date as u64) << 32) | ((time as u64) << 16) | ((cs as u64) << 8) | tz as u64,
         raw_encoding: "exfat-datetime",
         granularity: if has_cs {
             Duration::from_millis(10)
