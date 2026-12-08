@@ -185,7 +185,7 @@ pub fn new_mount(
     evidence_id: Option<String>,
     job_id: Option<String>,
 ) -> Mount {
-    let fs_type = fs.info().fs_type.clone();
+    let fs_type = fs.fs_type();
     Mount {
         fs,
         parser,

@@ -8,7 +8,7 @@ use sutram_fs::{EntryKind, FsEntry, FsEntryStatus, FsError, RecoveryState, Resul
 
 use crate::boot::FatType;
 use crate::dirent::{self, DirEntry, LfnPart, Slot};
-use crate::fs::FatFs;
+use crate::fs::{FatFs, FatScan};
 
 /// Where a directory's entry table lives.
 #[derive(Clone, Copy)]
@@ -67,8 +67,8 @@ pub(crate) struct Walk<'m> {
     /// can make a subdir point at an ancestor (cycle), which would
     /// otherwise loop `pending_dirs` forever.
     dir_seen: HashSet<u32>,
-    /// Orphan scan progress (cluster index).
-    scan_cluster: u32,
+    /// Orphan scan progress, including the page across yields.
+    orphan_scan: FatScan<'m>,
     /// Orphan pass completed.
     orphans_done: bool,
     /// Terminal state (strict abort or natural end).
@@ -93,7 +93,7 @@ impl<'m> Walk<'m> {
             cur: None,
             claimed: fs.live.keys().copied().collect(),
             dir_seen,
-            scan_cluster: 2,
+            orphan_scan: FatScan::new(fs),
             orphans_done: false,
             finished: false,
         }
@@ -310,11 +310,8 @@ impl<'m> Walk<'m> {
     /// Orphan pass: allocated clusters no live or deleted entry claimed.
     /// Each unclaimed chain becomes one entry under `/$ORPHANED/`.
     fn scan_orphans(&mut self) -> Option<Result<FsEntry>> {
-        let count = self.fs.bs.count_of_clusters as u32;
-        while self.scan_cluster <= count + 1 {
-            let c = self.scan_cluster;
-            self.scan_cluster += 1;
-            let v = match self.fs.fat_entry(c) {
+        while let Some((c, entry)) = self.orphan_scan.next() {
+            let v = match entry {
                 Ok(v) => v,
                 Err(e) => {
                     if let r @ Some(_) = self.fail(e) {

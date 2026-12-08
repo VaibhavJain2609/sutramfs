@@ -42,4 +42,6 @@ pub use fs::{FatFs, FatParser};
 pub use remnants::{scan_remnants, scan_to_jsonl, to_jsonl, FatRemnant, RemnantStats};
 
 #[cfg(test)]
+mod scan_tests;
+#[cfg(test)]
 mod tests;

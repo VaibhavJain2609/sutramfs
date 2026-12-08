@@ -38,7 +38,7 @@ pub struct Resolved {
 
 /// Filesystems whose own lookup rules ignore case.
 fn case_insensitive(fs: &dyn FileSystem) -> bool {
-    let t = fs.info().fs_type.to_ascii_lowercase();
+    let t = fs.fs_type().to_ascii_lowercase();
     ["fat", "exfat", "hfs", "ntfs"].iter().any(|p| t.contains(p))
 }
 

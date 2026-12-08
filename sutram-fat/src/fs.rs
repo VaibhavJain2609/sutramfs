@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::ops::Range;
 use std::sync::Arc;
 
 use sutram_fs::util;
@@ -380,18 +381,104 @@ impl FatFs {
     /// Count free clusters by streaming the FAT (bounded memory).
     fn count_free(&self) -> Option<u64> {
         let mut free = 0u64;
-        for c in 2..self.bs.count_of_clusters as u32 + 2 {
-            match self.fat_entry(c) {
-                Ok(0) => free += 1,
-                Ok(_) => {}
-                Err(_) => return None,
+        for (_, entry) in FatScan::new(self) {
+            if entry.ok()? == 0 {
+                free += 1;
             }
         }
         Some(free)
     }
 }
 
+const FAT_PAGE_BYTES: u64 = 4096;
+
+/// Sequential FAT scan with at most one page of cached bytes. An entry is
+/// assigned to the page in which it starts; a packed FAT12 slot may also
+/// need the first byte of the next page.
+pub(crate) struct FatScan<'a> {
+    fs: &'a FatFs,
+    clusters: Range<u32>,
+    read_ahead: bool,
+    page_end_cluster: u32,
+    page_start_byte: u64,
+    page: Vec<u8>,
+}
+
+impl<'a> FatScan<'a> {
+    pub(crate) fn new(fs: &'a FatFs) -> Self {
+        Self {
+            fs,
+            clusters: 2..fs.bs.count_of_clusters as u32 + 2,
+            read_ahead: fs.src.as_ref().supports_read_ahead(),
+            page_end_cluster: 2,
+            page_start_byte: 0,
+            page: Vec::new(),
+        }
+    }
+
+    fn load_page(&mut self, start_byte: u64, bits: u64, width: usize) {
+        let boundary = (start_byte / FAT_PAGE_BYTES + 1) * FAT_PAGE_BYTES;
+        // First slot starting at or beyond this page, clipped to the walk
+        // geometry (the same slots the individual reader would visit).
+        let end_cluster = (boundary * 8)
+            .div_ceil(bits)
+            .min(u64::from(self.clusters.end));
+        self.page_end_cluster = end_cluster as u32;
+        self.page_start_byte = start_byte;
+        let end_byte = ((end_cluster - 1) * bits) / 8 + width as u64;
+        let want = (end_byte - start_byte) as usize;
+        self.page = match self
+            .fs
+            .src
+            .read_slice(self.fs.bs.fat_offset + start_byte, want)
+        {
+            Ok(bytes) if bytes.len() == want => bytes,
+            // Bulk I/O can fail or be short even though individual entries
+            // remain readable. Retry this page entry by entry, preserving
+            // the exact error kind/offset of any inaccessible slot.
+            _ => Vec::new(),
+        };
+    }
+}
+
+impl Iterator for FatScan<'_> {
+    type Item = (u32, Result<u32>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let cluster = self.clusters.next()?;
+        // A containing read may succeed even when an exact slot request
+        // would fail on a source that has not opted into read-ahead.
+        if !self.read_ahead {
+            return Some((cluster, self.fs.fat_entry(cluster)));
+        }
+        let variant = self.fs.bs.fat_type;
+        let bits = u64::from(variant.entry_bits());
+        let start_byte = u64::from(cluster) * bits / 8;
+        let width = if variant == FatType::Fat32 { 4 } else { 2 };
+        if cluster >= self.page_end_cluster {
+            self.load_page(start_byte, bits, width);
+        }
+        if self.page.is_empty() {
+            return Some((cluster, self.fs.fat_entry(cluster)));
+        }
+        let at = (start_byte - self.page_start_byte) as usize;
+        let b = &self.page[at..at + width];
+        let raw = match variant {
+            FatType::Fat12 if cluster & 1 != 0 => {
+                u32::from(u16::from_le_bytes([b[0], b[1]]) >> 4)
+            }
+            FatType::Fat12 | FatType::Fat16 => u32::from(u16::from_le_bytes([b[0], b[1]])),
+            FatType::Fat32 => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        };
+        Some((cluster, Ok(raw & variant.mask())))
+    }
+}
+
 impl FileSystem for FatFs {
+    fn fs_type(&self) -> String {
+        self.bs.fat_type.name().into()
+    }
+
     fn info(&self) -> FsInfo {
         let mut meta = HashMap::new();
         meta.insert("fat_variant".into(), self.bs.fat_type.name().into());
@@ -469,8 +556,8 @@ impl FileSystem for FatFs {
     fn unallocated_ranges(&self) -> Vec<(u64, u64)> {
         let mut out = Vec::new();
         let mut run_start: Option<u32> = None;
-        for c in 2..=self.bs.count_of_clusters as u32 + 1 {
-            let free = self.fat_entry(c).map(|v| v == 0).unwrap_or(false);
+        for (c, entry) in FatScan::new(self) {
+            let free = matches!(entry, Ok(0));
             match (free, run_start) {
                 (true, None) => run_start = Some(c),
                 (false, Some(s)) => {

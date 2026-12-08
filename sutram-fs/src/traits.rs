@@ -91,6 +91,12 @@ pub trait FileSystem: Send + Sync {
     /// Volume summary.
     fn info(&self) -> FsInfo;
 
+    /// Filesystem type as reported by [`Self::info`]. Override this when
+    /// the type is known without computing the full volume summary.
+    fn fs_type(&self) -> String {
+        self.info().fs_type
+    }
+
     /// The mounted source — for raw access, carving, and re-proof of any
     /// byte range cited in emitted records.
     fn source(&self) -> Arc<dyn ByteSource>;
