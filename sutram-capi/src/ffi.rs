@@ -3,8 +3,8 @@
 //! Soundness contract:
 //! * Every exported function validates all pointers (NULL → error/NULL,
 //!   never deref).
-//! * No Rust panic may cross the boundary: every body runs inside
-//!   `catch_unwind` and reports via `sutram_last_error`.
+//! * No Rust panic may cross the boundary: fallible operations run inside
+//!   `catch_unwind` and report via `sutram_last_error`.
 //! * Ownership is documented per function in `include/sutram.h`: strings
 //!   and buffers returned to C must be freed with `sutram_free_string` /
 //!   `sutram_free_bytes`; handles with `sutram_close`. Borrowed pointers
@@ -103,6 +103,15 @@ fn ffi<T>(f: impl FnOnce() -> Result<T, String>, or: T) -> T {
 #[no_mangle]
 pub unsafe extern "C" fn sutram_version() -> *const c_char {
     concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr() as *const c_char
+}
+
+// Keep in sync with SUTRAM_ABI_VERSION in include/sutram.h.
+const SUTRAM_ABI_VERSION: u32 = 1;
+
+/// C ABI version of the linked library, independent of its package version.
+#[no_mangle]
+pub extern "C" fn sutram_abi_version() -> u32 {
+    SUTRAM_ABI_VERSION
 }
 
 /// Last error message on this thread — borrowed, do not free.
