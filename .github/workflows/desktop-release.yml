@@ -1,0 +1,232 @@
+name: Desktop release installers
+
+on:
+  push:
+    branches: ['release/desktop-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build installers (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            bundles: deb,appimage
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          # 32-bit Windows: cross-compiled on x64, smoke-tested under WoW64.
+          - runner: windows-2025
+            target: i686-pc-windows-msvc
+            bundles: nsis
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            bundles: dmg
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            bundles: dmg
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      BUNDLES: ${{ matrix.bundles }}
+      SMOKE_OUT: ${{ github.workspace }}/smoke-out
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: '24'
+
+      - name: Set up Rust stable for the target
+        run: |
+          if ! command -v rustup >/dev/null; then
+            # Some Arm images ship without Rust; install the native toolchain.
+            case "$RUNNER_OS" in
+              Windows)
+                curl -sSfL -o rustup-init.exe "https://static.rust-lang.org/rustup/dist/$TARGET/rustup-init.exe"
+                ./rustup-init.exe -y --profile minimal --default-toolchain none --no-modify-path
+                rm rustup-init.exe ;;
+              *)
+                curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path ;;
+            esac
+            printf '%s\n' "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          host=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+          if [[ "$host" != "$TARGET" ]]; then
+            if [[ "$TARGET" != i686-pc-windows-msvc || "$host" != x86_64-pc-windows-msvc ]]; then
+              printf 'Unexpected cross build: host %s, target %s\n' "$host" "$TARGET" >&2
+              exit 1
+            fi
+            rustup target add "$TARGET"
+          fi
+          rustc -vV
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential curl file libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf \
+            pkg-config protobuf-compiler
+          # Run the AppImage packaging tools without FUSE.
+          printf 'APPIMAGE_EXTRACT_AND_RUN=1\n' >> "$GITHUB_ENV"
+
+      - name: Install Windows protoc
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install protoc --yes --no-progress
+
+      - name: Set up macOS bundling
+        if: runner.os == 'macOS'
+        env:
+          NONINTERACTIVE: '1'
+        run: |
+          brew install protobuf
+          # Seal the app with an ad hoc signature; no Developer ID or notarization.
+          printf 'APPLE_SIGNING_IDENTITY=-\n' >> "$GITHUB_ENV"
+
+      - name: Build desktop installers
+        working-directory: gui
+        run: |
+          protoc --version
+          npm ci
+          npm run sidecar -- --release --target "$TARGET"
+          # One retry: the second pass reuses the compiled app and only re-bundles,
+          # which absorbs transient hdiutil/bundle_dmg.sh failures on macOS runners.
+          for attempt in 1 2; do
+            if npm run tauri -- build --target "$TARGET" --bundles "$BUNDLES" --ci -- --locked; then
+              exit 0
+            fi
+            printf 'tauri build attempt %s failed\n' "$attempt" >&2
+          done
+          exit 1
+
+      - name: Verify macOS app signature inside the DMG
+        if: runner.os == 'macOS'
+        run: |
+          shopt -s nullglob
+          images=("gui/src-tauri/target/$TARGET/release/bundle/dmg/"*.dmg)
+          if [[ ${#images[@]} -ne 1 ]]; then
+            printf 'Expected one DMG, found %s\n' "${#images[@]}" >&2
+            exit 1
+          fi
+          mount_dir=$(mktemp -d)
+          cleanup() {
+            hdiutil detach "$mount_dir" -quiet 2>/dev/null || true
+            rmdir "$mount_dir"
+          }
+          trap cleanup EXIT
+          hdiutil verify "${images[0]}" -quiet
+          hdiutil attach "${images[0]}" -mountpoint "$mount_dir" -readonly -nobrowse -noautoopen -quiet
+          codesign --verify --deep --strict --verbose=2 "$mount_dir/SUTRAM-FS.app"
+
+      - name: Verify every requested installer bundle
+        id: installers
+        run: |
+          bundle_dir="gui/src-tauri/target/$TARGET/release/bundle"
+          IFS=, read -r -a bundles <<< "$BUNDLES"
+          installers=()
+          for bundle in "${bundles[@]}"; do
+            case "$bundle" in
+              deb|dmg) extension="$bundle" ;;
+              appimage) extension=AppImage ;;
+              nsis) extension=exe ;;
+              *) printf 'Unknown bundle: %s\n' "$bundle" >&2; exit 1 ;;
+            esac
+            found=false
+            for installer in "$bundle_dir/$bundle/"*."$extension"; do
+              [[ -f "$installer" && -s "$installer" ]] || continue
+              installers+=("$installer")
+              found=true
+            done
+            if [[ "$found" == false ]]; then
+              printf 'Missing installer: %s/%s/*.%s\n' "$bundle_dir" "$bundle" "$extension" >&2
+              exit 1
+            fi
+          done
+          {
+            printf 'paths<<EOF\n'
+            printf '%s\n' "${installers[@]}"
+            printf 'EOF\n'
+          } >> "$GITHUB_OUTPUT"
+          {
+            printf 'bundle_dir=%s\n' "$bundle_dir"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check installed binaries match the target architecture
+        if: runner.os != 'macOS'
+        env:
+          BUNDLE_DIR: ${{ steps.installers.outputs.bundle_dir }}
+        run: |
+          exe=""
+          [[ "$RUNNER_OS" == Windows ]] && exe=.exe
+          python=python3
+          command -v python3 >/dev/null || python=python
+          "$python" -I .github/scripts/check-arch.py "$TARGET" \
+            "gui/src-tauri/target/$TARGET/release/sutramfs-desktop$exe" \
+            "gui/src-tauri/binaries/sutramfsd-$TARGET$exe"
+
+      - name: Smoke test the .deb and AppImage under Xvfb
+        if: runner.os == 'Linux'
+        env:
+          BUNDLE_DIR: ${{ steps.installers.outputs.bundle_dir }}
+        run: |
+          sudo apt-get install -y --no-install-recommends imagemagick xvfb
+          sudo apt-get install -y "./$BUNDLE_DIR"/deb/*.deb
+          Xvfb :99 -screen 0 1600x1000x24 &
+          export DISPLAY=:99
+          sleep 2
+          .github/scripts/smoke-linux.sh "linux-deb-$TARGET" sutramfs-desktop
+          sudo apt-get remove -y sutram-fs
+
+          appimage=$(echo "$PWD/$BUNDLE_DIR"/appimage/*.AppImage)
+          chmod +x "$appimage"
+          mkdir "$RUNNER_TEMP/appimage-root"
+          (cd "$RUNNER_TEMP/appimage-root" && "$appimage" --appimage-extract >/dev/null)
+          .github/scripts/smoke-linux.sh "linux-appimage-$TARGET" "$RUNNER_TEMP/appimage-root/squashfs-root/AppRun"
+
+      - name: Smoke test the NSIS installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          BUNDLE_DIR: ${{ steps.installers.outputs.bundle_dir }}
+        run: |
+          $installer = Get-ChildItem (Join-Path $env:BUNDLE_DIR 'nsis') -Filter *-setup.exe | Select-Object -First 1
+          ./.github/scripts/smoke-windows.ps1 -Installer $installer.FullName -Out $env:SMOKE_OUT -Label "windows-$env:TARGET"
+
+      - name: Upload installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.target }}
+          path: ${{ steps.installers.outputs.paths }}
+          if-no-files-found: error
+
+      - name: Upload smoke-test screenshots and logs
+        if: always() && runner.os != 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-${{ matrix.target }}
+          path: smoke-out
+          if-no-files-found: warn
