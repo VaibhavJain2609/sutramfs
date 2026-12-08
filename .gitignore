@@ -80,3 +80,9 @@ pitch/
 **/*fundraising*
 **/*term[-_ ]sheet*
 **/*cap[-_ ]table*
+
+# Benchmark harness local state (PERF-012)
+__pycache__/
+bench/.venv/
+.bench-bin/
+bench/results/local/
