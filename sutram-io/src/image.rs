@@ -168,4 +168,44 @@ mod tests {
         assert_eq!(names, ["img.E01", "img.E02", "img.e03"]);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn segment_paths_bare_filename() {
+        const CHILD: &str = "SUTRAM_TEST_EWF_RELATIVE_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let expected = [
+                Path::new(".").join("img.E01"),
+                Path::new(".").join("img.E02"),
+            ];
+            for name in ["img.E01", "./img.E01", "img.E02"] {
+                assert_eq!(
+                    ewf_segment_paths(Path::new(name)).unwrap(),
+                    expected,
+                    "{name}"
+                );
+            }
+            return;
+        }
+
+        // A subprocess can set its own cwd without racing other Rust tests.
+        let dir = std::env::temp_dir().join(format!("sutram-ewf-relative-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        for name in ["img.E01", "img.E02", "img.E04", "other.E01"] {
+            fs::write(dir.join(name), b"x").unwrap();
+        }
+        let module = module_path!().split_once("::").unwrap().1;
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::segment_paths_bare_filename")])
+            .env(CHILD, "1")
+            .current_dir(&dir)
+            .output();
+        fs::remove_dir_all(dir).unwrap();
+        let output = output.unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+    }
 }
