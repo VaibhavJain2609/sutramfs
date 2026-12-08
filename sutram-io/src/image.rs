@@ -85,7 +85,10 @@ fn ewf_segment_number(ext: &str) -> Option<u64> {
 /// a gap truncates the set and [`EwfSource::open`] then reports the
 /// image's own `next`-section incompleteness with a clearer error.
 fn ewf_segment_paths(path: &Path) -> Result<Vec<PathBuf>> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let dir = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
         return Ok(vec![path.to_path_buf()]);
     };
