@@ -133,6 +133,48 @@ fn exfat_timestamp_no_tz_and_unset() {
 }
 
 #[test]
+fn exfat_ts_odd_second_carry() {
+    // Fixture /hello.txt: 2026-09-30 01:15:52 local, UTC-05:30.
+    let raw = 0x5d3e09fa;
+    let base_utc_ns = 1_790_750_752_000_000_000;
+    for (cs, expected_ns) in [
+        (0, 0),
+        (99, 990_000_000),
+        (100, 1_000_000_000),
+        (177, 1_770_000_000),
+        (199, 1_990_000_000),
+    ] {
+        let ts = dirent::exfat_ts(raw, cs, 0xea, true);
+        assert_eq!(ts.value, Some(base_utc_ns + expected_ns), "cs={cs}");
+        assert_eq!(ts.granularity, Duration::from_millis(10));
+        assert_eq!(ts.raw_value, 0x5d3e09fa00ea | (u64::from(cs) << 8));
+    }
+}
+
+#[test]
+fn exfat_ts_invalid_increment_preserves_raw_value() {
+    for cs in [200, 255] {
+        let ts = dirent::exfat_ts(0x5d3e09fa, cs, 0xea, true);
+        assert_eq!(ts.value, None);
+        assert_eq!(ts.raw_value, 0x5d3e09fa00ea | (u64::from(cs) << 8));
+        assert_eq!(ts.granularity, Duration::from_millis(10));
+    }
+
+    // Access timestamps have no increment field and retain 2 s precision.
+    let access = dirent::exfat_ts(0x5d3e09fa, 255, 0xea, false);
+    assert_eq!(access.value, Some(1_790_750_752_000_000_000));
+    assert_eq!(access.granularity, Duration::from_secs(2));
+}
+
+#[test]
+fn exfat_ts_final_second_of_day() {
+    // 2026-09-30 23:59:58 plus the largest valid increment is 23:59:59.990.
+    let raw = 0x5d3e0000 | ((23 << 11) | (59 << 5) | 29);
+    let ts = dirent::exfat_ts(raw, 199, 0x80, true);
+    assert_eq!(ts.value, Some(1_790_812_799_990_000_000));
+}
+
+#[test]
 fn tz_offset_decode() {
     assert_eq!(dirent::tz_minutes(0x80), Some(0)); // UTC
     assert_eq!(dirent::tz_minutes(0x88), Some(120)); // UTC+2
