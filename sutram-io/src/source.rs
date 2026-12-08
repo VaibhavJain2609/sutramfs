@@ -38,6 +38,19 @@ pub trait ByteSource: Send + Sync {
         self.len() == 0
     }
 
+    /// Whether a full read may stand in for later reads contained in its range.
+    ///
+    /// Opt in only if a successful full read guarantees that every contained
+    /// read would succeed with the same bytes for the lifetime of this source.
+    /// This applies to `read_slice` and to exact reads assembled from `read_at`
+    /// (which must clamp at EOF). An error or short speculative read establishes
+    /// nothing about a contained read; callers must fall back to the exact request.
+    /// Sources with offset-, size-, or state-dependent read failures should not
+    /// opt in unless they can guarantee the subrange property above.
+    fn supports_read_ahead(&self) -> bool {
+        false
+    }
+
     /// Read up to `buf.len()` bytes starting at absolute `offset`.
     ///
     /// Returns the number of bytes read; fewer than `buf.len()` only at EOF.
@@ -130,6 +143,10 @@ impl Read for SourceReader<'_> {
 // ---------------------------------------------------------------------------
 
 impl ByteSource for Vec<u8> {
+    fn supports_read_ahead(&self) -> bool {
+        true
+    }
+
     fn len(&self) -> u64 {
         self.as_slice().len() as u64
     }
@@ -140,6 +157,10 @@ impl ByteSource for Vec<u8> {
 }
 
 impl ByteSource for &[u8] {
+    fn supports_read_ahead(&self) -> bool {
+        true
+    }
+
     fn len(&self) -> u64 {
         <[u8]>::len(self) as u64
     }
@@ -324,6 +345,9 @@ impl<T: ByteSource + ?Sized> ByteSource for Arc<T> {
     fn len(&self) -> u64 {
         (**self).len()
     }
+    fn supports_read_ahead(&self) -> bool {
+        (**self).supports_read_ahead()
+    }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(offset, buf)
     }
@@ -332,6 +356,9 @@ impl<T: ByteSource + ?Sized> ByteSource for Arc<T> {
 impl<T: ByteSource + ?Sized> ByteSource for Box<T> {
     fn len(&self) -> u64 {
         (**self).len()
+    }
+    fn supports_read_ahead(&self) -> bool {
+        (**self).supports_read_ahead()
     }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(offset, buf)

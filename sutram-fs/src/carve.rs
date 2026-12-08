@@ -15,7 +15,7 @@
 //! per-type cap — the classic scalpel behaviour — and are marked
 //! `exact: false` on the resulting [`CarveHit`].
 
-use std::sync::Arc;
+use std::{io, ops::Range, sync::Arc};
 
 use sutram_io::ByteSource;
 use sutram_magic::{carve_spec, CarveBound, DeclField, MagicType};
@@ -25,6 +25,8 @@ use crate::{CarveHit, FsError, Result};
 /// Header probe size — must cover the largest signature offset in the
 /// magic table (ISO9660 `CD001` at 0x9001 + 5).
 const HEADER_PROBE: usize = 0xA000;
+/// Read-ahead for overlapping header probes, independent of extent reads.
+const PROBE_WIN: usize = 256 * 1024;
 /// Window for forward footer scans.
 const SCAN_WIN: usize = 256 * 1024;
 /// Bytes of the hit excerpt carried on [`CarveHit::header`].
@@ -58,6 +60,60 @@ impl CarveOptions {
     }
 }
 
+enum Probe {
+    Cached(Range<usize>),
+    Owned(Vec<u8>),
+}
+
+impl Probe {
+    fn bytes<'a>(&'a self, window: &'a ProbeWindow) -> &'a [u8] {
+        match self {
+            Self::Cached(range) => &window.bytes[range.clone()],
+            Self::Owned(bytes) => bytes,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ProbeWindow {
+    enabled: bool,
+    start: u64,
+    bytes: Vec<u8>,
+    retry_at: u64,
+}
+
+impl ProbeWindow {
+    fn read(&mut self, src: &dyn ByteSource, pos: u64, end: u64, align: u64) -> io::Result<Probe> {
+        let remain = end - pos;
+        let len = remain.min(HEADER_PROBE as u64) as usize;
+        if pos >= self.start && pos + len as u64 <= self.start + self.bytes.len() as u64 {
+            let start = (pos - self.start) as usize;
+            return Ok(Probe::Cached(start..start + len));
+        }
+
+        if self.enabled && remain > align && pos >= self.retry_at {
+            let n = remain.min(PROBE_WIN as u64) as usize;
+            match src.read_slice(pos, n) {
+                Ok(bytes) if bytes.len() == n => {
+                    // Only refills overlap, by less than a full probe on a
+                    // forward scan. Move the Vec in, then borrow per probe.
+                    self.start = pos;
+                    self.bytes = bytes;
+                    return Ok(Probe::Cached(0..len));
+                }
+                // At the tail the refill can already be the exact request.
+                exact if n == len => return exact.map(Probe::Owned),
+                _ => {
+                    // A failed or short speculative read says nothing about
+                    // the exact probe. Don't speculate again in this span.
+                    self.retry_at = pos + n as u64;
+                }
+            }
+        }
+        src.read_slice(pos, len).map(Probe::Owned)
+    }
+}
+
 /// The carving iterator produced by [`FileSystem::carve`].
 pub struct CarveIter {
     src: Arc<dyn ByteSource>,
@@ -65,6 +121,7 @@ pub struct CarveIter {
     end: u64,
     align: u64,
     max_override: u64,
+    probes: ProbeWindow,
 }
 
 impl CarveIter {
@@ -80,12 +137,19 @@ impl CarveIter {
             .saturating_add(if opts.len == 0 { total } else { opts.len })
             .min(total)
             .max(opts.offset.min(total));
+        // Non-overlapping strides don't save I/O. For other strides, only
+        // substitute cached reads if doing so cannot hide exact-read errors.
+        let probes = ProbeWindow {
+            enabled: opts.align < HEADER_PROBE as u64 && src.supports_read_ahead(),
+            ..ProbeWindow::default()
+        };
         Ok(CarveIter {
             src,
             pos: opts.offset,
             end,
             align: opts.align,
             max_override: opts.max_size,
+            probes,
         })
     }
 
@@ -408,9 +472,13 @@ impl CarveIter {
         };
         let mut p = pos + self.align;
         while p < pos + cap && p < self.end {
-            let probe_len = HEADER_PROBE.min((self.end - p) as usize);
-            let probe = self.src.read_slice(p, probe_len).map_err(FsError::Io)?;
-            if sutram_magic::detect(&probe).is_some() {
+            // Lookahead never takes the iterator's 512-byte retry: the
+            // first failing exact probe ends this extent with an error.
+            let probe = self
+                .probes
+                .read(self.src.as_ref(), p, self.end, self.align)
+                .map_err(FsError::Io)?;
+            if sutram_magic::detect(probe.bytes(&self.probes)).is_some() {
                 return Ok((p - pos, false));
             }
             p += self.align;
@@ -425,13 +493,13 @@ impl Iterator for CarveIter {
     fn next(&mut self) -> Option<Self::Item> {
         while self.pos < self.end {
             let pos = self.pos;
-            let remain = usize::try_from(self.end - pos).unwrap_or(usize::MAX);
-            let probe_len = HEADER_PROBE.min(remain);
-            let first = self.src.read_slice(pos, probe_len);
+            let first = self
+                .probes
+                .read(self.src.as_ref(), pos, self.end, self.align);
             // A large probe may straddle a bad region; retry with a small
             // one so hits outside the bad window are still found.
             let first = match first {
-                Err(_) if probe_len > 512 => self.src.read_slice(pos, 512),
+                Err(_) if self.end - pos > 512 => self.src.read_slice(pos, 512).map(Probe::Owned),
                 other => other,
             };
             let probe = match first {
@@ -442,9 +510,13 @@ impl Iterator for CarveIter {
                     return Some(Err(FsError::Io(e)));
                 }
             };
-            match sutram_magic::detect(&probe) {
+            let probe = probe.bytes(&self.probes);
+            match sutram_magic::detect(probe) {
                 Some(kind) => {
-                    let (len, exact) = match self.bound_extent(pos, kind, &probe) {
+                    // Lookahead may replace the window. Keep only the
+                    // excerpt for a hit; misses never copy probe bytes.
+                    let header = probe[..EXCERPT.min(probe.len())].to_vec();
+                    let (len, exact) = match self.bound_extent(pos, kind, probe) {
                         Ok(Some(v)) => v,
                         Ok(None) => {
                             // Unbounded / unresolvable: carve to the next
@@ -466,7 +538,6 @@ impl Iterator for CarveIter {
                     // Resume scanning past the carved extent (a small
                     // extent still advances a full alignment step).
                     self.pos = self.align_up(pos.saturating_add(len.max(self.align)));
-                    let header = probe[..EXCERPT.min(probe.len())].to_vec();
                     return Some(Ok(CarveHit {
                         offset: pos,
                         len,

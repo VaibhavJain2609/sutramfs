@@ -52,6 +52,14 @@ impl OffsetView {
 }
 
 impl ByteSource for OffsetView {
+    fn supports_read_ahead(&self) -> bool {
+        // Only forward for ranges whose translation and read_at length clamp
+        // are exact, including on 32-bit targets.
+        self.len <= usize::MAX as u64
+            && self.len <= self.inner.len().saturating_sub(self.offset)
+            && self.inner.supports_read_ahead()
+    }
+
     fn len(&self) -> u64 {
         self.len
     }
@@ -156,6 +164,13 @@ impl ConcatSource {
 }
 
 impl ByteSource for ConcatSource {
+    fn supports_read_ahead(&self) -> bool {
+        // Skip saturated layouts, and require each segment to guarantee
+        // stable reads for its contribution to the concatenated range.
+        self.len != u64::MAX
+            && self.segments.iter().all(|(_, src)| src.supports_read_ahead())
+    }
+
     fn len(&self) -> u64 {
         self.len
     }

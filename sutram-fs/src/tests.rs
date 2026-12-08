@@ -517,6 +517,329 @@ fn carve_skips_bad_window() {
     assert!(items.iter().any(|i| i.is_err()));
 }
 
+mod carve_probe_tests {
+    use super::*;
+    use std::{io, ops::Range, sync::Mutex};
+
+    const HEADER: usize = 40 * 1024;
+    const WINDOW: u64 = 256 * 1024;
+    const STRIDE: u64 = 512;
+
+    struct TraceSource {
+        data: Vec<u8>,
+        bad: Range<u64>,
+        reads: Mutex<Vec<(u64, usize)>>,
+    }
+
+    impl TraceSource {
+        fn new(data: Vec<u8>, bad: Range<u64>) -> Arc<Self> {
+            Arc::new(Self {
+                data,
+                bad,
+                reads: Mutex::default(),
+            })
+        }
+    }
+
+    impl ByteSource for TraceSource {
+        fn supports_read_ahead(&self) -> bool {
+            // A readable range cannot contain an unreadable subrange.
+            true
+        }
+
+        fn len(&self) -> u64 {
+            self.data.len() as u64
+        }
+
+        fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<usize> {
+            self.reads.lock().unwrap().push((pos, buf.len()));
+            if pos < self.bad.end && pos + buf.len() as u64 > self.bad.start {
+                return Err(io::Error::other(format!("unreadable {pos}+{}", buf.len())));
+            }
+            self.data.read_at(pos, buf)
+        }
+    }
+
+    fn carve(src: Arc<dyn ByteSource>, start: u64, end: u64, stride: u64) -> Vec<Result<CarveHit>> {
+        TinyFs { src }
+            .carve_region(start, end - start, stride)
+            .unwrap()
+            .collect()
+    }
+
+    fn write(data: &mut [u8], pos: u64, bytes: &[u8]) {
+        let pos = pos as usize;
+        data[pos..pos + bytes.len()].copy_from_slice(bytes);
+    }
+
+    #[test]
+    fn dense_misses_batch_reads_and_stop_at_region_end() {
+        let start = 37;
+        let len = 4 * WINDOW + 13;
+        let end = start + len;
+        let src = TraceSource::new(vec![0; (end + WINDOW) as usize], 0..0);
+        assert!(carve(src.clone(), start, end, STRIDE).is_empty());
+
+        let baseline_calls = len.div_ceil(STRIDE);
+        let baseline_bytes: u64 = (start..end)
+            .step_by(STRIDE as usize)
+            .map(|pos| (end - pos).min(HEADER as u64))
+            .sum();
+        let reads = src.reads.lock().unwrap();
+        let requested: u64 = reads.iter().map(|&(_, n)| n as u64).sum();
+        println!(
+            "baseline: {baseline_calls} requests, {baseline_bytes} bytes; windowed: {} requests, {requested} bytes",
+            reads.len()
+        );
+        assert!(reads.len() as u64 <= baseline_calls / 100, "{reads:?}");
+        assert!(requested <= baseline_bytes / 50, "requested {requested}");
+        assert!(reads
+            .iter()
+            .all(|&(p, n)| { p >= start && p + n as u64 <= end && n as u64 <= WINDOW }));
+    }
+
+    #[test]
+    fn lookahead_keeps_deep_signature_across_window_and_short_tail() {
+        let start = STRIDE;
+        let iso = start + WINDOW - 2048;
+        let tail = start + 2 * WINDOW;
+        let mut data = vec![0; (tail + 1024) as usize];
+        write(&mut data, start, b"\x78\x9c");
+        write(&mut data, iso + 0x9001, b"CD001");
+        write(&mut data, iso + 0x8050, &32u32.to_le_bytes());
+        write(&mut data, tail, b"FILE");
+        let src = TraceSource::new(data, 0..0);
+
+        let end = tail + 4;
+        let hits: Vec<_> = carve(src.clone(), start, end, STRIDE)
+            .into_iter()
+            .collect::<Result<_>>()
+            .unwrap();
+        let extents: Vec<_> = hits
+            .iter()
+            .map(|h| (h.offset, h.kind, h.len, h.exact))
+            .collect();
+        assert_eq!(
+            extents,
+            [
+                (start, MagicType::Zlib, iso - start, false),
+                (iso, MagicType::Iso9660, 32 * 2048, true),
+                (tail, MagicType::NtfsMftRecord, 4, true),
+            ]
+        );
+        // The first hit's lookahead refills the window before yielding it.
+        assert_eq!(
+            hits[0].header,
+            src.data[start as usize..start as usize + 256]
+        );
+        assert_eq!(hits[2].header, b"FILE");
+        {
+            let mut reads = src.reads.lock().unwrap();
+            assert!(reads.len() <= 5, "{reads:?}");
+            assert!(reads.iter().all(|&(p, n)| p + n as u64 <= end));
+            reads.clear();
+        }
+
+        // The last byte is still present in the source, but outside the region.
+        let end = tail + 3;
+        let hits = carve(src.clone(), start, end, STRIDE);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().all(Result::is_ok));
+        assert!(src
+            .reads
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|&(p, n)| p + n as u64 <= end));
+    }
+
+    #[test]
+    fn failed_refill_preserves_error_order_and_iterator_only_retry() {
+        let bad = WINDOW + STRIDE..WINDOW + 3 * STRIDE;
+        let first_fail = bad.start - HEADER as u64 + STRIDE;
+        let end = 3 * WINDOW;
+        let mut data = vec![0; end as usize];
+        write(&mut data, 0, b"\x78\x9c");
+        write(&mut data, first_fail, b"FILE");
+        write(&mut data, bad.end, b"FILE");
+        let src = TraceSource::new(data, bad.clone());
+
+        let actual: Vec<_> = carve(src.clone(), 0, end, STRIDE)
+            .into_iter()
+            .map(|item| match item {
+                Ok(h) => {
+                    assert_eq!(
+                        (h.kind, h.len, h.exact),
+                        (MagicType::NtfsMftRecord, 1024, true)
+                    );
+                    assert_eq!(&h.header[..4], b"FILE");
+                    Ok(h.offset)
+                }
+                Err(FsError::Io(e)) => Err(e.to_string()),
+                Err(e) => panic!("unexpected error: {e}"),
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                Err(format!("unreadable {first_fail}+{HEADER}")), // lookahead: no retry
+                Ok(first_fail), // iterator's 512-byte retry sees the same signature
+                Err(format!("unreadable {}+{STRIDE}", bad.start)),
+                Err(format!("unreadable {}+{STRIDE}", bad.start + STRIDE)),
+                Ok(bad.end),
+            ]
+        );
+
+        let reads = src.reads.lock().unwrap();
+        assert_eq!(
+            reads
+                .iter()
+                .copied()
+                .filter(|&(p, _)| p == first_fail)
+                .collect::<Vec<_>>(),
+            [
+                (first_fail, HEADER),
+                (first_fail, HEADER),
+                (first_fail, 512)
+            ]
+        );
+        let failed_refills = reads
+            .iter()
+            .filter(|&&(p, n)| n > HEADER && p < bad.end && p + n as u64 > bad.start);
+        assert_eq!(failed_refills.count(), 1, "{reads:?}");
+        assert!(reads.iter().any(|&(p, n)| p >= bad.end && n > HEADER));
+    }
+
+    #[test]
+    fn offset_specific_errors_are_not_hidden_by_read_ahead() {
+        struct ExactOffsetFault {
+            inner: Arc<TraceSource>,
+            fail_retry: bool,
+        }
+
+        impl ByteSource for ExactOffsetFault {
+            fn len(&self) -> u64 {
+                self.inner.len()
+            }
+
+            fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<usize> {
+                if pos == STRIDE && (buf.len() > 512 || self.fail_retry) {
+                    self.inner.reads.lock().unwrap().push((pos, buf.len()));
+                    return Err(io::Error::other(format!("offset fault {}", buf.len())));
+                }
+                self.inner.read_at(pos, buf)
+            }
+        }
+
+        for fail_retry in [false, true] {
+            let mut data = vec![0; WINDOW as usize];
+            write(&mut data, 0, b"\x78\x9c");
+            write(&mut data, STRIDE, b"FILE");
+            write(&mut data, 4 * STRIDE, b"FILE");
+            let src = TraceSource::new(data, 0..0);
+            let fault = ExactOffsetFault {
+                inner: src.clone(),
+                fail_retry,
+            };
+            assert!(!fault.supports_read_ahead());
+            let items = carve(Arc::new(fault), 0, WINDOW, STRIDE);
+            assert_eq!(items.len(), 3);
+            assert!(
+                matches!(&items[0], Err(FsError::Io(e)) if e.to_string() == format!("offset fault {HEADER}"))
+            );
+            if fail_retry {
+                assert!(
+                    matches!(&items[1], Err(FsError::Io(e)) if e.to_string() == "offset fault 512")
+                );
+            } else {
+                let hit = items[1].as_ref().unwrap();
+                assert_eq!(hit.offset, STRIDE);
+                assert_eq!(&hit.header[..4], b"FILE");
+            }
+            assert_eq!(items[2].as_ref().unwrap().offset, 4 * STRIDE);
+
+            let reads = src.reads.lock().unwrap();
+            // Lookahead returns the first error. Only the subsequent
+            // iterator probe retries with 512 bytes at the same offset.
+            assert_eq!(
+                reads[..4],
+                [(0, HEADER), (STRIDE, HEADER), (STRIDE, HEADER), (STRIDE, 512)]
+            );
+            assert!(reads.iter().all(|&(_, len)| len <= HEADER));
+        }
+    }
+
+    #[test]
+    fn short_refill_uses_exact_probe_even_if_it_returned_a_full_header() {
+        struct ShortSlices(Arc<TraceSource>);
+        impl ByteSource for ShortSlices {
+            fn supports_read_ahead(&self) -> bool {
+                true
+            }
+
+            fn len(&self) -> u64 {
+                self.0.len()
+            }
+
+            fn read_at(&self, pos: u64, buf: &mut [u8]) -> io::Result<usize> {
+                self.0.read_at(pos, buf)
+            }
+
+            fn read_slice(&self, pos: u64, len: usize) -> io::Result<Vec<u8>> {
+                // Return the readable prefix if the request crosses into
+                // unreadable bytes, rather than returning an outright error.
+                let len = if pos < self.0.bad.start {
+                    len.min((self.0.bad.start - pos) as usize)
+                } else {
+                    len
+                };
+                self.0.read_slice(pos, len)
+            }
+        }
+
+        for readable in [128, HEADER] {
+            let mut data = vec![0; WINDOW as usize];
+            write(&mut data, 0, b"FILE");
+            let src = TraceSource::new(data, readable as u64..WINDOW);
+            let fs = TinyFs {
+                src: Arc::new(ShortSlices(src.clone())),
+            };
+            let hit = fs
+                .carve_region(0, WINDOW, STRIDE)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap();
+            assert_eq!(hit.kind, MagicType::NtfsMftRecord);
+            assert_eq!(hit.header, src.data[..readable.min(256)]);
+            assert_eq!(*src.reads.lock().unwrap(), [(0, readable), (0, readable)]);
+        }
+    }
+
+    #[test]
+    fn sparse_strides_keep_baseline_exact_probe_requests() {
+        let align = 64 * 1024;
+        let tail = 2 * align;
+        let mut data = vec![0; (tail + 1024) as usize];
+        write(&mut data, 0, b"\x78\x9c");
+        write(&mut data, align / 2, b"FILE"); // skipped between probe positions
+        write(&mut data, tail, b"FILE");
+        let src = TraceSource::new(data, 0..0);
+        let hits: Vec<_> = carve(src.clone(), 0, tail + 4, align)
+            .into_iter()
+            .collect::<Result<_>>()
+            .unwrap();
+        assert_eq!(
+            hits.iter().map(|h| (h.offset, h.len)).collect::<Vec<_>>(),
+            [(0, tail), (tail, 4)]
+        );
+        assert_eq!(
+            *src.reads.lock().unwrap(),
+            [(0, HEADER), (align, HEADER), (tail, 4), (tail, 4)]
+        );
+    }
+}
+
 mod resolve_tests {
     use crate::resolve::{resolve, Query, ResolveError};
     use crate::*;
