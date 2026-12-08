@@ -1,9 +1,9 @@
 //! File content from a mount: preview bytes, hashing, save and export.
 //!
-//! All of these stream gRPC `Read` from the daemon. Hashing happens in Rust
-//! so file bytes never cross into the webview unless it asked for a preview.
+//! These stream gRPC `Read` or `ReadBatch` from the daemon. Hashing happens
+//! in Rust so bytes never cross into the webview unless it asked for a preview.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -169,44 +169,78 @@ pub async fn write_entry_to(
     dest: &Path,
     overwrite: bool,
 ) -> Result<SaveResult, String> {
-    let (target, file) = if overwrite {
-        check_dest(dest, &daemon.mounted_images())?;
-        temp_beside(dest)?
-    } else {
-        let f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(dest)
-            .map_err(|e| format!("{}: {e}", dest.display()))?;
-        (dest.to_path_buf(), f)
-    };
-    let mut w = BufWriter::with_capacity(1 << 20, file);
-    let mut sha = Sha256::new();
-    let r = read_stream(daemon, handle, path, 0, 0, |d| {
-        sha.update(d);
-        w.write_all(d).map_err(|e| format!("{}: {e}", dest.display()))
-    })
-    .await
-    .and_then(|n| {
-        w.flush().map_err(|e| format!("{}: {e}", dest.display()))?;
-        w.get_ref().sync_all().map_err(|e| format!("{}: {e}", dest.display()))?;
-        Ok(n)
-    });
-    drop(w);
-    let r = match r {
-        Ok(n) if overwrite => commit(&target, dest).map(|_| n),
-        other => other,
-    };
-    match r {
-        Ok(bytes) => Ok(SaveResult {
-            path: dest.display().to_string(),
-            bytes,
-            sha256: hex::encode(sha.finalize()),
-        }),
-        Err(e) => {
-            // `target` is our own temp file, or a file we just created.
-            let _ = fs::remove_file(&target);
-            Err(e)
+    let mut output = EntryOutput::open(dest, overwrite, daemon)?;
+    read_stream(daemon, handle, path, 0, 0, |d| output.write(d)).await?;
+    output.finish()
+}
+
+/// Shared output lifecycle for single reads and ordered batch reads. Remove
+/// only the file we created, including on cancellation or a mid-stream error.
+struct EntryOutput<'a> {
+    dest: &'a Path,
+    target: PathBuf,
+    writer: Option<BufWriter<File>>,
+    overwrite: bool,
+    complete: bool,
+    sha: Sha256,
+    bytes: u64,
+}
+
+impl<'a> EntryOutput<'a> {
+    fn open(dest: &'a Path, overwrite: bool, daemon: &Daemon) -> Result<Self, String> {
+        let (target, file) = if overwrite {
+            check_dest(dest, &daemon.mounted_images())?;
+            temp_beside(dest)?
+        } else {
+            let file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dest)
+                .map_err(|e| format!("{}: {e}", dest.display()))?;
+            (dest.to_path_buf(), file)
+        };
+        Ok(Self {
+            dest,
+            target,
+            writer: Some(BufWriter::with_capacity(1 << 20, file)),
+            overwrite,
+            complete: false,
+            sha: Sha256::new(),
+            bytes: 0,
+        })
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<(), String> {
+        self.writer.as_mut().expect("open writer").write_all(data)
+            .map_err(|e| format!("{}: {e}", self.dest.display()))?;
+        self.sha.update(data);
+        self.bytes += data.len() as u64;
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<SaveResult, String> {
+        let writer = self.writer.as_mut().expect("open writer");
+        writer.flush().and_then(|_| writer.get_ref().sync_all())
+            .map_err(|e| format!("{}: {e}", self.dest.display()))?;
+        drop(self.writer.take());
+        if self.overwrite {
+            commit(&self.target, self.dest)?;
+        }
+        self.complete = true;
+        Ok(SaveResult {
+            path: self.dest.display().to_string(),
+            bytes: self.bytes,
+            sha256: hex::encode(self.sha.finalize_reset()),
+        })
+    }
+}
+
+impl Drop for EntryOutput<'_> {
+    fn drop(&mut self) {
+        if !self.complete {
+            // Close before unlinking (Windows); do not flush a failed file.
+            drop(self.writer.take().map(BufWriter::into_parts));
+            let _ = fs::remove_file(&self.target);
         }
     }
 }
@@ -385,6 +419,161 @@ fn utc_now() -> (String, String) {
     )
 }
 
+const MAX_BATCH_PATHS: usize = 1000;
+// Leave ample headroom below tonic's default 4 MiB message limit.
+const MAX_BATCH_BYTES: usize = 1024 * 1024;
+
+/// Build the next bounded request. Invalid local paths still have a place in
+/// the export results but do not take up an index in the daemon's stream.
+fn export_batch_request(handle: &str, remaining: &[String]) -> (usize, pb::ReadBatchRequest) {
+    let mut request = pb::ReadBatchRequest {
+        handle_id: handle.into(),
+        paths: Vec::new(),
+        chunk_size: CHUNK,
+    };
+    // Field tags + worst-case length/varint overhead for handle, chunk and paths.
+    let mut bytes = handle.len() + 16;
+    let mut count = 0;
+    for path in remaining.iter().take(MAX_BATCH_PATHS) {
+        if check_fs_path(path).is_ok() {
+            bytes += path.len() + 6;
+            if bytes > MAX_BATCH_BYTES {
+                break;
+            }
+            request.paths.push(path.clone());
+        }
+        count += 1;
+    }
+    (count, request)
+}
+
+struct ExportBatch<S> {
+    stream: S,
+    /// A received message not yet consumed: the first one, or one that
+    /// belongs to a later file than the one being written.
+    pending: Option<pb::ReadBatchChunk>,
+    failure: Option<String>,
+}
+
+impl ExportBatch<tonic::Streaming<pb::ReadBatchChunk>> {
+    /// `None` means an older daemon. Detect this before touching any local
+    /// destinations, including when tonic surfaces the status in the stream.
+    async fn start(daemon: &Daemon, request: pb::ReadBatchRequest) -> Result<Option<Self>, String> {
+        let mut client = daemon.client().await?;
+        let opened = async {
+            let mut stream = client.read_batch(request).await?.into_inner();
+            let first = stream.message().await?;
+            Ok::<_, tonic::Status>((stream, first))
+        }
+        .await;
+        match opened {
+            Ok((stream, Some(first))) => Ok(Some(Self { stream, pending: Some(first), failure: None })),
+            Ok((_, None)) => Err("incomplete ReadBatch response".into()),
+            Err(status) if status.code() == tonic::Code::Unimplemented => Ok(None),
+            Err(status) => Err(status_msg(status)),
+        }
+    }
+
+}
+
+type NextBatchChunk = Result<Option<pb::ReadBatchChunk>, tonic::Status>;
+
+trait BatchStream {
+    fn next_chunk(&mut self) -> impl std::future::Future<Output = NextBatchChunk> + Send;
+}
+
+impl BatchStream for tonic::Streaming<pb::ReadBatchChunk> {
+    async fn next_chunk(&mut self) -> NextBatchChunk {
+        self.message().await
+    }
+}
+
+impl<S: BatchStream> ExportBatch<S> {
+    /// Stream file `index` of the batch into `output`. Chunks must carry
+    /// this index and contiguous offsets from 0; a violation fails only this
+    /// file. Its remaining messages are still drained, and a message for a
+    /// later index is kept for that file, so later files stay in sync.
+    async fn write_file(
+        &mut self,
+        index: u32,
+        mut output: Result<EntryOutput<'_>, String>,
+    ) -> Result<SaveResult, String> {
+        use pb::read_batch_chunk::Payload;
+
+        if let Some(e) = &self.failure {
+            return output.and(Err(e.clone()));
+        }
+        let mut received = 0u64;
+        let mut violation: Option<String> = None;
+        let failure = loop {
+            let next = match self.pending.take() {
+                Some(msg) => Ok(Some(msg)),
+                None => self.stream.next_chunk().await,
+            };
+            let msg = match next {
+                Ok(Some(msg)) => msg,
+                Ok(None) => break "incomplete ReadBatch response".into(),
+                Err(status) => break status_msg(status),
+            };
+            if msg.index > index {
+                // This file never received its terminal.
+                self.pending = Some(msg);
+                let missing = format!("ReadBatch protocol error: file {index} ended without a terminal");
+                return output.and(Err(violation.unwrap_or(missing)));
+            }
+            if msg.index < index {
+                violation.get_or_insert_with(|| {
+                    format!("ReadBatch protocol error: data for finished file {} during file {index}", msg.index)
+                });
+                continue;
+            }
+            match msg.payload {
+                Some(Payload::Chunk(chunk)) => {
+                    if chunk.offset != received {
+                        violation.get_or_insert_with(|| {
+                            format!(
+                                "ReadBatch protocol error: file {index} chunk at offset {}, expected {received}",
+                                chunk.offset
+                            )
+                        });
+                    }
+                    received += chunk.data.len() as u64;
+                    // Keep consuming this index even if its output already
+                    // failed. The next file begins only after a terminal.
+                    if violation.is_none() && !chunk.data.is_empty() {
+                        output = output.and_then(|mut out| {
+                            out.write(&chunk.data)?;
+                            Ok(out)
+                        });
+                    }
+                    if chunk.eof {
+                        return match violation {
+                            Some(v) => output.and(Err(v)),
+                            None => output.and_then(EntryOutput::finish),
+                        };
+                    }
+                }
+                Some(Payload::Error(error)) => {
+                    let message = status_msg(tonic::Status::new(tonic::Code::from_i32(error.code), error.message));
+                    return output.and(Err(violation.unwrap_or(message)));
+                }
+                None => {
+                    violation.get_or_insert_with(|| format!("ReadBatch protocol error: file {index} message without payload"));
+                }
+            }
+        };
+        self.failure = Some(failure.clone());
+        output.and(Err(failure))
+    }
+}
+
+fn create_parent(target: &Path) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    Ok(())
+}
+
 /// Export `paths` from a mount into `dir`. Directory structure is kept;
 /// existing files are never overwritten. With `manifest`, also writes
 /// `SHA256SUMS-<UTC>.txt` in sha256sum format (`<hex>  <relative path>`)
@@ -404,35 +593,66 @@ pub async fn export_to_dir(
     }
     let total = args.paths.len();
     let mut files = Vec::with_capacity(total);
-    for (i, src) in args.paths.iter().enumerate() {
-        progress(i, total, src);
-        let rel = safe_relative(src);
-        let target = unique_path(&dir.join(&rel));
-        let rel_dest = target.strip_prefix(dir).unwrap_or(&target).to_path_buf();
-        let res = async {
-            check_fs_path(src)?;
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-            }
-            write_entry_to(daemon, &args.handle, src, &target, false).await
+    let mut supports_batch = true;
+    while files.len() < total {
+        let start = files.len();
+        let (count, mut batch) = if supports_batch {
+            let (count, request) = export_batch_request(&args.handle, &args.paths[start..]);
+            let batch = if request.paths.is_empty() {
+                Ok(None)
+            } else {
+                let result = ExportBatch::start(daemon, request).await;
+                if matches!(&result, Ok(None)) {
+                    supports_batch = false;
+                }
+                result
+            };
+            (count, batch)
+        } else {
+            (total - start, Ok(None))
+        };
+        let mut index = 0;
+        for src in &args.paths[start..start + count] {
+            progress(files.len(), total, src);
+            // Choose the destination only after the previous file has either
+            // been completed or had its partial file removed.
+            let target = unique_path(&dir.join(safe_relative(src)));
+            let res = match check_fs_path(src) {
+                Err(e) => Err(e),
+                Ok(()) => {
+                    let parent = create_parent(&target);
+                    let res = match &mut batch {
+                        Ok(Some(batch)) => {
+                            let output = parent.and_then(|()| EntryOutput::open(&target, false, daemon));
+                            batch.write_file(index, output).await
+                        }
+                        Ok(None) => match parent {
+                            Ok(()) => write_entry_to(daemon, &args.handle, src, &target, false).await,
+                            Err(e) => Err(e),
+                        },
+                        Err(e) => parent.and_then(|()| EntryOutput::open(&target, false, daemon)).and(Err(e.clone())),
+                    };
+                    index += 1;
+                    res
+                }
+            };
+            files.push(match res {
+                Ok(r) => ExportFile {
+                    source: src.clone(),
+                    dest: r.path,
+                    bytes: r.bytes,
+                    sha256: Some(r.sha256),
+                    error: None,
+                },
+                Err(e) => ExportFile {
+                    source: src.clone(),
+                    dest: target.strip_prefix(dir).unwrap_or(&target).display().to_string(),
+                    bytes: 0,
+                    sha256: None,
+                    error: Some(e),
+                },
+            });
         }
-        .await;
-        files.push(match res {
-            Ok(r) => ExportFile {
-                source: src.clone(),
-                dest: target.display().to_string(),
-                bytes: r.bytes,
-                sha256: Some(r.sha256),
-                error: None,
-            },
-            Err(e) => ExportFile {
-                source: src.clone(),
-                dest: rel_dest.display().to_string(),
-                bytes: 0,
-                sha256: None,
-                error: Some(e),
-            },
-        });
     }
     progress(total, total, "");
 
@@ -511,6 +731,169 @@ pub async fn export_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_requests_bound_path_count_and_encoded_size() {
+        use prost::Message as _;
+
+        let mut paths = vec!["/a".to_owned(); MAX_BATCH_PATHS + 1];
+        paths[1] = "/invalid\0".into();
+        let (count, request) = export_batch_request("mh-test", &paths);
+        assert_eq!(count, MAX_BATCH_PATHS);
+        assert_eq!(request.paths.len(), count - 1);
+        assert!(request.paths.iter().all(|path| path == "/a"));
+
+        let long = "/".to_owned() + &"é".repeat((super::super::MAX_PATH_LEN - 1) / 2);
+        let paths = vec![long; MAX_BATCH_PATHS];
+        let (count, request) = export_batch_request(&"h".repeat(256), &paths);
+        assert!(count > 0 && count < paths.len());
+        assert_eq!(request.paths.len(), count);
+        assert!(request.encoded_len() <= MAX_BATCH_BYTES);
+    }
+
+    impl BatchStream for std::collections::VecDeque<pb::ReadBatchChunk> {
+        async fn next_chunk(&mut self) -> NextBatchChunk {
+            Ok(self.pop_front())
+        }
+    }
+
+    fn batch_chunk(index: u32, offset: u64, bytes: &[u8], eof: bool) -> pb::ReadBatchChunk {
+        pb::ReadBatchChunk {
+            index,
+            payload: Some(pb::read_batch_chunk::Payload::Chunk(pb::ReadChunk {
+                offset,
+                data: bytes.to_vec(),
+                eof,
+            })),
+        }
+    }
+
+    fn mock_batch(messages: Vec<pb::ReadBatchChunk>) -> ExportBatch<std::collections::VecDeque<pb::ReadBatchChunk>> {
+        let mut stream = std::collections::VecDeque::from(messages);
+        ExportBatch { pending: stream.pop_front(), stream, failure: None }
+    }
+
+    #[tokio::test]
+    async fn batch_drains_a_file_after_a_local_error() {
+        let mut batch = mock_batch(vec![
+            batch_chunk(0, 0, b"skip", false),
+            batch_chunk(0, 4, b"", true),
+            batch_chunk(1, 0, b"abc", true),
+        ]);
+
+        assert_eq!(batch.write_file(0, Err("cannot create file".into())).await.unwrap_err(), "cannot create file");
+        let target = std::env::temp_dir().join(format!("sutram-export-batch-{}", std::process::id()));
+        let daemon = Daemon::default();
+        let saved = batch.write_file(1, EntryOutput::open(&target, false, &daemon)).await.unwrap();
+        assert_eq!(saved.bytes, 3);
+        assert_eq!(fs::read(&target).unwrap(), b"abc");
+        assert!(batch.failure.is_none() && batch.stream.is_empty());
+        fs::remove_file(target).unwrap();
+    }
+
+    /// Run `messages` through files 0..n, returning each file's outcome and
+    /// whether its destination exists afterwards.
+    async fn run_batch(name: &str, files: u32, messages: Vec<pb::ReadBatchChunk>) -> Vec<(Result<Vec<u8>, String>, bool)> {
+        let dir = std::env::temp_dir().join(format!("sutram-export-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        let daemon = Daemon::default();
+        let mut batch = mock_batch(messages);
+        let mut out = Vec::new();
+        for index in 0..files {
+            let target = dir.join(index.to_string());
+            let result = batch.write_file(index, EntryOutput::open(&target, false, &daemon)).await;
+            let result = result.map(|saved| {
+                let bytes = fs::read(&target).unwrap();
+                assert_eq!(saved.bytes, bytes.len() as u64);
+                bytes
+            });
+            out.push((result, target.exists()));
+        }
+        assert!(batch.failure.is_none(), "a per-file violation failed the batch");
+        fs::remove_dir_all(dir).unwrap();
+        out
+    }
+
+    #[tokio::test]
+    async fn batch_rejects_gapped_and_overlapping_offsets_per_file() {
+        let out = run_batch("offsets", 3, vec![
+            batch_chunk(0, 0, b"ab", false),
+            batch_chunk(0, 3, b"cd", false), // gap: expected offset 2
+            batch_chunk(0, 5, b"", true),
+            batch_chunk(1, 0, b"xy", false),
+            batch_chunk(1, 1, b"z", false), // overlap: expected offset 2
+            batch_chunk(1, 2, b"", true),
+            batch_chunk(2, 0, b"ok", false),
+            batch_chunk(2, 2, b"", true),
+        ])
+        .await;
+        let (r0, exists0) = &out[0];
+        assert_eq!(r0.as_ref().unwrap_err(), "ReadBatch protocol error: file 0 chunk at offset 3, expected 2");
+        assert!(!exists0, "partial file kept");
+        let (r1, exists1) = &out[1];
+        assert_eq!(r1.as_ref().unwrap_err(), "ReadBatch protocol error: file 1 chunk at offset 1, expected 2");
+        assert!(!exists1);
+        assert_eq!(out[2], (Ok(b"ok".to_vec()), true));
+
+        // A nonzero first offset is a violation too.
+        let out = run_batch("first-offset", 1, vec![batch_chunk(0, 7, b"x", true)]).await;
+        assert_eq!(out[0], (Err("ReadBatch protocol error: file 0 chunk at offset 7, expected 0".into()), false));
+    }
+
+    #[tokio::test]
+    async fn batch_rejects_wrong_indexes_without_desyncing_later_files() {
+        let out = run_batch("indexes", 4, vec![
+            // File 0 never terminates; file 1's message is kept for file 1.
+            batch_chunk(0, 0, b"partial", false),
+            batch_chunk(1, 0, b"one", true),
+            // File 2 is skipped entirely; file 3 still lines up.
+            batch_chunk(3, 0, b"three", false),
+            // A stale message for file 1 while file 3 is being written.
+            batch_chunk(1, 3, b"late", false),
+            batch_chunk(3, 5, b"", true),
+        ])
+        .await;
+        assert_eq!(out[0], (Err("ReadBatch protocol error: file 0 ended without a terminal".into()), false));
+        assert_eq!(out[1], (Ok(b"one".to_vec()), true));
+        assert_eq!(out[2], (Err("ReadBatch protocol error: file 2 ended without a terminal".into()), false));
+        assert_eq!(
+            out[3],
+            (Err("ReadBatch protocol error: data for finished file 1 during file 3".into()), false)
+        );
+
+        // The well-formed sequence after a violation is unaffected.
+        let out = run_batch("recover", 2, vec![
+            batch_chunk(0, 0, b"a", false),
+            batch_chunk(0, 0, b"a", true),
+            batch_chunk(1, 0, b"b", true),
+        ])
+        .await;
+        assert!(out[0].0.is_err() && !out[0].1);
+        assert_eq!(out[1], (Ok(b"b".to_vec()), true));
+    }
+
+    #[test]
+    fn export_output_removes_partial_files_and_keeps_completed_ones() {
+        let dir = std::env::temp_dir().join(format!("sutram-export-output-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("result.txt");
+        let daemon = Daemon::default();
+        {
+            let mut out = EntryOutput::open(&target, false, &daemon).unwrap();
+            out.write(b"partial").unwrap();
+        }
+        assert!(!target.exists());
+
+        let mut out = EntryOutput::open(&target, false, &daemon).unwrap();
+        out.write(b"abc").unwrap();
+        let result = out.finish().unwrap();
+        assert_eq!(result.bytes, 3);
+        assert_eq!(result.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(fs::read(&target).unwrap(), b"abc");
+        assert!(EntryOutput::open(&target, false, &daemon).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn windows_reserved_names_are_prefixed() {

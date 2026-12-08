@@ -6,6 +6,8 @@
 //! and more than one candidate at the winning tier is reported as
 //! ambiguous instead of silently picking the first.
 
+use std::{collections::HashMap, sync::Arc};
+
 use crate::{FileSystem, FsEntry, FsError};
 
 /// How the caller addresses an entry.
@@ -85,5 +87,159 @@ pub fn resolve(
             walk_errors,
         }),
         _ => Err((ResolveError::Ambiguous(tier), walk_errors)),
+    }
+}
+
+/// Candidates kept for a batch ambiguity report. Matches beyond this are
+/// counted but not retained, so a name shared by many entries (or queried
+/// many times) cannot grow memory or diagnostics without bound.
+pub const AMBIGUITY_SAMPLE: usize = 32;
+
+/// Per-query batch outcome. Duplicate requests share one resolution (the
+/// `Arc`s are cloned, never the candidates).
+#[derive(Debug, Clone)]
+pub enum BatchResolution {
+    Found(Arc<FsEntry>),
+    NotFound,
+    /// `count` candidates tie at the winning tier; `sample` holds the first
+    /// [`AMBIGUITY_SAMPLE`] of them in walk order.
+    Ambiguous {
+        count: usize,
+        sample: Arc<[Arc<FsEntry>]>,
+    },
+}
+
+/// Candidates at a single lookup tier (exact or folded), in walk order.
+#[derive(Default)]
+struct Hits {
+    live: bool,
+    count: usize,
+    entries: Vec<Arc<FsEntry>>,
+}
+
+impl Hits {
+    fn push(&mut self, entry: &Arc<FsEntry>) {
+        if entry.is_deleted() {
+            if self.live {
+                return;
+            }
+        } else if !self.live {
+            self.entries.clear();
+            self.count = 0;
+            self.live = true;
+        }
+        self.count += 1;
+        if self.entries.len() < AMBIGUITY_SAMPLE {
+            self.entries.push(Arc::clone(entry));
+        }
+    }
+}
+
+fn finish_index<K: Eq + std::hash::Hash>(index: HashMap<K, Hits>) -> HashMap<K, BatchResolution> {
+    index
+        .into_iter()
+        .map(|(key, Hits { count, mut entries, .. })| {
+            let resolution = match count {
+                0 => BatchResolution::NotFound,
+                1 => BatchResolution::Found(entries.pop().expect("one matching entry")),
+                _ => BatchResolution::Ambiguous { count, sample: entries.into() },
+            };
+            (key, resolution)
+        })
+        .collect()
+}
+
+/// Resolve a batch in input order with one walk, retaining only matching
+/// entries. Walk errors apply to the whole batch and are returned once, in
+/// walk order. Empty batches do not walk.
+pub fn resolve_many(
+    fs: &dyn FileSystem,
+    queries: &[Query<'_>],
+) -> (Vec<BatchResolution>, Vec<FsError>) {
+    if queries.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
+    let mut paths: HashMap<&str, Hits> = HashMap::new();
+    let mut names: HashMap<&str, Hits> = HashMap::new();
+    let mut ids: HashMap<u64, Hits> = HashMap::new();
+    let mut folded_paths: HashMap<String, Hits> = HashMap::new();
+    let mut folded_names: HashMap<String, Hits> = HashMap::new();
+    let fold = queries.iter().any(|q| !matches!(q, Query::EntryId(_))) && case_insensitive(fs);
+    for q in queries {
+        match *q {
+            Query::Path(path) => {
+                paths.entry(path).or_default();
+                if fold {
+                    folded_paths.entry(path.to_lowercase()).or_default();
+                }
+            }
+            Query::Name(name) => {
+                names.entry(name).or_default();
+                if fold {
+                    folded_names.entry(name.to_lowercase()).or_default();
+                }
+            }
+            Query::EntryId(id) => {
+                ids.entry(id).or_default();
+            }
+        }
+    }
+
+    let mut walk_errors = Vec::new();
+    for item in fs.walk() {
+        let entry = match item {
+            Ok(entry) => entry,
+            Err(err) => {
+                walk_errors.push(err);
+                continue;
+            }
+        };
+        let targets = [
+            paths.get_mut(entry.path.as_str()),
+            names.get_mut(entry.name.as_str()),
+            ids.get_mut(&entry.entry_id),
+            if folded_paths.is_empty() {
+                None
+            } else {
+                folded_paths.get_mut(&entry.path.to_lowercase())
+            },
+            if folded_names.is_empty() {
+                None
+            } else {
+                folded_names.get_mut(&entry.name.to_lowercase())
+            },
+        ];
+        if targets.iter().any(Option::is_some) {
+            let entry = Arc::new(entry);
+            for hits in targets.into_iter().flatten() {
+                hits.push(&entry);
+            }
+        }
+    }
+
+    let (paths, names, ids) = (finish_index(paths), finish_index(names), finish_index(ids));
+    let (folded_paths, folded_names) = (finish_index(folded_paths), finish_index(folded_names));
+    let results = queries
+        .iter()
+        .map(|q| match *q {
+            Query::Path(path) => prefer_exact(&paths, &folded_paths, path).clone(),
+            Query::Name(name) => prefer_exact(&names, &folded_names, name).clone(),
+            Query::EntryId(id) => ids[&id].clone(),
+        })
+        .collect();
+    (results, walk_errors)
+}
+
+fn prefer_exact<'a>(
+    exact: &'a HashMap<&str, BatchResolution>,
+    folded: &'a HashMap<String, BatchResolution>,
+    key: &str,
+) -> &'a BatchResolution {
+    let hits = &exact[key];
+    if matches!(hits, BatchResolution::NotFound) && !folded.is_empty() {
+        &folded[&key.to_lowercase()]
+    } else {
+        hits
     }
 }

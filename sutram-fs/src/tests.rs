@@ -841,14 +841,16 @@ mod carve_probe_tests {
 }
 
 mod resolve_tests {
-    use crate::resolve::{resolve, Query, ResolveError};
+    use crate::resolve::{resolve, resolve_many, BatchResolution, Query, ResolveError};
     use crate::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
     struct ListFs {
         fs_type: &'static str,
         items: Vec<(&'static str, u64, bool)>, // path, id, deleted
         err: bool,
+        walks: AtomicUsize,
     }
 
     impl FileSystem for ListFs {
@@ -862,6 +864,7 @@ mod resolve_tests {
             Arc::new(Vec::<u8>::new())
         }
         fn walk(&self) -> Box<dyn Iterator<Item = Result<FsEntry>> + Send + '_> {
+            self.walks.fetch_add(1, Ordering::Relaxed);
             let mut v: Vec<Result<FsEntry>> = self
                 .items
                 .iter()
@@ -902,6 +905,123 @@ mod resolve_tests {
             fs_type: t,
             items,
             err: false,
+            walks: AtomicUsize::new(0),
+        }
+    }
+
+    #[test]
+    fn batch_resolution_matches_single_resolution() {
+        fn outcome(r: std::result::Result<FsEntry, ResolveError>) -> Option<Vec<u64>> {
+            match r {
+                Ok(e) => Some(vec![e.entry_id]),
+                Err(ResolveError::NotFound) => None,
+                Err(ResolveError::Ambiguous(entries)) => {
+                    assert!(entries.len() > 1);
+                    Some(entries.into_iter().map(|e| e.entry_id).collect())
+                }
+            }
+        }
+
+        for fs_type in ["FAT32", "ext4"] {
+            let mut f = fs(fs_type, vec![
+                ("/d/É.txt", 9, true),
+                ("/d/é.txt", 8, false),
+                ("/d/é.txt", 3, false),
+                ("/d/é.txt", 7, true),
+                ("/e/É.txt", 2, true),
+                ("/gone", 5, true),
+                ("/gone", 4, true),
+                ("/different", 8, true),
+                ("/unrequested", 99, false),
+            ]);
+            f.err = true;
+            let queries = [
+                Query::Path("/d/É.txt"), // an exact deleted entry beats folded live ones
+                Query::Path("/D/É.TXT"), // folded ambiguity, in walk order
+                Query::Path("/d/é.txt"), // exact live ambiguity
+                Query::Path("/gone"),
+                Query::Name("É.txt"),
+                Query::Name("É.TXT"),
+                Query::EntryId(8),
+                Query::EntryId(9),
+                Query::EntryId(0),
+                Query::Path("É.txt"),
+                Query::Path("/d/É.txt"), // duplicate queries retain their positions
+            ];
+            let (batch, errors) = resolve_many(&f, &queries);
+            let diagnostics: Vec<_> = errors.iter().map(ToString::to_string).collect();
+            assert_eq!(batch.len(), queries.len());
+            for (q, actual) in queries.iter().zip(batch) {
+                let (expected, errors) = match resolve(&f, q) {
+                    Ok(r) => (Ok(r.entry), r.walk_errors),
+                    Err((e, errors)) => (Err(e), errors),
+                };
+                let actual = match actual {
+                    BatchResolution::Found(e) => Some(vec![e.entry_id]),
+                    BatchResolution::NotFound => None,
+                    BatchResolution::Ambiguous { count, sample } => {
+                        assert!(count > 1 && count == sample.len());
+                        Some(sample.iter().map(|e| e.entry_id).collect())
+                    }
+                };
+                assert_eq!(actual, outcome(expected), "{fs_type}: {q:?}");
+                assert_eq!(diagnostics, errors.iter().map(ToString::to_string).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    #[test]
+    fn batch_walks_once_for_hits_and_misses() {
+        let f = fs("FAT32", vec![("/a", 1, false)]);
+        let (empty, errors) = resolve_many(&f, &[]);
+        assert!(empty.is_empty() && errors.is_empty());
+        assert_eq!(f.walks.load(Ordering::Relaxed), 0);
+        let mut queries = vec![Query::Path("/missing"); 1000];
+        queries.extend([Query::Path("/A"), Query::Name("a"), Query::EntryId(1)]);
+        let (results, _) = resolve_many(&f, &queries);
+        assert_eq!(results.iter().filter(|r| matches!(r, BatchResolution::Found(_))).count(), 3);
+        assert_eq!(f.walks.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn batch_duplicates_share_one_bounded_ambiguity() {
+        use crate::resolve::AMBIGUITY_SAMPLE;
+
+        // 100 deleted remnants, then 80 live copies: live wins the tier and
+        // the dead candidates are discarded, not retained.
+        let mut items: Vec<_> = (0..100).map(|id| ("/dup", id, true)).collect();
+        items.extend((100..180).map(|id| ("/dup", id, false)));
+        items.extend((200..300).map(|id| ("/DUP", id, true)));
+        let f = fs("FAT32", items);
+        let mut queries = vec![Query::Path("/dup"); 500];
+        queries.extend(vec![Query::Path("/Dup"); 500]);
+        let (results, _) = resolve_many(&f, &queries);
+        assert_eq!(f.walks.load(Ordering::Relaxed), 1);
+
+        let first = |r: &BatchResolution| match r {
+            BatchResolution::Ambiguous { count, sample } => (*count, Arc::clone(sample)),
+            other => panic!("expected ambiguity, got {other:?}"),
+        };
+        let (count, exact) = first(&results[0]);
+        assert_eq!(count, 80);
+        assert_eq!(exact.len(), AMBIGUITY_SAMPLE);
+        let ids: Vec<_> = exact.iter().map(|e| e.entry_id).collect();
+        assert_eq!(ids, (100..100 + AMBIGUITY_SAMPLE as u64).collect::<Vec<_>>());
+        // The single-path resolver reports the same candidates, in order.
+        let Err((ResolveError::Ambiguous(all), _)) = resolve(&f, &Query::Path("/dup")) else {
+            panic!("single resolve should be ambiguous");
+        };
+        assert_eq!(all.len(), count);
+        assert!(all.iter().zip(exact.iter()).all(|(a, b)| a.entry_id == b.entry_id));
+
+        // Folded lookups: every live "/dup" plus deleted "/DUP" -> live wins.
+        let (folded_count, folded) = first(&results[500]);
+        assert_eq!(folded_count, 80);
+        for r in &results[..500] {
+            assert!(Arc::ptr_eq(&first(r).1, &exact), "duplicate re-materialized candidates");
+        }
+        for r in &results[500..] {
+            assert!(Arc::ptr_eq(&first(r).1, &folded));
         }
     }
 

@@ -1,6 +1,6 @@
 // sutramfs.proto — the `sutramfsd` daemon's gRPC surface.
 //
-// One service, six calls, mirroring the `sutram_fs::FsParser`/`FileSystem`
+// One service mirroring the `sutram_fs::FsParser`/`FileSystem`
 // trait surface:
 //
 //   Detect(ImageRef)                  -> Detections
@@ -34,6 +34,8 @@ service SutramFs {
   rpc Walk(WalkRequest) returns (stream FsEntryProto);
   // Stream a file's (recoverable) content in bounded chunks.
   rpc Read(ReadRequest) returns (stream ReadChunk);
+  // Resolve multiple paths in one walk and stream whole recoverable files.
+  rpc ReadBatch(ReadBatchRequest) returns (stream ReadBatchChunk);
   // Stream raw volume bytes at absolute offsets — for extracting carved
   // objects and inspecting structures that are not part of the file tree.
   rpc ReadRaw(ReadRawRequest) returns (stream ReadChunk);
@@ -232,6 +234,39 @@ message ReadChunk {
   bytes data = 2;
   // True on the final chunk.
   bool eof = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Batch read
+// ---------------------------------------------------------------------------
+
+message ReadBatchRequest {
+  string handle_id = 1;
+  // Up to 1000 ReadRequest.path values (also accepts "entry:<id>").
+  // Duplicates are allowed and each receives its own result.
+  repeated string paths = 2;
+  // Preferred bytes per data chunk; clamped like ReadRequest.
+  uint32 chunk_size = 3;
+}
+
+message ReadBatchChunk {
+  // Zero-based index in ReadBatchRequest.paths. Results are contiguous and
+  // ordered by index, with exactly one terminal chunk (eof or error) each.
+  uint32 index = 1;
+  oneof payload {
+    ReadChunk chunk = 2;
+    // Terminal for this file only; the next index still follows. A batch-wide
+    // failure, such as an unknown handle, uses the RPC's gRPC status instead.
+    ReadBatchError error = 3;
+  }
+}
+
+message ReadBatchError {
+  // Standard non-OK gRPC status code and its human-readable message. The
+  // message matches Read's, except that an ambiguity lists at most 32 entry
+  // ids and each message is capped at 16 KiB.
+  int32 code = 1;
+  string message = 2;
 }
 
 // ---------------------------------------------------------------------------

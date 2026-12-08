@@ -19,7 +19,8 @@ use tokio_stream::Stream;
 use tonic::metadata::{Ascii, MetadataMap, MetadataValue};
 use tonic::{Request, Response, Status};
 
-use sutram_fs::FsParser;
+use sutram_fs::resolve::{self, BatchResolution, Query, ResolveError};
+use sutram_fs::{FileSystem, FsEntry, FsParser};
 
 use crate::convert;
 use crate::handles::{new_mount, HandleTable, Mount};
@@ -36,6 +37,7 @@ pub const MAX_READ_CHUNK: usize = 1024 * 1024;
 const WALK_CHANNEL: usize = 64;
 /// Read stream channel depth — bounds in-flight chunks.
 const READ_CHANNEL: usize = 16;
+const MAX_READ_BATCH_PATHS: usize = 1000;
 
 /// The daemon's service object: parser registry + handle table + limits.
 pub struct SutramFsService {
@@ -116,15 +118,25 @@ where
     F: FnOnce() + Send + 'static,
 {
     tokio::task::spawn_blocking(move || {
-        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
-            let msg = payload
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_string())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown".into());
-            let _ = tx.blocking_send(Err(Status::internal(format!("parser panic: {msg}"))));
+        if let Err(status) = catch_parser_panic(|| {
+            work();
+            Ok(())
+        }) {
+            let _ = tx.blocking_send(Err(status));
         }
     });
+}
+
+/// Run parser work, turning a panic into `Status::internal("parser panic ...")`.
+fn catch_parser_panic<T>(work: impl FnOnce() -> Result<T, Status>) -> Result<T, Status> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|payload| {
+        let msg = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown".into());
+        Err(Status::internal(format!("parser panic: {msg}")))
+    })
 }
 
 fn extract_meta(md: &MetadataMap) -> HashMap<String, String> {
@@ -175,6 +187,114 @@ fn walk_filters(req: &pb::WalkRequest, e: &sutram_fs::FsEntry) -> bool {
         return false;
     }
     true
+}
+
+fn read_chunk_size(hint: u32) -> usize {
+    if hint == 0 {
+        DEFAULT_READ_CHUNK
+    } else {
+        (hint as usize).clamp(1, MAX_READ_CHUNK)
+    }
+}
+
+/// `entry:<id>` addresses an entry by the id Walk reported.
+fn read_query(path: &str) -> Result<Query<'_>, Status> {
+    match path.strip_prefix("entry:").map(str::parse::<u64>) {
+        Some(Ok(id)) => Ok(Query::EntryId(id)),
+        Some(Err(_)) => Err(Status::invalid_argument(format!("bad entry reference '{path}'"))),
+        None => Ok(Query::Path(path)),
+    }
+}
+
+fn read_resolve_status(path: &str, err: ResolveError) -> Status {
+    match err {
+        ResolveError::NotFound => not_found_status(path),
+        ResolveError::Ambiguous(entries) => {
+            ambiguous_status(path, entries.len(), entries.iter().map(|e| e.entry_id))
+        }
+    }
+}
+
+fn not_found_status(path: &str) -> Status {
+    Status::not_found(format!("no entry at path '{path}'"))
+}
+
+/// Single reads list every candidate. Batch reads pass a bounded sample and
+/// say how many ids were left out.
+fn ambiguous_status(path: &str, count: usize, ids: impl ExactSizeIterator<Item = u64>) -> Status {
+    let listed = ids.len();
+    let mut text = ids.map(|id| id.to_string()).collect::<Vec<_>>().join(", ");
+    if listed < count {
+        text.push_str(&format!(", … {} more", count - listed));
+    }
+    Status::invalid_argument(format!(
+        "ambiguous: '{path}' matches {count} entries (entry ids {text}); use entry:<id>"
+    ))
+}
+
+/// Per-file batch error text. Ambiguity ids are already bounded; this caps
+/// what an oversized path (echoed in the message) or parser message can add,
+/// so one file's error cannot approach the receiver's message limit.
+const MAX_BATCH_ERROR: usize = 16 * 1024;
+
+fn batch_error(status: &Status) -> pb::ReadBatchError {
+    let mut message = status.message().to_owned();
+    if message.len() > MAX_BATCH_ERROR {
+        let mut end = MAX_BATCH_ERROR;
+        while !message.is_char_boundary(end) {
+            end -= 1;
+        }
+        message.truncate(end);
+        message.push('…');
+    }
+    pb::ReadBatchError { code: status.code() as i32, message }
+}
+
+/// Read one entry, reusing the caller's chunk buffer. A false return from
+/// `emit` stops the read (the client dropped the stream).
+fn stream_file(
+    fs: &dyn FileSystem,
+    entry: &FsEntry,
+    offset: u64,
+    len: u64,
+    buf: &mut [u8],
+    mut emit: impl FnMut(pb::ReadChunk) -> bool,
+) -> Result<(), Status> {
+    let mut reader = fs.read_file(entry).map_err(|e| convert::status_err(&e))?;
+    let read_error = |e| Status::internal(format!("read failed: {e}"));
+    // Seek to the requested logical offset (bounded buffer steps).
+    let mut skip = offset;
+    let mut scratch = [0u8; 8192];
+    while skip > 0 {
+        let want = skip.min(scratch.len() as u64) as usize;
+        let n = reader.read(&mut scratch[..want]).map_err(read_error)?;
+        if n == 0 {
+            break;
+        }
+        skip -= n as u64;
+    }
+
+    let mut sent = 0u64;
+    loop {
+        let room = if len == 0 {
+            buf.len()
+        } else {
+            (len - sent).min(buf.len() as u64) as usize
+        };
+        let n = reader.read(&mut buf[..room]).map_err(read_error)?;
+        if n == 0 {
+            break;
+        }
+        let off = offset + sent;
+        sent += n as u64;
+        let eof = len != 0 && sent == len;
+        if !emit(pb::ReadChunk { offset: off, data: buf[..n].to_vec(), eof }) || eof {
+            return Ok(());
+        }
+    }
+    // Terminate with an explicit EOF marker so clients needn't guess.
+    emit(pb::ReadChunk { offset: offset + sent, data: Vec::new(), eof: true });
+    Ok(())
 }
 
 #[tonic::async_trait]
@@ -296,6 +416,8 @@ impl SutramFs for SutramFsService {
 
     type ReadStream =
         Pin<Box<dyn Stream<Item = Result<pb::ReadChunk, Status>> + Send + 'static>>;
+    type ReadBatchStream =
+        Pin<Box<dyn Stream<Item = Result<pb::ReadBatchChunk, Status>> + Send + 'static>>;
     type ReadRawStream =
         Pin<Box<dyn Stream<Item = Result<pb::ReadChunk, Status>> + Send + 'static>>;
     type CarveStream =
@@ -312,114 +434,88 @@ impl SutramFs for SutramFsService {
         let mount = self
             .lookup(&req.handle_id)
             .ok_or_else(|| convert::unknown_handle(&req.handle_id))?;
-        let chunk = if req.chunk_size == 0 {
-            DEFAULT_READ_CHUNK
-        } else {
-            (req.chunk_size as usize).clamp(1, MAX_READ_CHUNK)
-        };
         let (tx, rx) = mpsc::channel(READ_CHANNEL);
         spawn_guarded(tx.clone(), move || {
-            // Live entries win over deleted ones; ambiguity is an error.
-            // `entry:<id>` addresses an entry by the id Walk reported.
-            let q = match req.path.strip_prefix("entry:").map(str::parse::<u64>) {
-                Some(Ok(id)) => sutram_fs::resolve::Query::EntryId(id),
-                Some(Err(_)) => {
-                    let _ = tx.blocking_send(Err(Status::invalid_argument(format!(
-                        "bad entry reference '{}'",
-                        req.path
-                    ))));
-                    return;
-                }
-                None => sutram_fs::resolve::Query::Path(&req.path),
-            };
-            let entry = match sutram_fs::resolve::resolve(mount.fs.as_ref(), &q) {
-                Ok(r) => r.entry,
-                Err((sutram_fs::resolve::ResolveError::NotFound, _)) => {
-                    let _ = tx.blocking_send(Err(Status::not_found(format!(
-                        "no entry at path '{}'",
-                        req.path
-                    ))));
-                    return;
-                }
-                Err((sutram_fs::resolve::ResolveError::Ambiguous(c), _)) => {
-                    let ids: Vec<String> = c.iter().map(|e| e.entry_id.to_string()).collect();
-                    let _ = tx.blocking_send(Err(Status::invalid_argument(format!(
-                        "ambiguous: '{}' matches {} entries (entry ids {}); use entry:<id>",
-                        req.path,
-                        c.len(),
-                        ids.join(", ")
-                    ))));
-                    return;
-                }
-            };
-            let mut reader = match mount.fs.read_file(&entry) {
-                Ok(r) => r,
-                Err(e) => {
-                    let _ = tx.blocking_send(Err(convert::status_err(&e)));
-                    return;
-                }
-            };
-            // Seek to the requested logical offset (bounded buffer steps).
-            let mut skip = req.offset;
-            let mut scratch = vec![0u8; 8192];
-            while skip > 0 {
-                let want = skip.min(scratch.len() as u64) as usize;
-                match reader.read(&mut scratch[..want]) {
-                    Ok(0) => break,
-                    Ok(n) => skip -= n as u64,
-                    Err(e) => {
-                        let _ = tx
-                            .blocking_send(Err(Status::internal(format!("read failed: {e}"))));
-                        return;
-                    }
-                }
+            let result = (|| {
+                let q = read_query(&req.path)?;
+                let entry = resolve::resolve(mount.fs.as_ref(), &q)
+                    .map_err(|(err, _)| read_resolve_status(&req.path, err))?
+                    .entry;
+                let mut buf = vec![0; read_chunk_size(req.chunk_size)];
+                stream_file(mount.fs.as_ref(), &entry, req.offset, req.len, &mut buf, |chunk| {
+                    tx.blocking_send(Ok(chunk)).is_ok()
+                })
+            })();
+            if let Err(status) = result {
+                let _ = tx.blocking_send(Err(status));
             }
-            let mut sent = 0u64;
-            let mut buf = vec![0u8; chunk];
-            loop {
-                let room = if req.len == 0 {
-                    chunk as u64
-                } else {
-                    req.len.saturating_sub(sent).min(chunk as u64)
-                };
-                if room == 0 {
-                    break;
-                }
-                match reader.read(&mut buf[..room as usize]) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        let off = req.offset + sent;
-                        sent += n as u64;
-                        let last = req.len != 0 && sent >= req.len;
-                        if tx
-                            .blocking_send(Ok(pb::ReadChunk {
-                                offset: off,
-                                data: buf[..n].to_vec(),
-                                eof: last,
-                            }))
-                            .is_err()
-                        {
-                            return; // client went away
-                        }
-                        if last {
-                            return;
-                        }
-                    }
-                    Err(e) => {
-                        let _ = tx
-                            .blocking_send(Err(Status::internal(format!("read failed: {e}"))));
-                        return;
-                    }
-                }
-            }
-            // Terminate with an explicit EOF marker so clients needn't guess.
-            let _ = tx.blocking_send(Ok(pb::ReadChunk {
-                offset: req.offset + sent,
-                data: Vec::new(),
-                eof: true,
-            }));
         });
         let mut resp = Response::new(Box::pin(ReceiverStream::new(rx)) as Self::ReadStream);
+        attach_meta(&mut resp, &meta);
+        Ok(resp)
+    }
+
+    async fn read_batch(
+        &self,
+        request: Request<pb::ReadBatchRequest>,
+    ) -> Result<Response<Self::ReadBatchStream>, Status> {
+        use pb::read_batch_chunk::Payload;
+
+        let meta = extract_meta(request.metadata());
+        let req = request.into_inner();
+        if req.paths.len() > MAX_READ_BATCH_PATHS {
+            return Err(Status::invalid_argument(format!("at most {MAX_READ_BATCH_PATHS} paths per batch")));
+        }
+        let mount = self
+            .lookup(&req.handle_id)
+            .ok_or_else(|| convert::unknown_handle(&req.handle_id))?;
+        let (tx, rx) = mpsc::channel(READ_CHANNEL);
+        spawn_guarded(tx.clone(), move || {
+            if tx.is_closed() {
+                return;
+            }
+            let parsed: Vec<_> = req.paths.iter().map(|path| read_query(path)).collect();
+            let queries: Vec<_> = parsed.iter().filter_map(|q| q.as_ref().ok().cloned()).collect();
+            // A panic during the shared walk fails the whole batch through
+            // `spawn_guarded`'s stream status, like Read.
+            let (entries, _walk_errors) = resolve::resolve_many(mount.fs.as_ref(), &queries);
+            let mut entries = entries.into_iter();
+            let mut buf = vec![0; read_chunk_size(req.chunk_size)];
+            for (index, (path, query)) in req.paths.iter().zip(parsed).enumerate() {
+                if tx.is_closed() {
+                    return;
+                }
+                // Keep the handle active across a long series of reads.
+                mount.touch();
+                let send = |payload| {
+                    tx.blocking_send(Ok(pb::ReadBatchChunk {
+                        index: index as u32,
+                        payload: Some(payload),
+                    }))
+                    .is_ok()
+                };
+                let resolution = query.map(|_| entries.next().expect("one result per valid query"));
+                // A parser panic while reading one file is that file's error;
+                // the remaining files still follow.
+                let result = resolution.and_then(|resolution| match resolution {
+                    BatchResolution::Found(entry) => catch_parser_panic(|| {
+                        stream_file(mount.fs.as_ref(), &entry, 0, 0, &mut buf, |chunk| {
+                            send(Payload::Chunk(chunk))
+                        })
+                    }),
+                    BatchResolution::NotFound => Err(not_found_status(path)),
+                    BatchResolution::Ambiguous { count, sample } => {
+                        Err(ambiguous_status(path, count, sample.iter().map(|e| e.entry_id)))
+                    }
+                });
+                if let Err(status) = result {
+                    if !send(Payload::Error(batch_error(&status))) {
+                        return;
+                    }
+                }
+            }
+        });
+        let mut resp = Response::new(Box::pin(ReceiverStream::new(rx)) as Self::ReadBatchStream);
         attach_meta(&mut resp, &meta);
         Ok(resp)
     }
@@ -434,11 +530,7 @@ impl SutramFs for SutramFsService {
             .lookup(&req.handle_id)
             .ok_or_else(|| convert::unknown_handle(&req.handle_id))?;
         let src = mount.fs.source();
-        let chunk = if req.chunk_size == 0 {
-            DEFAULT_READ_CHUNK
-        } else {
-            (req.chunk_size as usize).clamp(1, MAX_READ_CHUNK)
-        };
+        let chunk = read_chunk_size(req.chunk_size);
         let (tx, rx) = mpsc::channel(READ_CHANNEL);
         spawn_guarded(tx.clone(), move || {
             let start = req.offset;
