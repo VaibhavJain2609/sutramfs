@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans, IBM_Plex_Serif } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { MountsProvider } from "@/lib/mounts";
 import { ToastProvider } from "@/lib/toast";
@@ -7,23 +7,32 @@ import { ActivityProvider } from "@/lib/activity";
 import { WorkspaceProvider } from "@/lib/workspace";
 import Shell from "@/components/shell";
 
-// next/font downloads these at build time and self-hosts them from /_next,
-// so the packaged desktop app never needs the network at runtime.
-const sans = IBM_Plex_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+// IBM Plex (latin subset, OFL-1.1, from @fontsource) is vendored in
+// app/fonts so neither the build nor the packaged app needs the network.
+const sans = localFont({
+  src: [
+    { path: "./fonts/ibm-plex-sans-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/ibm-plex-sans-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/ibm-plex-sans-latin-600-normal.woff2", weight: "600", style: "normal" },
+    { path: "./fonts/ibm-plex-sans-latin-700-normal.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-plex-sans",
   display: "swap",
 });
-const mono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+const mono = localFont({
+  src: [
+    { path: "./fonts/ibm-plex-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/ibm-plex-mono-latin-500-normal.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/ibm-plex-mono-latin-600-normal.woff2", weight: "600", style: "normal" },
+  ],
   variable: "--font-plex-mono",
   display: "swap",
 });
-const serif = IBM_Plex_Serif({
-  subsets: ["latin"],
-  weight: ["400", "600"],
+const serif = localFont({
+  src: [
+    { path: "./fonts/ibm-plex-serif-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/ibm-plex-serif-latin-600-normal.woff2", weight: "600", style: "normal" },
+  ],
   variable: "--font-plex-serif",
   display: "swap",
 });

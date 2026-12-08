@@ -1,8 +1,9 @@
 # Install the NSIS build silently, launch it, check the sidecar lifecycle, uninstall.
-#   smoke-windows.ps1 -Installer <setup.exe> -Out <dir>
+#   smoke-windows.ps1 -Installer <setup.exe> -Out <dir> [-Label <name>]
 param(
   [Parameter(Mandatory)] [string] $Installer,
-  [Parameter(Mandatory)] [string] $Out
+  [Parameter(Mandatory)] [string] $Out,
+  [string] $Label = 'windows'
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
@@ -48,7 +49,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
 [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-$bmp.Save((Join-Path $Out 'windows-nsis.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save((Join-Path $Out "$Label.png"), [System.Drawing.Imaging.ImageFormat]::Png)
 
 # Graceful close of the main window must take the sidecar down with the app.
 $proc.Refresh()
