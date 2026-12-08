@@ -40,9 +40,15 @@ pub(crate) struct DirCursor {
 impl DirCursor {
     /// Absolute disk offset of the slot at logical `pos`.
     fn disk_offset(&self, pos: usize) -> u64 {
-        for &(logical, disk, len) in &self.map {
-            if (pos as u64) >= logical && (pos as u64) < logical + len {
-                return disk + pos as u64 - logical;
+        let pos = pos as u64;
+        // read_dir emits at most one contiguous span or appends chain
+        // spans at the previous end. Empty spans at a shared start must
+        // precede any nonempty span there; take the last start <= pos.
+        let end = self.map.partition_point(|&(start, _, _)| start <= pos);
+        if let Some(&(start, disk, len)) = self.map[..end].last() {
+            let delta = pos - start;
+            if delta < len {
+                return disk + delta;
             }
         }
         self.map.first().map(|(_, d, _)| *d).unwrap_or(0)
@@ -625,6 +631,45 @@ impl Iterator for Walk<'_> {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DirCursor;
+
+    #[test]
+    fn disk_offset_matches_linear_mapping() {
+        for map in [
+            vec![],
+            vec![(0, 512, 0)],
+            vec![(0, 512, 512)],
+            vec![(0, 512, 0), (0, 4096, 0), (0, 2048, 512)],
+            vec![
+                (0, 4096, 512),
+                (512, 8192, 0),
+                (512, 2048, 512),
+                (1024, 16384, 37),
+                (1061, 40960, 0),
+            ],
+        ] {
+            let cur = DirCursor {
+                path: String::new(),
+                data: Vec::new(),
+                map,
+                pos: 0,
+                beyond_eod: false,
+            };
+            for pos in (0..=1062).rev().chain([usize::MAX, 1024, 32, 512]) {
+                let expected = cur
+                    .map
+                    .iter()
+                    .find(|&&(start, _, len)| (start..start + len).contains(&(pos as u64)))
+                    .map(|&(start, disk, _)| disk + pos as u64 - start)
+                    .unwrap_or_else(|| cur.map.first().map_or(0, |&(_, disk, _)| disk));
+                assert_eq!(cur.disk_offset(pos), expected, "{:?}: {pos}", cur.map);
             }
         }
     }

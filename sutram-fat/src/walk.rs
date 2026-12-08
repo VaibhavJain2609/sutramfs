@@ -41,9 +41,14 @@ pub(crate) struct DirCursor {
 impl DirCursor {
     /// Absolute disk offset of the slot at `pos`.
     fn disk_offset(&self, pos: usize) -> u64 {
-        for &(logical, disk, len) in &self.map {
-            if (pos as u64) >= logical && (pos as u64) < logical + len {
-                return disk + pos as u64 - logical;
+        let pos = pos as u64;
+        // read_dir emits a single root span or appends full clusters, so
+        // each chain span starts at the preceding span's end.
+        let end = self.map.partition_point(|&(start, _, _)| start <= pos);
+        if let Some(&(start, disk, len)) = self.map[..end].last() {
+            let delta = pos - start;
+            if delta < len {
+                return disk + delta;
             }
         }
         self.map.first().map(|(_, d, _)| *d).unwrap_or(0)
@@ -457,6 +462,40 @@ impl Iterator for Walk<'_> {
                         None => continue,
                     }
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DirCursor;
+
+    #[test]
+    fn disk_offset_matches_linear_mapping() {
+        for map in [
+            vec![],
+            vec![(0, 512, 0)],
+            vec![(0, 512, 512)],
+            vec![(0, 4096, 512), (512, 8192, 512), (1024, 2048, 512)],
+        ] {
+            let cur = DirCursor {
+                path: String::new(),
+                data: Vec::new(),
+                map,
+                pos: 0,
+                pending_lfn: Vec::new(),
+                lfn_partial: false,
+                beyond_eod: false,
+            };
+            for pos in (0..=1537).rev().chain([usize::MAX, 1024, 32, 512]) {
+                let expected = cur
+                    .map
+                    .iter()
+                    .find(|&&(start, _, len)| (start..start + len).contains(&(pos as u64)))
+                    .map(|&(start, disk, _)| disk + pos as u64 - start)
+                    .unwrap_or_else(|| cur.map.first().map_or(0, |&(_, disk, _)| disk));
+                assert_eq!(cur.disk_offset(pos), expected, "{:?}: {pos}", cur.map);
             }
         }
     }
