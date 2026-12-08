@@ -133,7 +133,15 @@ time Tauri looks for that path **with the Rust target triple appended**:
 | macOS Apple Silicon | `binaries/sutramfsd-aarch64-apple-darwin` |
 | macOS Intel | `binaries/sutramfsd-x86_64-apple-darwin` |
 | Windows x64 | `binaries/sutramfsd-x86_64-pc-windows-msvc.exe` |
+| Windows x86 (32-bit) | `binaries/sutramfsd-i686-pc-windows-msvc.exe` |
+| Windows Arm64 | `binaries/sutramfsd-aarch64-pc-windows-msvc.exe` |
 | Linux x64 | `binaries/sutramfsd-x86_64-unknown-linux-gnu` |
+| Linux Arm64 | `binaries/sutramfsd-aarch64-unknown-linux-gnu` |
+
+`.github/workflows/desktop-release.yml` builds all seven targets natively
+(32-bit Windows is cross-compiled on x64) and smoke-tests the Linux and
+Windows installers. 32-bit Linux is not built: there are no hosted runners
+for it and current distributions no longer ship 32-bit WebKitGTK.
 
 `scripts/prepare-sidecar.mjs` builds `sutram-fsd` and copies the binary under
 the right name (host triple from `rustc -vV`, or `--target <triple>`, or
