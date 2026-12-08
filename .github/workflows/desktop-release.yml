@@ -142,3 +142,64 @@ jobs:
           name: desktop-${{ matrix.target }}
           path: ${{ steps.installers.outputs.paths }}
           if-no-files-found: error
+
+  smoke:
+    name: Smoke test (${{ matrix.target }})
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    env:
+      SMOKE_OUT: ${{ github.workspace }}/smoke-out
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-${{ matrix.target }}
+          path: installers
+
+      - name: Smoke test the .deb and AppImage under Xvfb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick xvfb
+          sudo apt-get install -y ./installers/deb/*.deb
+          Xvfb :99 -screen 0 1600x1000x24 &
+          export DISPLAY=:99
+          sleep 2
+          .github/scripts/smoke-linux.sh linux-deb sutramfs-desktop
+          sudo apt-get remove -y sutram-fs
+
+          appimage=$(echo "$PWD"/installers/appimage/*.AppImage)
+          chmod +x "$appimage"
+          mkdir appimage-root
+          (cd appimage-root && "$appimage" --appimage-extract >/dev/null)
+          .github/scripts/smoke-linux.sh linux-appimage appimage-root/squashfs-root/AppRun
+
+      - name: Smoke test the NSIS installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem installers -Filter *-setup.exe | Select-Object -First 1
+          ./.github/scripts/smoke-windows.ps1 -Installer $installer.FullName -Out $env:SMOKE_OUT
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-${{ matrix.target }}
+          path: smoke-out
+          if-no-files-found: warn
