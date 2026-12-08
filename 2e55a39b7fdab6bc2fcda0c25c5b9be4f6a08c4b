@@ -1,1 +1,3 @@
+FSS-655, FSS-656, FSS-657 (BUG-009, BUG-010, BUG-011) fix: Fix cat lookup, bodyfile format and broken pipes in the CLI
+
 Jira: FSS-655 (BUG-009), FSS-656 (BUG-010), FSS-657 (BUG-011)
