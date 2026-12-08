@@ -1,1 +1,3 @@
+FSS-651, FSS-655 (BUG-005, BUG-009) fix: Carve past read errors and add a path resolver in sutram-fs
+
 Jira: FSS-651 (BUG-005), FSS-655 (BUG-009)
