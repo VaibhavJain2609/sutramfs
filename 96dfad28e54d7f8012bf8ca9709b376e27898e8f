@@ -1,2 +1,3 @@
+FSS-647 (BUG-001) fix: Restore the full 64-entry SHA-256 K table in sutram-aff4
+
 Jira: FSS-647 (BUG-001)
-Unmapped: SHA-256
