@@ -147,11 +147,14 @@ export interface Findings {
   errors: number;
 }
 
-export function summarize(entries: FsEntry[]): Findings {
-  const f: Findings = {
-    total: entries.length, files: 0, live: 0, deleted: 0, orphan: 0, remnant: 0,
-    intact: 0, partial: 0, lost: 0, disguised: 0, stomped: 0, siFnAvailable: false, errors: 0,
-  };
+const EMPTY_FINDINGS: Readonly<Findings> = {
+  total: 0, files: 0, live: 0, deleted: 0, orphan: 0, remnant: 0,
+  intact: 0, partial: 0, lost: 0, disguised: 0, stomped: 0, siFnAvailable: false, errors: 0,
+};
+
+/** Fold only new entries into a fresh summary; earlier revisions stay unchanged. */
+export function summarize(entries: readonly FsEntry[], previous = EMPTY_FINDINGS): Findings {
+  const f: Findings = { ...previous, total: previous.total + entries.length };
   for (const e of entries) {
     if (e.error) {
       f.errors++;

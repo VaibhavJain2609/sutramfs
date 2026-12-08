@@ -35,9 +35,13 @@ import {
   sessionLogKey,
 } from "./case";
 import type { CarveHit, FsEntry, RemnantRecord } from "./types";
+import {
+  appendWalk, deriveView, newWalkSnapshot, projectWalk, walkEntries,
+  type Derive, type WalkProjection, type WalkSnapshot,
+} from "./walk-snapshot";
 
 export interface WalkState {
-  entries: FsEntry[];
+  entries: WalkSnapshot;
   running: boolean;
   done: boolean;
   /** The examiner stopped the walk; `entries` holds the partial result. */
@@ -148,7 +152,7 @@ interface Ctx {
 const WorkspaceCtx = createContext<Ctx | null>(null);
 
 const EMPTY: WalkState = {
-  entries: [],
+  entries: newWalkSnapshot(),
   running: false,
   done: false,
   stopped: false,
@@ -196,9 +200,7 @@ export function bookmarkKey(mount: string, path: string) {
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const { mounts } = useMounts();
   const [walks, setWalks] = useState<Record<string, WalkState>>({});
-  const aborts = useRef<Record<string, AbortController>>({});
-  const walksRef = useRef(walks);
-  walksRef.current = walks;
+  const aborts = useRef(new Map<string, AbortController>());
 
   const [volume, setVolumeState] = useState("");
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
@@ -297,91 +299,92 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const patch = useCallback((id: string, p: Partial<WalkState>) => {
-    setWalks((w) => ({ ...w, [id]: { ...(w[id] ?? EMPTY), ...p } }));
-  }, []);
+  const stopWalk = useCallback((id: string) => aborts.current.get(id)?.abort(), []);
 
-  const stopping = useRef<Set<string>>(new Set());
-  const stopWalk = useCallback((id: string) => {
-    if (!aborts.current[id]) return;
-    stopping.current.add(id);
-    aborts.current[id].abort();
-  }, []);
+  const startWalk = useCallback(async (id: string) => {
+    // Supersede first, so the old run's abort handling already sees itself as stale.
+    const superseded = aborts.current.get(id);
+    const ac = new AbortController();
+    aborts.current.set(id, ac);
+    superseded?.abort();
+    let pending: FsEntry[] = [];
+    let entries = newWalkSnapshot();
+    const initial: WalkState = { ...EMPTY, entries, running: true, startedAt: Date.now() };
+    setWalks((w) => ({ ...w, [id]: initial }));
 
-  const startWalk = useCallback(
-    async (id: string) => {
-      aborts.current[id]?.abort();
-      stopping.current.delete(id);
-      const ac = new AbortController();
-      aborts.current[id] = ac;
-      const buf: FsEntry[] = [];
-      const startedAt = Date.now();
-      patch(id, { entries: [], running: true, done: false, stopped: false, err: null, startedAt, finishedAt: 0 });
-      // Batch React updates: a walk can emit hundreds of thousands of entries.
-      let dirty = false;
-      // A newer walk (or an unmount) replaced this controller: never patch
-      // its state from this stale run.
-      const stale = () => aborts.current[id] !== ac;
-      const flush = () => {
-        if (stale()) {
-          clearInterval(timer);
-          return;
-        }
-        if (!dirty) return;
-        dirty = false;
-        patch(id, { entries: buf.slice() });
-      };
-      const timer = setInterval(flush, 200);
-      const errs: string[] = [];
-      try {
-        await streamWalk(
-          { handle: id },
-          {
-            signal: ac.signal,
-            onEntry: (e) => {
-              buf.push({ ...e, mount: id });
-              dirty = true;
-            },
-            onError: (m) => errs.push(m),
+    // Only the stream owns `pending`. React receives an immutable snapshot
+    // and pure updates; replaying an update cannot append the same batch twice.
+    const stale = () => aborts.current.get(id) !== ac;
+    let finished = false;
+    const publish = (p: Partial<WalkState> = {}) => {
+      if (stale() || finished) return;
+      entries = appendWalk(entries, pending);
+      pending = [];
+      const snapshot = entries;
+      setWalks((w) => {
+        const current = w[id];
+        if (current?.entries.generation !== snapshot.generation) return w;
+        return { ...w, [id]: { ...current, ...p, entries: snapshot } };
+      });
+    };
+    const timer = setInterval(() => {
+      if (pending.length) publish();
+    }, 200);
+    const errs: string[] = [];
+    const finish = (done: boolean, err: string | null) => {
+      clearInterval(timer);
+      const stopped = ac.signal.aborted;
+      publish({
+        running: false,
+        done: done && !stopped,
+        stopped,
+        err: stopped ? "Stopped before the walk finished." : err,
+        finishedAt: Date.now(),
+      });
+      finished = true;
+    };
+    // Stop publishes the partial result at once: the transport may take a
+    // while to settle, and rows arriving after the abort are ignored anyway.
+    const onAbort = () => finish(false, null);
+    ac.signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      await streamWalk(
+        { handle: id },
+        {
+          signal: ac.signal,
+          onEntry: (e) => {
+            if (!stale() && !ac.signal.aborted) pending.push({ ...e, mount: id });
           },
-        );
-        clearInterval(timer);
-        if (stale()) return;
-        patch(id, {
-          entries: buf.slice(),
-          running: false,
-          done: true,
-          stopped: false,
-          err: errs.length ? errs.join(" · ") : null,
-          finishedAt: Date.now(),
-        });
-      } catch (e) {
-        clearInterval(timer);
-        if (stale()) return;
-        const stopped = isAbort(e) && stopping.current.delete(id);
-        patch(id, {
-          entries: buf.slice(),
-          running: false,
-          done: false,
-          stopped,
-          err: isAbort(e) ? "Stopped before the walk finished." : errMsg(e),
-          finishedAt: Date.now(),
-        });
-      }
-    },
-    [patch],
-  );
+          onError: (m) => errs.push(m),
+        },
+      );
+      finish(true, errs.length ? errs.join(" · ") : null);
+    } catch (e) {
+      finish(false, isAbort(e) ? "Stopped before the walk finished." : errMsg(e));
+    } finally {
+      ac.signal.removeEventListener("abort", onAbort);
+    }
+  }, []);
 
   const ensureWalk = useCallback(
     (id: string) => {
-      // Only a walk that was never attempted starts automatically. A walk the
-      // examiner stopped, or one that failed, keeps its partial entries until
-      // they explicitly ask for it again (startWalk).
-      if (!id || walkStatus(walksRef.current[id]) !== "not-started") return;
+      // Retain every attempted run (including stopped/failed) until remount
+      // or explicit restart. Checking the controller also deduplicates calls
+      // made before React commits the initial snapshot.
+      if (!id || aborts.current.has(id)) return;
       void startWalk(id);
     },
     [startWalk],
   );
+
+  useEffect(() => {
+    const active = aborts.current;
+    return () => {
+      const running = [...active.values()];
+      active.clear();
+      for (const ac of running) ac.abort();
+    };
+  }, []);
 
   // Drop cached walks (and carve/remnant results) for volumes that were
   // unmounted or remounted. A remount under the same id is detected by its
@@ -397,8 +400,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     mountSig.current = sigs;
     if (!gone.length) return;
     for (const k of gone) {
-      aborts.current[k]?.abort();
-      delete aborts.current[k];
+      const ac = aborts.current.get(k);
+      aborts.current.delete(k);
+      ac?.abort();
     }
     setWalks((w) => {
       if (!gone.some((k) => k in w)) return w;
@@ -511,5 +515,28 @@ export function useWalk(id: string): WalkState {
 /** Entries of every walked volume, concatenated. */
 export function useAllEntries(): FsEntry[] {
   const { walks } = useWorkspace();
-  return useMemo(() => Object.values(walks).flatMap((w) => w.entries), [walks]);
+  return useMemo(() => {
+    const entries: FsEntry[] = [];
+    for (const walk of Object.values(walks)) {
+      for (const entry of walkEntries(walk.entries)) entries.push(entry);
+    }
+    return entries;
+  }, [walks]);
+}
+
+export function useWalkProjection<T>(snapshot: WalkSnapshot, projection: WalkProjection<T>): T {
+  const [previous, setPrevious] = useState(() => projectWalk(snapshot, projection));
+  const next = projectWalk(snapshot, projection, previous);
+  // A conditional render-phase state update is local to this render. Unlike
+  // storing the newest root in a ref, it cannot leak into a suspended render.
+  if (next !== previous) setPrevious(next);
+  return next.value;
+}
+
+/** Keep a view derived from `source` current, reusing it across appends. */
+export function useDerivedView<S, T>(source: S, derive: Derive<S, T>): T {
+  const [previous, setPrevious] = useState(() => deriveView(source, derive));
+  const next = deriveView(source, derive, previous);
+  if (next !== previous) setPrevious(next);
+  return next.value;
 }

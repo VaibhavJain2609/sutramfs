@@ -50,6 +50,7 @@ export async function flush(ms = 0) {
 export function reset() {
   state.mounts = [];
   state.walks = [];
+  state.settleOnAbort = true;
   streamWalk.mockClear();
   localStorage.clear();
   sessionStorage.clear();

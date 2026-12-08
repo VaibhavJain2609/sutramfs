@@ -1,16 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Icon } from "@/lib/icons";
-import type { FsEntry } from "@/lib/types";
-
-interface DirNode {
-  path: string;
-  name: string;
-  children: Map<string, DirNode>;
-  deleted: number;
-  files: number;
-}
+import { directoryProjection, type DirNode } from "@/lib/directory-index";
+import { indexRange } from "@/lib/ordered-index";
+import type { WalkSnapshot } from "@/lib/walk-snapshot";
+import { useWalkProjection } from "@/lib/workspace";
 
 // Directory tree built client-side from walked entry paths. Clicking a node
 // scopes the table (and re-walk prefix) to that subtree.
@@ -19,49 +14,13 @@ export default function DirTree({
   selected,
   onSelect,
 }: {
-  entries: FsEntry[];
+  entries: WalkSnapshot;
   selected: string;
   onSelect: (prefix: string) => void;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set(["/"]));
 
-  const root = useMemo(() => {
-    const r: DirNode = { path: "/", name: "Volume root", children: new Map(), deleted: 0, files: 0 };
-    for (const e of entries) {
-      // Only folders become tree nodes; files count toward their parent.
-      const all = e.path.split("/").filter(Boolean);
-      const parts = e.kind === "directory" ? all : all.slice(0, -1);
-      let node = r;
-      let acc = "";
-      for (let i = 0; i < parts.length; i++) {
-        acc += "/" + parts[i];
-        let child = node.children.get(parts[i]);
-        if (!child) {
-          child = { path: acc, name: parts[i], children: new Map(), deleted: 0, files: 0 };
-          node.children.set(parts[i], child);
-        }
-        node = child;
-      }
-      // annotate the full path's node; propagate counts to ancestors
-      if (e.status === "deleted") node.deleted++;
-      if (e.kind === "file") node.files++;
-    }
-    // aggregate counts upward
-    const agg = (n: DirNode): [number, number] => {
-      let d = n.deleted,
-        f = n.files;
-      for (const c of n.children.values()) {
-        const [cd, cf] = agg(c);
-        d += cd;
-        f += cf;
-      }
-      n.deleted = d;
-      n.files = f;
-      return [d, f];
-    };
-    agg(r);
-    return r;
-  }, [entries]);
+  const root = useWalkProjection(entries, directoryProjection);
 
   const toggle = (p: string) => {
     const next = new Set(open);
@@ -70,13 +29,11 @@ export default function DirTree({
   };
 
   const render = (n: DirNode, depth: number): React.ReactNode => {
-    const kids = [...n.children.values()].sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
+    const hasKids = n.children !== null;
     const isOpen = open.has(n.path);
     const isSel = (selected || "/") === n.path || selected === n.path + "/";
     return (
-      <li key={n.path} role="treeitem" aria-expanded={kids.length ? isOpen : undefined} aria-selected={isSel}>
+      <li key={n.path} role="treeitem" aria-expanded={hasKids ? isOpen : undefined} aria-selected={isSel}>
         <div
           className="flex items-center gap-1 rounded-md pr-1.5"
           style={{
@@ -90,10 +47,10 @@ export default function DirTree({
             aria-label={isOpen ? `Collapse ${n.name}` : `Expand ${n.name}`}
             className="flex h-6 w-5 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--color-muted)]"
             onClick={() => toggle(n.path)}
-            disabled={kids.length === 0}
-            tabIndex={kids.length ? 0 : -1}
+            disabled={!hasKids}
+            tabIndex={hasKids ? 0 : -1}
           >
-            {kids.length > 0 && <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={12} />}
+            {hasKids && <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={12} />}
           </button>
           <button
             type="button"
@@ -108,7 +65,7 @@ export default function DirTree({
             )}
           </button>
         </div>
-        {isOpen && kids.length > 0 && <ul role="group" className="m-0 list-none p-0">{kids.map((k) => render(k, depth + 1))}</ul>}
+        {isOpen && hasKids && <ul role="group" className="m-0 list-none p-0">{Array.from(indexRange(n.children), (k) => render(k, depth + 1))}</ul>}
       </li>
     );
   };

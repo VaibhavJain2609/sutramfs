@@ -14,6 +14,8 @@ export interface PendingWalk {
 export const state = {
   mounts: [] as MountInfo[],
   walks: [] as PendingWalk[],
+  /** When false, an aborted stream stays pending (a slow transport). */
+  settleOnAbort: true,
 };
 
 export const streamWalk = vi.fn((p: { handle: string }, cb: StreamCallbacks<FsEntry>) => {
@@ -21,6 +23,7 @@ export const streamWalk = vi.fn((p: { handle: string }, cb: StreamCallbacks<FsEn
     const w: PendingWalk = { handle: p.handle, cb, resolve, reject };
     state.walks.push(w);
     cb.signal?.addEventListener("abort", () => {
+      if (!state.settleOnAbort) return;
       const e = new Error("aborted");
       e.name = "AbortError";
       reject(e);

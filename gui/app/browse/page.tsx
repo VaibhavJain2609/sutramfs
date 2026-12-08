@@ -3,13 +3,17 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMounts, mountTitle } from "@/lib/mounts";
-import { useWalk, useWorkspace } from "@/lib/workspace";
+import { useDerivedView, useWalk, useWalkProjection, useWorkspace } from "@/lib/workspace";
 import { basename, fmtBytes, fmtCount, fmtTs } from "@/lib/format";
 import {
-  entryState, isDisguised, isGone, isStomped, STATE_STYLE, summarize,
+  entryState, isDisguised, isStomped, STATE_STYLE,
 } from "@/lib/findings";
 import { exportEntries, type ListFormat } from "@/lib/exports";
-import type { FsEntry } from "@/lib/types";
+import {
+  browseKeys, browseOrder, browseRank, browseRows, denseSelection, exportBrowseSelection, focusProjection,
+  inspectBrowseSelection, pickedRow, type BrowsePick, type BrowseRow, type Filter, type SortKey,
+} from "@/lib/browse-index";
+import { indexAt, indexRange } from "@/lib/ordered-index";
 import {
   Button, Card, Empty, FindingCard, IconButton, inputCls, LinkButton, PageHeader, Pill,
   ProgressBar, Segmented, selectCls, Spinner, th, thFirst, theadRow,
@@ -18,12 +22,9 @@ import { Icon } from "@/lib/icons";
 import DirTree from "@/components/dir-tree";
 import DetailPanel from "@/components/files/detail-panel";
 import { WalkNotice } from "@/components/walk-notice";
-import { pruneSelection, rowKey, selectedVisible } from "@/lib/selection";
 
 const PAGE = 400;
-type Filter = "All" | "Live" | "Deleted" | "Disguised" | "Altered";
-type SortKey = "name" | "size" | "mtime" | "state";
-
+const noKeys = () => null;
 
 function FilesInner() {
   const params = useSearchParams();
@@ -43,7 +44,7 @@ function FilesInner() {
   const [asc, setAsc] = useState(true);
   const [shown, setShown] = useState(PAGE);
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [selected, setSelected] = useState<FsEntry | null>(null);
+  const [pick, setPick] = useState<BrowsePick | null>(null);
   const [showTree, setShowTree] = useState(true);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -53,72 +54,36 @@ function FilesInner() {
   }, [volume, ensureWalk]);
 
   useEffect(() => {
-    setSelected(null);
+    setPick(null);
     setChecked(new Set());
     setDir("");
   }, [volume]);
 
+  const entries = walk.entries;
+  const stats = entries.findings;
+  // The detail pane only shows a row picked from the current run.
+  const selected = pickedRow(pick, entries);
+  const setSelected = (row: BrowseRow | null) => setPick(row && { generation: entries.generation, row });
+  const focusQuery = useMemo(() => focusProjection(focus), [focus]);
+  const focused = useWalkProjection(entries, focusQuery);
   useEffect(() => {
-    if (!focus || !walk.entries.length) return;
-    const hit = walk.entries.find((e) => e.path === focus);
-    if (hit) {
-      setSelected(hit);
+    if (focus && focused) {
+      setSelected(focused);
       setSearch(basename(focus));
     }
-  }, [focus, walk.entries]);
+  }, [focus, focused]);
 
   useEffect(() => {
     if (q) setSearch(q);
   }, [q]);
 
-  const entries = walk.entries;
-  const stats = useMemo(() => summarize(entries), [entries]);
-
-  const scoped = useMemo(() => {
-    if (!dir) return entries;
-    return entries.filter((e) => e.path.startsWith(dir + "/"));
-  }, [entries, dir]);
-
-  const filtered = useMemo(() => {
-    let list = scoped;
-    if (filter === "Live") list = list.filter((e) => !isGone(e));
-    else if (filter === "Deleted") list = list.filter(isGone);
-    else if (filter === "Disguised") list = list.filter(isDisguised);
-    else if (filter === "Altered") list = list.filter(isStomped);
-    if (kind !== "all") list = list.filter((e) => e.kind === kind);
-    if (search) {
-      if (regex) {
-        try {
-          const re = new RegExp(search, "i");
-          list = list.filter((e) => re.test(e.path));
-        } catch {
-          /* invalid regex: leave unfiltered, the input shows the error */
-        }
-      } else {
-        const f = search.toLowerCase();
-        list = list.filter((e) => e.path.toLowerCase().includes(f));
-      }
-    }
-    const d = asc ? 1 : -1;
-    return [...list].sort((a, b) => {
-      switch (sortKey) {
-        case "size":
-          return (a.size - b.size) * d;
-        case "mtime":
-        {
-          // Present timestamps (including a zeroed 1970 epoch) sort by value;
-          // entries with no timestamp at all always go last.
-          const am = a.timestamps.modified, bm = b.timestamps.modified;
-          if (am.has_value !== bm.has_value) return am.has_value ? -1 : 1;
-          return ((am.unix_nanos || 0) - (bm.unix_nanos || 0)) * d;
-        }
-        case "state":
-          return entryState(a).localeCompare(entryState(b)) * d;
-        default:
-          return (a.name || a.path).localeCompare(b.name || b.path) * d;
-      }
-    });
-  }, [scoped, filter, kind, search, regex, sortKey, asc]);
+  // Filtering folds in only new walk batches; a sort change re-sorts the
+  // already filtered rows once, without re-filtering the walk.
+  const query = useMemo(() => browseRows({ filter, kind, dir, search, regex }), [filter, kind, dir, search, regex]);
+  const rows = useWalkProjection(entries, query);
+  const order = useMemo(() => browseOrder(sortKey, asc), [sortKey, asc]);
+  const filtered = useDerivedView(rows, order);
+  const count = rows.count;
 
   const regexBad = useMemo(() => {
     if (!regex || !search) return false;
@@ -130,13 +95,22 @@ function FilesInner() {
     }
   }, [regex, search]);
 
-  const visible = filtered.slice(0, shown);
+  const visible = useMemo(() => [...indexRange(filtered.ordered, 0, shown)], [filtered, shown]);
 
-  // A filter/search/folder change drops checked rows that are now hidden.
+  // Export only rows that are checked AND pass the current filter/search;
+  // the selection is re-validated whenever the filter changes, so the
+  // "N selected" count is exactly what an export writes. A small selection
+  // uses a by-key index; a dense one scans the view once.
+  const keyed = useDerivedView(rows, checked.size && !denseSelection(checked.size, count) ? browseKeys : noKeys);
+  const selection = useMemo(() => inspectBrowseSelection(filtered, keyed, checked), [filtered, keyed, checked]);
+  // Appends never hide rows, so only a filter/search/folder change or a new
+  // run drops checked rows that are no longer shown.
+  const generation = entries.generation;
   useEffect(() => {
-    setChecked((c) => pruneSelection(c, filtered));
-  }, [filtered]);
-  const selIdx = selected ? filtered.indexOf(selected) : -1;
+    setChecked((c) => (c === checked ? selection.keys : inspectBrowseSelection(filtered, keyed, c).keys));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, generation]);
+  const selIdx = browseRank(filtered, selected);
 
   useEffect(() => setShown(PAGE), [filter, kind, dir, search, regex]);
 
@@ -148,16 +122,17 @@ function FilesInner() {
       if (e.key === "/") {
         e.preventDefault();
         searchRef.current?.focus();
-      } else if ((e.key === "j" || e.key === "k") && filtered.length) {
-        const next = e.key === "j" ? Math.min(selIdx + 1, filtered.length - 1) : Math.max(selIdx - 1, 0);
-        setSelected(filtered[next]);
+      } else if ((e.key === "j" || e.key === "k") && count) {
+        const next = e.key === "j" ? Math.min(selIdx + 1, count - 1) : Math.max(selIdx - 1, 0);
+        setSelected(indexAt(filtered.ordered, next) ?? null);
       } else if (e.key === "Escape") {
         setSelected(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [filtered, selIdx]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, count, selIdx, generation]);
 
   const sortBy = (k: SortKey) => {
     if (sortKey === k) setAsc((a) => !a);
@@ -176,10 +151,7 @@ function FilesInner() {
   );
 
   const pickCard = (f: Filter) => setFilter((cur) => (cur === f ? "All" : f));
-  // Export only rows that are checked AND pass the current filter/search;
-  // the selection is re-validated whenever the filter changes, so the
-  // "N selected" count is exactly what an export writes.
-  const toExport = useMemo(() => selectedVisible(filtered, checked), [filtered, checked]);
+  const selectedCount = selection.count;
 
   if (!mount) {
     return (
@@ -320,16 +292,16 @@ function FilesInner() {
                 </button>
               </div>
               <span className="ml-auto text-[12.5px] text-[var(--color-muted)]">
-                {fmtCount(filtered.length)} of {fmtCount(entries.length)} entries
+                {fmtCount(count)} of {fmtCount(entries.length)} entries
               </span>
             </div>
 
-            {toExport.length > 0 && (
+            {selectedCount > 0 && (
               <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-line)] bg-[var(--color-sel-soft)] px-4 py-2 text-[12.5px]">
-                <span className="font-semibold">{fmtCount(toExport.length)} selected</span>
+                <span className="font-semibold">{fmtCount(selectedCount)} selected</span>
                 <span className="text-[var(--color-muted)]">Export list as</span>
                 {(["csv", "json", "bodyfile"] as ListFormat[]).map((f) => (
-                  <Button key={f} size="sm" onClick={() => exportEntries(toExport, f)}>
+                  <Button key={f} size="sm" onClick={() => exportEntries(exportBrowseSelection(filtered, keyed, checked), f)}>
                     {f.toUpperCase()}
                   </Button>
                 ))}
@@ -348,12 +320,12 @@ function FilesInner() {
                         type="checkbox"
                         aria-label="Select all shown entries"
                         className="h-4 w-4 accent-[var(--color-accent)]"
-                        checked={visible.length > 0 && visible.every((e) => checked.has(rowKey(e)))}
+                        checked={visible.length > 0 && visible.every((row) => checked.has(row.key))}
                         onChange={(ev) => {
                           const next = new Set(checked);
-                          for (const e of visible) {
-                            if (ev.target.checked) next.add(rowKey(e));
-                            else next.delete(rowKey(e));
+                          for (const { key } of visible) {
+                            if (ev.target.checked) next.add(key);
+                            else next.delete(key);
                           }
                           setChecked(next);
                         }}
@@ -367,16 +339,16 @@ function FilesInner() {
                   </tr>
                 </thead>
                 <tbody>
-                  {visible.map((e) => {
-                    const k = rowKey(e);
-                    const on = selected === e;
+                  {visible.map((row) => {
+                    const { entry: e, key: k } = row;
+                    const on = selected?.entry === e;
                     const st = entryState(e);
                     const s = STATE_STYLE[st];
                     const dis = isDisguised(e);
                     return (
                       <tr
                         key={k}
-                        onClick={() => setSelected(on ? null : e)}
+                        onClick={() => setSelected(on ? null : row)}
                         aria-selected={on}
                         className="cursor-pointer border-t border-[var(--color-line-soft)] hover:bg-[var(--color-hover)]"
                         style={{
@@ -405,7 +377,7 @@ function FilesInner() {
                             title={e.path}
                             onClick={(ev) => {
                               ev.stopPropagation();
-                              setSelected(on ? null : e);
+                              setSelected(on ? null : row);
                             }}
                           >
                             {e.kind === "directory" && (
@@ -448,10 +420,10 @@ function FilesInner() {
                 </tbody>
               </table>
             </div>
-            {filtered.length > shown && (
+            {count > shown && (
               <div className="border-t border-[var(--color-line-soft)] p-3 text-center">
                 <Button size="sm" onClick={() => setShown((s) => s + PAGE * 2)}>
-                  Show more ({fmtCount(filtered.length - shown)} remaining)
+                  Show more ({fmtCount(count - shown)} remaining)
                 </Button>
               </div>
             )}
@@ -463,7 +435,7 @@ function FilesInner() {
                 <Spinner /> Reading the filesystem…
               </div>
             )}
-            {entries.length > 0 && filtered.length === 0 && (
+            {entries.length > 0 && count === 0 && (
               <Empty
                 icon="search"
                 title="Nothing matches"
@@ -481,7 +453,7 @@ function FilesInner() {
 
       {selected && (
         <div className="w-full px-7 pb-6 xl:sticky xl:top-[81px] xl:mt-6 xl:mr-6 xl:w-auto xl:max-w-[400px] xl:flex-[1_1_340px] xl:px-0">
-          <DetailPanel entry={selected} onClose={() => setSelected(null)} />
+          <DetailPanel entry={selected.entry} onClose={() => setSelected(null)} />
         </div>
       )}
     </div>
