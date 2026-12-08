@@ -11,6 +11,9 @@
 #error "sutram.h must define all three package version components"
 #endif
 
+_Static_assert(_Generic(&sutram_abi_version, uint32_t (*)(void): 1, default: 0),
+               "sutram_abi_version must have signature uint32_t (void)");
+
 int main(void) {
     if (sutram_abi_version() != SUTRAM_ABI_VERSION) {
         fputs("Library ABI version does not match sutram.h\n", stderr);
