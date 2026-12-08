@@ -5,6 +5,7 @@ import { api, isTauri, type ExportProgress, type RebuildRow } from "@/lib/api";
 import { useMounts } from "@/lib/mounts";
 import { useToast } from "@/lib/toast";
 import { useWalk, useWorkspace } from "@/lib/workspace";
+import { materializeWalk } from "@/lib/walk-snapshot";
 import { useActivity } from "@/lib/activity";
 import { csvCell, saveBlob } from "@/lib/download";
 import { basename, dirname, errMsg, fmtBytes, fmtCount } from "@/lib/format";
@@ -45,7 +46,7 @@ function DeletedFiles() {
 
   const gone = useMemo(
     () =>
-      walk.entries
+      materializeWalk(walk.entries)
         .filter((e) => isGone(e) && e.kind === "file" && !e.error)
         .sort((a, b) => (recoverPct(b) ?? -1) - (recoverPct(a) ?? -1) || b.size - a.size),
     [walk.entries],

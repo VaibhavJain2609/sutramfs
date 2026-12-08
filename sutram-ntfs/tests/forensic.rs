@@ -554,6 +554,58 @@ fn provenance_disk_offsets() {
 }
 
 #[test]
+fn fragmented_mft_walk_preserves_record_and_corrupt_offsets() {
+    use common::{attr_nonresident, clus_off, file_record, rec_off, CSZ, MFT_LCN};
+    use sutram_fs::FsError;
+
+    let mut img = common::build_ntfs();
+    // Keep records 0..16 in place; move the tail, with records 60..64 in a
+    // sparse cluster. Record 17 is live and record 72 has a torn fixup.
+    let tail_lcn = 200;
+    img.copy_within(rec_off(16)..rec_off(80), clus_off(tail_lcn));
+    img[rec_off(16)..rec_off(80)].fill(0);
+    let data = attr_nonresident(
+        common::T_DATA,
+        "",
+        &[
+            (4, Some(MFT_LCN as u64)),
+            (11, Some(tail_lcn as u64)),
+            (1, None),
+            (4, Some(tail_lcn as u64 + 12)),
+        ],
+        0,
+        20 * CSZ as u64,
+        16 * CSZ as u64,
+        16 * CSZ as u64,
+        0,
+        0,
+        0,
+    );
+    file_record(&mut img, 0, b"FILE", 1, common::FLG_INUSE, 1, 0, &[data]);
+
+    let fs = NtfsParser.mount(Arc::new(img)).unwrap();
+    assert_eq!(fs.info().total_nodes, Some(80));
+    let mut entries = Vec::new();
+    let mut errors = Vec::new();
+    for item in fs.walk() {
+        match item {
+            Ok(entry) => entries.push(entry),
+            Err(err) => errors.push(err),
+        }
+    }
+    let relocated = |n| (clus_off(tail_lcn) + rec_off(n) - rec_off(16)) as u64;
+    let entry = find(&entries, "BIG.BIN");
+    assert_eq!(entry.disk_offset, relocated(17));
+    assert_eq!(entry.meta["mft_offset"], format!("{:#x}", relocated(17)));
+    assert_eq!(errors.len(), 5, "{errors:?}");
+    for err in &errors[..4] {
+        assert!(matches!(err, FsError::Corrupt { offset: 0, msg }
+            if msg == "record beyond $MFT run coverage"));
+    }
+    assert!(matches!(&errors[4], FsError::Corrupt { offset, .. } if *offset == relocated(72)));
+}
+
+#[test]
 fn deleted_entries_view() {
     // Err items pass through deleted_entries() — the torn record 72 is
     // expected; drop it here (asserted separately in the lenient-walk test).

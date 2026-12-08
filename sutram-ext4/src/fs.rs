@@ -414,9 +414,14 @@ impl Ext4Fs {
     /// Map a logical position inside a directory buffer to its absolute
     /// disk offset (for `FsEntry::disk_offset` provenance).
     pub(crate) fn dir_disk_offset(map: &[(u64, u64, u64)], pos: u64) -> u64 {
-        for &(logical, disk, len) in map {
-            if pos >= logical && pos < logical + len {
-                return disk + pos - logical;
+        // read_dir appends spans at its buffer end, after any hole padding.
+        // Thus spans cannot overlap even if on-disk extents do, and only
+        // empty spans can precede another span with the same start.
+        let end = map.partition_point(|&(start, _, _)| start <= pos);
+        if let Some(&(start, disk, len)) = map[..end].last() {
+            let delta = pos - start;
+            if delta < len {
+                return disk + delta;
             }
         }
         map.first().map(|(_, d, _)| *d).unwrap_or(0)

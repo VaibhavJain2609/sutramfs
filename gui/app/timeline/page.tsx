@@ -1,13 +1,13 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { streamJournal } from "@/lib/api";
 import { useMounts } from "@/lib/mounts";
-import { useWalk, useWorkspace } from "@/lib/workspace";
+import { useDerivedView, useWalk, useWalkProjection, useWorkspace } from "@/lib/workspace";
 import { csvCell, saveBlob } from "@/lib/download";
 import { errMsg, fmtCount, fmtDay, fmtShortDay, fmtTime, fmtTs, isAbort } from "@/lib/format";
-import { hasSiFn, isDisguised, isGone, isStomped } from "@/lib/findings";
+import { HOUR, KINDS, indexJournal, timelineBuckets, timelineFilter, timelineFilterView, timelineProjection, timelineWindow, type K } from "@/lib/timeline-index";
 import type { FsEntry } from "@/lib/types";
 import {
   Button, Card, Check, Empty, Err, inputCls, LinkButton, PageHeader, ProgressBar, Spinner, Tag,
@@ -15,40 +15,8 @@ import {
 import MountPicker from "@/components/mount-picker";
 import { WalkNotice } from "@/components/walk-notice";
 
-type K = "M" | "A" | "C" | "B" | "D";
-const KINDS: { k: K; label: string; field: keyof FsEntry["timestamps"] }[] = [
-  { k: "M", label: "Modified", field: "modified" },
-  { k: "A", label: "Accessed", field: "accessed" },
-  { k: "C", label: "Changed", field: "changed" },
-  { k: "B", label: "Born", field: "created" },
-  { k: "D", label: "Deleted", field: "deleted" },
-];
-const DAY = 86_400e9;
-const HOUR = 3_600e9;
 const PAGE = 600;
-
-interface Ev {
-  nanos: number;
-  k: K;
-  what: string;
-  path: string;
-  src: string;
-  deleted: boolean;
-  flag: string;
-  journal: boolean;
-}
-
-function journalSource(e: FsEntry): string {
-  if (e.path.startsWith("/$USN_JRNL/")) return "$UsnJrnl";
-  if (e.path.startsWith("/$LOGFILE/")) return "$LogFile";
-  return e.meta.journal ? `${e.meta.journal} journal` : "journal";
-}
-
-function journalWhat(e: FsEntry): string {
-  if (e.meta.usn_reason_names) return e.meta.usn_reason_names.split(",").map((r) => r.replace(/_/g, " ").toLowerCase()).join(", ");
-  if (e.meta.op) return e.meta.op;
-  return "Journal record";
-}
+const NO_JOURNAL: readonly FsEntry[] = [];
 
 function TimelineInner() {
   const router = useRouter();
@@ -63,95 +31,56 @@ function TimelineInner() {
   const [day, setDay] = useState<number | null>(null);
   const [shown, setShown] = useState(PAGE);
   const [withJournal, setWithJournal] = useState(false);
-  const [journal, setJournal] = useState<FsEntry[]>([]);
-  const [jState, setJState] = useState<{ running: boolean; err: string | null }>({ running: false, err: null });
-  const jAbort = useRef<AbortController | null>(null);
+  const [journal, setJournal] = useState({ scope: "", running: false, err: null as string | null, entries: NO_JOURNAL });
+  const journalScope = withJournal && mount
+    ? JSON.stringify([mount.id, mount.image, mount.partition, mount.offset, mount.expires_at_unix]) : "";
+  const currentJournal = journal.scope === journalScope ? journal : null;
 
   useEffect(() => {
     if (volume) ensureWalk(volume);
   }, [volume, ensureWalk]);
 
   useEffect(() => {
-    jAbort.current?.abort();
-    setJournal([]);
-    setJState({ running: false, err: null });
     setDay(null);
-    if (!withJournal || !volume) return;
+    if (!journalScope) {
+      setJournal({ scope: "", running: false, err: null, entries: NO_JOURNAL });
+      return;
+    }
     const ac = new AbortController();
-    jAbort.current = ac;
     const buf: FsEntry[] = [];
-    setJState({ running: true, err: null });
+    let err: string | null = null;
+    setJournal({ scope: journalScope, running: true, err: null, entries: NO_JOURNAL });
     streamJournal(volume, {
       signal: ac.signal,
-      onEntry: (e) => buf.push(e),
-      onError: (m) => setJState((s) => ({ ...s, err: m })),
-    })
-      .then(() => setJournal(buf))
-      .catch((e) => {
-        if (!isAbort(e)) setJState((s) => ({ ...s, err: errMsg(e) }));
-      })
-      .finally(() => !ac.signal.aborted && setJState((s) => ({ ...s, running: false })));
-    return () => ac.abort();
-  }, [withJournal, volume]);
-
-  const events = useMemo(() => {
-    const out: Ev[] = [];
-    for (const e of walk.entries) {
-      const src = hasSiFn(e) ? "$SI" : (mount?.fs_type ?? "").toUpperCase() || "metadata";
-      const flag = isStomped(e) ? "$SI earlier than $FN" : isDisguised(e) ? "Disguised" : "";
-      for (const { k, label, field } of KINDS) {
-        const t = e.timestamps[field];
-        if (t?.has_value && Number.isFinite(t.unix_nanos))
-          out.push({ nanos: t.unix_nanos, k, what: label, path: e.path, src, deleted: isGone(e), flag, journal: false });
+      onEntry: (e) => { if (!ac.signal.aborted) buf.push(e); },
+      onError: (msg) => {
+        if (ac.signal.aborted) return;
+        err = msg;
+        setJournal({ scope: journalScope, running: true, err, entries: NO_JOURNAL });
+      },
+    }).then(() => {
+      if (!ac.signal.aborted) setJournal({ scope: journalScope, running: false, err, entries: buf.slice() });
+    }).catch((e) => {
+      if (!ac.signal.aborted) {
+        setJournal({ scope: journalScope, running: false, err: isAbort(e) ? err : errMsg(e), entries: NO_JOURNAL });
       }
-    }
-    for (const e of journal) {
-      const t = e.timestamps.changed.has_value ? e.timestamps.changed : e.timestamps.modified;
-      if (!t.has_value || !Number.isFinite(t.unix_nanos)) continue;
-      const parent = e.meta.parent_name ? `${e.meta.parent_name}/` : "";
-      const name = e.meta.target_file_name || e.meta.target_name || e.name;
-      const deleted = /delete/i.test(e.meta.usn_reason_names ?? "");
-      out.push({ nanos: t.unix_nanos, k: deleted ? "D" : "C", what: journalWhat(e), path: parent + name, src: journalSource(e), deleted, flag: "", journal: true });
-    }
-    return out.sort((a, b) => b.nanos - a.nanos);
-  }, [walk.entries, journal, mount?.fs_type]);
+    });
+    return () => ac.abort();
+  }, [journalScope, volume]);
 
-  const base = useMemo(() => {
-    const f = text.toLowerCase();
-    return events.filter((e) => on[e.k] && (!delOnly || e.deleted) && (!f || e.path.toLowerCase().includes(f)));
-  }, [events, on, delOnly, text]);
-
-  // Bucket per day, or per hour when everything happened within two days.
-  const step = useMemo(() => {
-    if (!base.length) return DAY;
-    let lo = Infinity, hi = 0;
-    for (const e of base) {
-      if (e.nanos < lo) lo = e.nanos;
-      if (e.nanos > hi) hi = e.nanos;
-    }
-    return hi - lo <= 2 * DAY ? HOUR : DAY;
-  }, [base]);
-
-  const filtered = useMemo(
-    () => (day === null ? base : base.filter((e) => e.nanos >= day && e.nanos < day + step)),
-    [base, day, step],
-  );
-
-  // Event counts per bucket (capped at the last 120 buckets with data).
-  const days = useMemo(() => {
-    if (!base.length) return [];
-    const m = new Map<number, number>();
-    for (const e of base) {
-      const d = Math.floor(e.nanos / step) * step;
-      m.set(d, (m.get(d) ?? 0) + 1);
-    }
-    const keys = [...m.keys()].sort((a, b) => a - b);
-    const last = keys[keys.length - 1];
-    const first = Math.max(keys[0], last - 119 * step);
-    const out: { d: number; n: number }[] = [];
-    for (let d = first; d <= last; d += step) out.push({ d, n: m.get(d) ?? 0 });
-    return out;
-  }, [base, step]);
+  const matches = useMemo(() => timelineFilter(on, delOnly, text), [on, delOnly, text]);
+  const fsType = mount?.fs_type;
+  // The chronological indexes ignore the filter; a filter change only rescans them.
+  const projection = useMemo(() => timelineProjection(fsType), [fsType]);
+  const metadataSource = useWalkProjection(walk.entries, projection);
+  const journalEntries = currentJournal?.entries ?? NO_JOURNAL;
+  const journalSource = useMemo(() => indexJournal(journalEntries), [journalEntries]);
+  const filterView = useMemo(() => timelineFilterView(matches), [matches]);
+  const metadata = useDerivedView(metadataSource, filterView);
+  const journalEvents = useDerivedView(journalSource, filterView);
+  const { step, days } = useMemo(() => timelineBuckets(metadata, journalEvents), [metadata, journalEvents]);
+  const filtered = useMemo(() => timelineWindow(metadata, journalEvents, day, step), [metadata, journalEvents, day, step]);
+  const visible = useMemo(() => [...filtered.events(shown)], [filtered, shown]);
   const unit = step === HOUR ? "hour" : "day";
   const bucketLabel = (n: number) => (step === HOUR ? `${fmtShortDay(n)} ${fmtTime(n).slice(0, 5)}` : fmtShortDay(n));
   const peak = days.reduce((a, b) => (b.n > a.n ? b : a), { d: 0, n: 0 });
@@ -159,7 +88,7 @@ function TimelineInner() {
   useEffect(() => setShown(PAGE), [on, delOnly, text, day]);
 
   const exportCsv = () => {
-    const rows = filtered.map((e) =>
+    const rows = Array.from(filtered.events(), (e) =>
       [new Date(e.nanos / 1e6).toISOString(), e.k, e.what, e.src, e.deleted ? "yes" : "", e.flag, e.path].map(csvCell).join(","),
     );
     saveBlob("sutram-timeline.csv", "time_utc,macb,event,source,deleted,flag,path\n" + rows.join("\n"), "text/csv");
@@ -176,7 +105,6 @@ function TimelineInner() {
     );
   }
 
-  const visible = filtered.slice(0, shown);
   let lastDay = "";
 
   return (
@@ -233,13 +161,13 @@ function TimelineInner() {
           Walking the volume · {fmtCount(walk.entries.length)} entries
         </div>
       )}
-      {jState.running && (
+      {currentJournal?.running && (
         <div className="flex items-center gap-2 text-[12.5px] text-[var(--color-muted)]" role="status">
           <Spinner size={12} /> Reading journal…
         </div>
       )}
       <WalkNotice id={volume} walk={walk} />
-      <Err msg={jState.err} />
+      <Err msg={currentJournal?.err ?? null} />
 
       {days.length > 0 && (
         <Card>
@@ -333,7 +261,7 @@ function TimelineInner() {
           </div>
         )}
         {!walk.running && filtered.length === 0 && (
-          <Empty icon="activity" title="No events" hint={events.length ? "No events match the selected types and filters." : "This volume has no timestamps to plot yet."} />
+          <Empty icon="activity" title="No events" hint={metadata.total + journalEvents.total > 0 ? "No events match the selected types and filters." : "This volume has no timestamps to plot yet."} />
         )}
       </section>
     </div>

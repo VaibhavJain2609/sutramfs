@@ -1144,25 +1144,48 @@ fn corrupt_extent_live_file_read_errors() {
 
 #[test]
 fn sparse_dir_reads_across_hole() {
-    // subdir's extent maps only logical block 1 (a hole at logical 0):
-    // the read must pad the hole so dirents keep their offsets.
+    // Logical blocks 0 and 2 are holes. The second mapped run precedes
+    // the first on disk; the first contains both live and slack dirents.
     let mut img = common::build_ext4();
     let o = common::inode_off(12) + 0x28;
-    common::w32(&mut img, o + 12, 1); // extent logical = 1 (hole at 0)
+    img[o..o + 60].copy_from_slice(&common::extent_root(&[(1, 1, 42), (3, 1, 39)]));
+    common::set_block(&mut img, 39);
+    common::put_dirent(&mut img, 39, 0, 14, 1024, b"late.txt", common::FT_REG);
     let items: Vec<_> = Ext4Parser
         .mount(Arc::new(img) as Arc<dyn ByteSource>)
         .unwrap()
         .walk()
         .collect();
-    let paths: Vec<String> = items
+    let hole_offsets: Vec<_> = items
         .iter()
-        .filter_map(|i| i.as_ref().ok().map(|e| e.path.clone()))
+        .filter_map(|item| match item {
+            Err(sutram_fs::FsError::Corrupt { offset, msg })
+                if msg == "invalid dirent header (rec_len)" =>
+            {
+                Some(*offset)
+            }
+            _ => None,
+        })
         .collect();
-    // Logical block 0 is a zeroed hole → corrupt dirent header → Err item.
-    assert!(items.iter().any(|i| i.is_err()));
+    assert_eq!(hole_offsets, vec![common::blk_off(42) as u64; 2]);
+
+    let locate = |path: &str| {
+        items
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, item)| Some((idx, item.as_ref().ok()?)))
+            .find(|(_, entry)| entry.path == path)
+            .unwrap()
+    };
+    let (_, inner) = locate("/subdir/inner.txt");
+    let (late_idx, late) = locate("/subdir/late.txt");
+    let (carved_idx, carved) = locate("/subdir/buried.tmp");
+    assert_eq!(inner.disk_offset, common::dirent_off(42, 24) as u64);
+    assert_eq!(late.disk_offset, common::blk_off(39) as u64);
+    assert_eq!(carved.disk_offset, common::dirent_off(42, 44) as u64);
     assert!(
-        paths.iter().any(|p| p == "/subdir/inner.txt"),
-        "hole padding shifted dirents: {paths:?}"
+        carved_idx > late_idx,
+        "slack lookups revisit an earlier run"
     );
 }
 

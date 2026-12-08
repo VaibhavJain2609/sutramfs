@@ -231,6 +231,10 @@ fn deleted_fat_chain_survives() {
 fn deleted_beyond_eod_marker() {
     let entries = all_entries();
     let e = find(&entries, "GHOST.TMP");
+    assert_eq!(
+        e.disk_offset,
+        common::doff(&common::ROOT_CLUSTERS, 58) as u64
+    );
     assert_eq!(e.meta["beyond_eod"], "true");
     assert!(e.is_deleted());
 }
@@ -240,6 +244,10 @@ fn stray_secondaries_salvaged() {
     let entries = all_entries();
     let e = find(&entries, "STRAYBIN");
     assert_eq!(e.path, "/BIGDIR/STRAYBIN");
+    assert_eq!(
+        e.disk_offset,
+        common::doff(&common::BIGDIR_CLUSTERS, 40) as u64
+    );
     assert!(e.is_deleted());
     assert_eq!(e.meta["orphan"], "true");
     assert!(e.meta["note"].contains("without a primary"));

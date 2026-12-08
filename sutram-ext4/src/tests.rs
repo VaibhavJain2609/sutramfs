@@ -518,6 +518,38 @@ fn xattr_block_and_value_decode() {
 }
 
 #[test]
+fn dir_disk_offset_matches_linear_mapping() {
+    // Leading and interior holes, physically out-of-order runs and a short
+    // final read. Include empty runs at boundaries to exercise tied starts.
+    let sparse = [
+        (1024, 8192, 1024),
+        (2048, 32768, 0),
+        (3072, 16384, 0),
+        (3072, 4096, 1024),
+        (4096, 40960, 51),
+    ];
+    for map in [&[][..], &[(0, 256, 0)][..], &[(0, 256, 56)][..], &sparse] {
+        // Slack carving can return to an earlier run after a later live
+        // entry has been mapped. Probe both directions, including boundaries.
+        for pos in [4096, 1056, 3104, 1024, u64::MAX]
+            .into_iter()
+            .chain(0..=4148)
+        {
+            let expected = map
+                .iter()
+                .find(|&&(start, _, len)| (start..start + len).contains(&pos))
+                .map(|&(start, disk, _)| disk + pos - start)
+                .unwrap_or_else(|| map.first().map_or(0, |&(_, disk, _)| disk));
+            assert_eq!(
+                crate::Ext4Fs::dir_disk_offset(map, pos),
+                expected,
+                "{map:?}: {pos}"
+            );
+        }
+    }
+}
+
+#[test]
 fn dirent_header_edge_cases() {
     let mut blk = [0u8; 64];
     w32(&mut blk, 0, 5);

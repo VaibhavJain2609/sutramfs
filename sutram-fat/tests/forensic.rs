@@ -355,8 +355,9 @@ fn fat32_root_dir_reports_whole_chain() {
             (common::clus_off(25) as u64, 512)
         ]
     );
-    // And the entry in the second root cluster is found.
-    assert!(entries.iter().any(|e| e.path == "/TAILFILE.TXT"));
+    let tail = find(&entries, "TAILFILE.TXT");
+    assert_eq!(tail.path, "/TAILFILE.TXT");
+    assert_eq!(tail.disk_offset, second as u64);
 }
 
 #[test]

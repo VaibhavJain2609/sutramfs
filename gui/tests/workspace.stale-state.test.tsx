@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { materializeWalk } from "@/lib/walk-snapshot";
 import { scanMatchesVolume } from "@/lib/workspace";
 import { entry, mount } from "./fixtures";
 import { flush, renderWorkspace, reset } from "./workspace-harness";
@@ -29,7 +30,7 @@ describe("stale walk/scan state (BUG-016)", () => {
     act(() => first.cb.onEntry!(entry("/old")));
     await act(async () => first.resolve());
     await flush(250);
-    expect(h.ws.walks.m1.entries.map((e) => e.path)).toEqual(["/new"]);
+    expect(materializeWalk(h.ws.walks.m1.entries).map((e) => e.path)).toEqual(["/new"]);
     expect(h.ws.walks.m1.done).toBe(true);
   });
 
@@ -69,7 +70,7 @@ describe("stale walk/scan state (BUG-016)", () => {
     await flush(250);
     for (const id of ["m1", "m2"]) {
       const ws = h.ws.walks[id];
-      expect(ws.entries.every((e) => e.mount === id)).toBe(true);
+      expect(materializeWalk(ws.entries).every((e) => e.mount === id)).toBe(true);
     }
   });
 

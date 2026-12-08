@@ -2052,3 +2052,101 @@ fn open_image_missing_file() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A source that never opts in to read-ahead (the trait default), standing in
+/// for `FileSource`, EWF and other sources whose reads may fail per offset.
+struct NoReadAhead(Vec<u8>);
+
+impl ByteSource for NoReadAhead {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.as_slice().read_at(offset, buf)
+    }
+}
+
+/// An opted-in source claiming a huge length, used to force a saturated
+/// `ConcatSource` length. Reads are never issued.
+struct HugeReadAhead;
+
+impl ByteSource for HugeReadAhead {
+    fn supports_read_ahead(&self) -> bool {
+        true
+    }
+
+    fn len(&self) -> u64 {
+        u64::MAX / 2 + 1
+    }
+
+    fn read_at(&self, _offset: u64, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Ok(0)
+    }
+}
+
+#[test]
+fn read_ahead_capability_is_forwarded_only_when_safe() {
+    let mem = || vec_src(vec![0u8; 4096]);
+    let file_like = || -> Arc<dyn ByteSource> { Arc::new(NoReadAhead(vec![0u8; 4096])) };
+
+    let cases: Vec<(&str, Arc<dyn ByteSource>, bool)> = vec![
+        ("Vec<u8>", mem(), true),
+        ("trait default", file_like(), false),
+        ("Arc<Arc<Vec>>", Arc::new(mem()), true),
+        ("Arc<Arc<default>>", Arc::new(file_like()), false),
+        (
+            "Box<Vec>",
+            Arc::new(Box::new(vec![0u8; 16]) as Box<dyn ByteSource>),
+            true,
+        ),
+        (
+            "Box<default>",
+            Arc::new(Box::new(NoReadAhead(vec![0u8; 16])) as Box<dyn ByteSource>),
+            false,
+        ),
+        (
+            "OffsetView in bounds",
+            Arc::new(OffsetView::new(mem(), 512, 1024).unwrap()),
+            true,
+        ),
+        (
+            "OffsetView to exact end",
+            Arc::new(OffsetView::new(mem(), 512, 3584).unwrap()),
+            true,
+        ),
+        // Claimed length runs past the backing: reads truncate, so no read-ahead.
+        (
+            "OffsetView truncated",
+            Arc::new(OffsetView::new(mem(), 512, 4096).unwrap()),
+            false,
+        ),
+        (
+            "OffsetView over default",
+            Arc::new(OffsetView::new(file_like(), 0, 1024).unwrap()),
+            false,
+        ),
+        (
+            "ConcatSource all opted in",
+            Arc::new(ConcatSource::new(vec![mem(), mem()])),
+            true,
+        ),
+        (
+            "ConcatSource one segment not opted in",
+            Arc::new(ConcatSource::new(vec![mem(), file_like()])),
+            false,
+        ),
+    ];
+    for (name, src, expected) in cases {
+        assert_eq!(src.supports_read_ahead(), expected, "{name}");
+    }
+
+    let huge: Arc<dyn ByteSource> = Arc::new(HugeReadAhead);
+    assert!(huge.supports_read_ahead());
+    let saturated = ConcatSource::new(vec![huge.clone(), huge.clone(), huge]);
+    assert_eq!(saturated.len(), u64::MAX);
+    assert!(
+        !saturated.supports_read_ahead(),
+        "saturated ConcatSource length"
+    );
+}

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { NAV } from "@/lib/nav";
 import { useMounts, mountTitle } from "@/lib/mounts";
-import { useAllEntries, useWorkspace } from "@/lib/workspace";
+import { useWorkspace } from "@/lib/workspace";
+import { walkEntries } from "@/lib/walk-snapshot";
 import { basename } from "@/lib/format";
 import { entryState } from "@/lib/findings";
 import { Icon } from "@/lib/icons";
@@ -23,8 +24,7 @@ interface Item {
 export default function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
   const { mounts } = useMounts();
-  const { setVolume } = useWorkspace();
-  const entries = useAllEntries();
+  const { setVolume, walks } = useWorkspace();
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -38,6 +38,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
   }, [open]);
 
   const items = useMemo<Item[]>(() => {
+    if (!open) return [];
     const f = q.trim().toLowerCase();
     const out: Item[] = [];
     for (const n of NAV) {
@@ -60,25 +61,27 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
     }
     if (f.length >= 2) {
       let n = 0;
-      for (const e of entries) {
-        if (n >= 40) break;
-        if (!e.path.toLowerCase().includes(f)) continue;
-        n++;
-        out.push({
-          id: `f${e.mount}${e.path}${n}`,
-          group: "Files",
-          label: e.name || basename(e.path) || e.path,
-          detail: e.path,
-          right: <StatePill state={entryState(e)} />,
-          go: () => {
-            if (e.mount) setVolume(e.mount);
-            router.push(`/browse?focus=${encodeURIComponent(e.path)}`);
-          },
-        });
+      for (const walk of Object.values(walks)) {
+        for (const e of walkEntries(walk.entries)) {
+          if (!e.path.toLowerCase().includes(f)) continue;
+          n++;
+          out.push({
+            id: `f${e.mount}${e.path}${n}`,
+            group: "Files",
+            label: e.name || basename(e.path) || e.path,
+            detail: e.path,
+            right: <StatePill state={entryState(e)} />,
+            go: () => {
+              if (e.mount) setVolume(e.mount);
+              router.push(`/browse?focus=${encodeURIComponent(e.path)}`);
+            },
+          });
+          if (n === 40) return out;
+        }
       }
     }
     return out;
-  }, [q, mounts, entries, router, setVolume]);
+  }, [open, q, mounts, walks, router, setVolume]);
 
   useEffect(() => setIdx(0), [q]);
 

@@ -135,13 +135,74 @@ pub(crate) struct ParsedFile {
     pub ext_records: Vec<u64>,
 }
 
+/// $MFT's VCN → LCN map, kept in original order for first-match recovery.
+pub(crate) struct MftRunList {
+    runs: Vec<DataRun>,
+    monotone: bool,
+}
+
+impl MftRunList {
+    fn new(runs: Vec<DataRun>) -> Self {
+        let mut end = 0;
+        let monotone = runs.iter().all(|r| {
+            #[cfg(test)]
+            mft_run_tests::count_run_comparison();
+            if r.len == 0 || r.vcn < end {
+                return false;
+            }
+            let Some(next_end) = r.vcn.checked_add(r.len) else {
+                return false;
+            };
+            end = next_end;
+            true
+        });
+        Self { runs, monotone }
+    }
+
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, DataRun> {
+        self.runs.iter()
+    }
+
+    fn record_offset(&self, rec_no: u64, rec_size: u64, csz: u64) -> Option<u64> {
+        let logical = rec_no.checked_mul(rec_size)?;
+        let vcn = logical / csz;
+        let in_run = logical % csz;
+        let covers = |r: &&DataRun| {
+            #[cfg(test)]
+            mft_run_tests::count_run_comparison();
+            vcn >= r.vcn && vcn < r.vcn.saturating_add(r.len)
+        };
+        let r = if self.monotone {
+            // Only the last run starting at or before vcn can cover it.
+            // Check coverage anyway: a monotone list can still have gaps.
+            let idx = self.runs.partition_point(|r| {
+                #[cfg(test)]
+                mft_run_tests::count_run_comparison();
+                r.vcn <= vcn
+            });
+            self.runs[..idx].last().filter(covers)?
+        } else {
+            // A sparse or unmappable first match must not fall through to an
+            // overlapping later run.
+            self.runs.iter().find(covers)?
+        };
+        r.lcn?
+            .saturating_mul(csz)
+            .checked_add((vcn - r.vcn).saturating_mul(csz))?
+            .checked_add(in_run)
+    }
+}
+
+#[cfg(test)]
+mod mft_run_tests;
+
 /// A mounted NTFS volume.
 pub struct NtfsFs {
     pub(crate) src: Arc<dyn ByteSource>,
     pub(crate) bs: BootSector,
     pub(crate) opts: MountOptions,
     /// $MFT's own data runs (VCN → LCN map of the MFT itself).
-    pub(crate) mft_runs: Vec<DataRun>,
+    pub(crate) mft_runs: MftRunList,
     /// $MFT real (used) byte size.
     pub(crate) mft_data_size: u64,
     /// Record slots scanned at mount (`slots[i]` = record `i`).
@@ -217,7 +278,7 @@ impl NtfsFs {
             src,
             bs,
             opts,
-            mft_runs,
+            mft_runs: MftRunList::new(mft_runs),
             mft_data_size,
             slots: Vec::new(),
             live_rec_end: 0,
@@ -416,20 +477,8 @@ impl NtfsFs {
 
     /// Absolute disk offset of MFT record `n`, via $MFT's data runs.
     pub(crate) fn mft_offset(&self, rec_no: u64) -> Option<u64> {
-        let csz = self.bs.cluster_size;
-        let logical = rec_no.checked_mul(self.bs.file_record_size)?;
-        let vcn = logical / csz;
-        let in_run = logical % csz;
-        for r in &self.mft_runs {
-            if vcn >= r.vcn && vcn < r.vcn.saturating_add(r.len) {
-                return r.lcn.and_then(|l| {
-                    l.saturating_mul(csz)
-                        .checked_add((vcn - r.vcn).saturating_mul(csz))
-                        .and_then(|o| o.checked_add(in_run))
-                });
-            }
-        }
-        None
+        self.mft_runs
+            .record_offset(rec_no, self.bs.file_record_size, self.bs.cluster_size)
     }
 
     /// Read raw bytes of MFT record `n`.
