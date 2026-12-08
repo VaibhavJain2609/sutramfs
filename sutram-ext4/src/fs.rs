@@ -1147,6 +1147,14 @@ impl FlatReader {
     }
 }
 
+/// Error for a data read that ran off the end of the evidence source.
+fn short_source(offset: u64, missing: u64) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::UnexpectedEof,
+        format!("truncated image: data at {offset:#x} is beyond end of source ({missing} bytes missing)"),
+    )
+}
+
 impl Read for FlatReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         while self.remaining > 0 && self.idx < self.ranges.len() {
@@ -1162,7 +1170,7 @@ impl Read for FlatReader {
             self.off_in += n as u64;
             self.remaining -= n as u64;
             if n == 0 {
-                break;
+                return Err(short_source(off + self.off_in, self.remaining));
             }
             return Ok(n);
         }
@@ -1217,8 +1225,8 @@ impl Read for InodeReader {
                 let n = self.src.read_at(disk, &mut buf[..want])?;
                 self.pos += n as u64;
                 if n == 0 {
-                    // Short source — report zeros for the rest? No: EOF.
-                    return Ok(0);
+                    // Short source: an explicit error, never a clean EOF.
+                    return Err(short_source(disk, self.size - self.pos));
                 }
                 Ok(n)
             }

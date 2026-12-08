@@ -422,15 +422,45 @@ fn zstd_stub_unsupported() {
 }
 
 // ---------------------------------------------------------------------------
-// LZFSE stub
+// LZFSE
 // ---------------------------------------------------------------------------
 
 #[test]
-fn lzfse_is_honest_stub() {
+fn lzfse_garbage_is_corrupt() {
+    // Not a stub any more: unknown block magic is a structural error.
     assert!(matches!(
         lzfse::decompress(b"whatever", 1024),
-        Err(CompError::Unsupported { .. })
+        Err(CompError::Corrupt { .. })
     ));
+    // Fewer than 4 bytes cannot hold a block magic.
+    assert!(matches!(
+        lzfse::decompress(b"bv", 1024),
+        Err(CompError::Truncated { .. })
+    ));
+}
+
+#[test]
+fn lzfse_uncompressed_block_roundtrip() {
+    let mut s = b"bvx-".to_vec();
+    s.extend_from_slice(&5u32.to_le_bytes());
+    s.extend_from_slice(b"HELLO");
+    s.extend_from_slice(b"bvx$");
+    assert_eq!(lzfse::decompress(&s, 1024).unwrap(), b"HELLO");
+}
+
+#[test]
+fn lzfse_lzvn_block_roundtrip() {
+    // bvxn block wrapping the LZVN stream: sml_l "HELLO" + eos.
+    let mut payload = vec![0xE5];
+    payload.extend_from_slice(b"HELLO");
+    payload.push(0x06);
+    payload.extend_from_slice(&[0; 7]);
+    let mut s = b"bvxn".to_vec();
+    s.extend_from_slice(&5u32.to_le_bytes());
+    s.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    s.extend_from_slice(&payload);
+    s.extend_from_slice(b"bvx$");
+    assert_eq!(lzfse::decompress(&s, 1024).unwrap(), b"HELLO");
 }
 
 // ---------------------------------------------------------------------------

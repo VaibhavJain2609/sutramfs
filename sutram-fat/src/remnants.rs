@@ -326,7 +326,7 @@ pub fn scan_to_jsonl(fs: &FatFs, w: &mut dyn Write) -> Result<RemnantStats> {
         }
     });
     if let Some(e) = werr {
-        return Err(FsError::Io(std::io::Error::new(std::io::ErrorKind::Other, e)));
+        return Err(FsError::Io(std::io::Error::other(e)));
     }
     Ok(stats)
 }

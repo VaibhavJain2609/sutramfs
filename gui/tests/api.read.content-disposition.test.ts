@@ -1,0 +1,60 @@
+import { EventEmitter } from "node:events";
+import { describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { contentDisposition } from "@/lib/content-disposition";
+
+const BYTES = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x00, 0x0a]);
+
+vi.mock("@/lib/grpc", () => ({
+  getClient: async () => ({
+    read: () => {
+      const call = Object.assign(new EventEmitter(), { cancel: () => {} });
+      setTimeout(() => {
+        call.emit("data", { data: Buffer.from(BYTES) });
+        call.emit("end");
+      }, 0);
+      return call;
+    },
+  }),
+}));
+
+const { GET } = await import("@/app/api/read/route");
+
+function get(name: string) {
+  const url = new URL("http://localhost/api/read");
+  url.searchParams.set("handle", "h1");
+  url.searchParams.set("path", `/docs/${name}`);
+  url.searchParams.set("download", "1");
+  return GET(new NextRequest(url));
+}
+
+describe("/api/read Content-Disposition (BUG-020)", () => {
+  it.each(["日本語.txt", 'a"b', "a\r\nb", "emoji-😀.bin", "back\\slash", "per%cent;x.txt"])(
+    "downloads %j with status 200, exact bytes and a valid header",
+    async (name) => {
+      const res = await get(name);
+      expect(res.status).toBe(200);
+      expect(new Uint8Array(await res.arrayBuffer())).toEqual(BYTES);
+      const cd = res.headers.get("content-disposition")!;
+      expect(cd).toMatch(/^attachment; filename="[\x20-\x7e]*"; filename\*=UTF-8''[A-Za-z0-9%\-._~]+$/);
+      // eslint-disable-next-line no-control-regex
+      expect(cd).not.toMatch(/[\r\n\u0000-\u001f\\/]/);
+      const ascii = /filename="([^"]*)"/.exec(cd)![1];
+      expect(ascii).not.toMatch(/["\\]/);
+    },
+  );
+
+  it("round-trips the exact UTF-8 name in filename*", () => {
+    const cd = contentDisposition("日本語.txt");
+    const enc = /filename\*=UTF-8''(.+)$/.exec(cd)![1];
+    expect(decodeURIComponent(enc)).toBe("日本語.txt");
+    expect(cd).toContain('filename="___.txt"');
+  });
+
+  it("neutralises CR/LF, quotes and path separators", () => {
+    expect(contentDisposition("a\r\nb")).toBe(`attachment; filename="a__b"; filename*=UTF-8''a__b`);
+    expect(contentDisposition('a"b')).toBe(`attachment; filename="a_b"; filename*=UTF-8''a%22b`);
+    expect(contentDisposition("..")).toBe(`attachment; filename="file"; filename*=UTF-8''file`);
+    expect(contentDisposition("a/b\\c")).toContain(`filename*=UTF-8''a_b_c`);
+  });
+});

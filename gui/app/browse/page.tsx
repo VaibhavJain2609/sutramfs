@@ -1,422 +1,156 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { api, streamNdjson } from "@/lib/api";
-import { useMounts } from "@/lib/mounts";
-import { useToast } from "@/lib/toast";
-import { useActivity } from "@/lib/activity";
-import { fmtBytes, fmtHex, fmtTs, statusColor, statusLabel } from "@/lib/format";
+import { useMounts, mountTitle } from "@/lib/mounts";
+import { useWalk, useWorkspace } from "@/lib/workspace";
+import { basename, fmtBytes, fmtCount, fmtTs } from "@/lib/format";
+import {
+  entryState, isDisguised, isGone, isStomped, STATE_STYLE, summarize,
+} from "@/lib/findings";
+import { exportEntries, type ListFormat } from "@/lib/exports";
 import type { FsEntry } from "@/lib/types";
 import {
-  Badge, btn, Button, Empty, Err, iconBtn, input, Panel, select, Spinner,
+  Button, Card, Empty, FindingCard, IconButton, inputCls, LinkButton, PageHeader, Pill,
+  ProgressBar, Segmented, selectCls, Spinner, th, thFirst, theadRow,
 } from "@/components/ui";
 import { Icon } from "@/lib/icons";
-import Preview from "@/components/preview";
 import DirTree from "@/components/dir-tree";
+import DetailPanel from "@/components/files/detail-panel";
+import { WalkNotice } from "@/components/walk-notice";
+import { pruneSelection, rowKey, selectedVisible } from "@/lib/selection";
 
 const PAGE = 400;
-type SortKey = "path" | "size" | "mtime" | "status";
-type ExportFmt = "csv" | "json" | "bodyfile";
+type Filter = "All" | "Live" | "Deleted" | "Disguised" | "Altered";
+type SortKey = "name" | "size" | "mtime" | "state";
 
-function tsRow(label: string, t: { has_value: boolean; unix_nanos: number; raw_encoding: string; raw_value: number }) {
-  if (!t.has_value) return null;
-  return (
-    <tr key={label}>
-      <td className="py-0.5 pr-3 text-[var(--color-dim)]">{label}</td>
-      <td className="mono">{fmtTs(t.unix_nanos, t.has_value)}</td>
-      <td className="pl-3 text-[10.5px] text-[var(--color-faint)]">
-        {t.raw_encoding}
-      </td>
-    </tr>
-  );
-}
 
-const HASH_ORDER = ["sha256", "sha512", "sha1", "md5", "blake2b512"];
-
-function HashView({ mount, entry }: { mount: string; entry: FsEntry }) {
-  const toast = useToast();
-  const [h, setH] = useState<Record<string, string | number> | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    setH(null);
-    setErr(null);
-    let cancelled = false;
-    setLoading(true);
-    api
-      .hash(mount, entry.path)
-      .then((r) => !cancelled && setH(r))
-      .catch((e) => !cancelled && setErr(e.message))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [mount, entry.path]);
-
-  const row = (label: string, v: string) => (
-    <div className="flex items-center gap-2" key={label}>
-      <span className="w-11 shrink-0 text-[var(--color-dim)]">{label}</span>
-      <span className="mono min-w-0 flex-1 truncate" title={v}>
-        {v}
-      </span>
-      <button
-        className={iconBtn}
-        title={`copy ${label}`}
-        onClick={() => {
-          navigator.clipboard.writeText(v);
-          toast.push(`${label} copied`, "success");
-        }}
-      >
-        <Icon name="copy" size={11} />
-      </button>
-    </div>
-  );
-
-  return (
-    <div>
-      <h3 className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--color-faint)]">
-        hashes
-      </h3>
-      {loading && (
-        <div className="flex items-center gap-2 text-[11px] text-[var(--color-dim)]">
-          <Spinner size={11} /> hashing {fmtBytes(entry.size)}…
-        </div>
-      )}
-      {err && <p className="text-[11px] text-[var(--color-deleted)]">{err}</p>}
-      {h && (
-        <div className="space-y-0.5 text-[11.5px]">
-          {HASH_ORDER.filter((k) => typeof h[k] === "string").map((k) =>
-            row(k, h[k] as string),
-          )}
-          {h.bytes !== entry.size && (
-            <p className="pt-0.5 text-[10.5px] text-[var(--color-warn)]">
-              hashed {fmtBytes(h.bytes as number)} of {fmtBytes(entry.size)} — partial read
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Detail({ mount, entry, onClose }: { mount: string; entry: FsEntry; onClose: () => void }) {
-  const toast = useToast();
-  return (
-    <div className="space-y-3.5">
-      <div>
-        <div className="flex items-center justify-between">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge color={statusColor(entry.status, entry.recovery)}>
-              {statusLabel(entry.status, entry.recovery)}
-            </Badge>
-            <Badge>{entry.kind}</Badge>
-            {entry.magic.mismatch && (
-              <Badge color="var(--color-deleted)">magic mismatch</Badge>
-            )}
-          </div>
-          <button className={iconBtn} onClick={onClose}><Icon name="x" size={13} /></button>
-        </div>
-        <p className="mono mt-2 break-all text-[13px] font-medium">{entry.path}</p>
-        <div className="mt-1 flex gap-1">
-          <button
-            className={iconBtn}
-            title="copy path"
-            onClick={() => {
-              navigator.clipboard.writeText(entry.path);
-              toast.push("path copied", "success");
-            }}
-          >
-            <Icon name="copy" size={12} />
-          </button>
-        </div>
-      </div>
-
-      {entry.error && <Err msg={entry.error} />}
-
-      {entry.kind === "file" && entry.path && <HashView mount={mount} entry={entry} />}
-
-      <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-        <span className="text-[var(--color-dim)]">size</span>
-        <span className="mono">{fmtBytes(entry.size)}</span>
-        <span className="text-[var(--color-dim)]">disk offset</span>
-        <span className="mono">{fmtHex(entry.disk_offset)}</span>
-        <span className="text-[var(--color-dim)]">entry id</span>
-        <span className="mono">{entry.entry_id}</span>
-        {entry.status === "deleted" && entry.total_bytes > 0 && (
-          <>
-            <span className="text-[var(--color-dim)]">recoverable</span>
-            <span className="mono text-[var(--color-orphan)]">
-              {fmtBytes(entry.recovered_bytes)} / {fmtBytes(entry.total_bytes)}
-            </span>
-          </>
-        )}
-      </div>
-
-      <div>
-        <h3 className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--color-faint)]">timestamps</h3>
-        <table className="text-[11.5px]"><tbody>
-          {tsRow("modified", entry.timestamps.modified)}
-          {tsRow("accessed", entry.timestamps.accessed)}
-          {tsRow("created", entry.timestamps.created)}
-          {tsRow("changed", entry.timestamps.changed)}
-          {tsRow("deleted", entry.timestamps.deleted)}
-        </tbody></table>
-      </div>
-
-      {entry.allocated_ranges.length > 0 && (
-        <div>
-          <h3 className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--color-faint)]">
-            extents ({entry.allocated_ranges.length})
-          </h3>
-          <div className="mono max-h-24 overflow-auto text-[11px] text-[var(--color-dim)]">
-            {entry.allocated_ranges.map((r, i) => (
-              <div key={i}>{fmtHex(r.offset)} + {fmtBytes(r.len)}</div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {Object.keys(entry.meta).length > 0 && (
-        <div>
-          <h3 className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--color-faint)]">metadata</h3>
-          <div className="text-[11.5px]">
-            {Object.entries(entry.meta).map(([k, v]) => (
-              <div key={k} className="flex gap-2">
-                <span className="text-[var(--color-dim)]">{k}</span>
-                <span className="mono min-w-0 truncate" title={v}>{v}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {entry.magic.present && (
-        <div>
-          <h3 className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--color-faint)]">magic verdict</h3>
-          <div className="text-[11.5px]">
-            declared: {entry.magic.declared || "(none)"} · detected: {entry.magic.detected || "(none)"}
-          </div>
-          {entry.magic.reasons.map((r, i) => (
-            <div key={i} className="mt-0.5 text-[11px] text-[var(--color-warn)]">· {r}</div>
-          ))}
-        </div>
-      )}
-
-      {entry.kind === "file" && (
-        <div>
-          <h3 className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--color-faint)]">content</h3>
-          <Preview mount={mount} path={entry.path} size={entry.size} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function exportEntries(entries: FsEntry[], fmt: ExportFmt) {
-  let content = "";
-  let mime = "text/plain";
-  let ext = "txt";
-  if (fmt === "csv") {
-    mime = "text/csv";
-    ext = "csv";
-    content =
-      "mount,path,kind,size,status,recovery,modified,created,accessed,disk_offset\n" +
-      entries
-        .map((e) =>
-          [
-            e.mount ?? "", `"${e.path.replace(/"/g, '""')}"`, e.kind, e.size, e.status,
-            e.recovery,
-            e.timestamps.modified.has_value ? new Date(e.timestamps.modified.unix_nanos / 1e6).toISOString() : "",
-            e.timestamps.created.has_value ? new Date(e.timestamps.created.unix_nanos / 1e6).toISOString() : "",
-            e.timestamps.accessed.has_value ? new Date(e.timestamps.accessed.unix_nanos / 1e6).toISOString() : "",
-            e.disk_offset,
-          ].join(","),
-        )
-        .join("\n");
-  } else if (fmt === "json") {
-    mime = "application/json";
-    ext = "json";
-    content = JSON.stringify(entries, null, 2);
-  } else {
-    ext = "bodyfile";
-    const sec = (n: number) => Math.floor(n / 1e9);
-    content = entries
-      .map((e) => {
-        const t = e.timestamps;
-        return `0|${e.path}|${e.entry_id}|0|0|0|${e.size}|${t.accessed.has_value ? sec(t.accessed.unix_nanos) : 0}|${t.modified.has_value ? sec(t.modified.unix_nanos) : 0}|${t.changed.has_value ? sec(t.changed.unix_nanos) : 0}|${t.created.has_value ? sec(t.created.unix_nanos) : 0}`;
-      })
-      .join("\n");
-  }
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `sutramfs-walk.${ext}`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-function BrowseInner() {
+function FilesInner() {
   const params = useSearchParams();
+  const focus = params.get("focus");
+  const q = params.get("q");
   const { mounts } = useMounts();
-  const toast = useToast();
-  const { setStatus: setActivity } = useActivity();
+  const { volume, startWalk, stopWalk, ensureWalk } = useWorkspace();
+  const mount = mounts.find((m) => m.id === volume);
+  const walk = useWalk(volume);
 
-  const [active, setActive] = useState<Set<string>>(
-    () => new Set((params.get("m") ?? "").split(",").filter(Boolean)),
-  );
-  const [status, setStatus] = useState("all");
+  const [filter, setFilter] = useState<Filter>("All");
   const [kind, setKind] = useState("all");
-  const [entries, setEntries] = useState<FsEntry[]>([]);
-  const [running, setRunning] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [selected, setSelected] = useState<FsEntry | null>(null);
-  const [dirPrefix, setDirPrefix] = useState("");
+  const [dir, setDir] = useState("");
   const [search, setSearch] = useState("");
-  const [useRegex, setUseRegex] = useState(false);
-  const [sortKey, setSortKey] = useState<SortKey>("path");
-  const [sortAsc, setSortAsc] = useState(true);
+  const [regex, setRegex] = useState(false);
+  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [asc, setAsc] = useState(true);
   const [shown, setShown] = useState(PAGE);
-  const [checked, setChecked] = useState<Set<number>>(new Set());
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<FsEntry | null>(null);
   const [showTree, setShowTree] = useState(true);
-  const abortRef = useRef<AbortController | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const pendingFocus = params.get("focus");
 
-  const initRef = useRef(false);
+  // A volume's walk is cached for the whole session; start it on first visit.
   useEffect(() => {
-    if (initRef.current || mounts.length === 0) return;
-    initRef.current = true;
-    setActive((a) => (a.size ? a : new Set(mounts.map((m) => m.id))));
-  }, [mounts]);
+    if (volume) ensureWalk(volume);
+  }, [volume, ensureWalk]);
 
-  const shortTag = useCallback(
-    (id: string) => {
-      const m = mounts.find((x) => x.id === id);
-      if (m?.label) return m.label.split(" ")[0];
-      if (m?.fs_type) return m.fs_type;
-      return id.split("-").slice(0, 2).join("-");
-    },
-    [mounts],
-  );
-
-  const run = useCallback(async () => {
-    const ids = [...active];
-    if (!ids.length) return;
-    abortRef.current?.abort();
-    const ac = new AbortController();
-    abortRef.current = ac;
-    setEntries([]);
+  useEffect(() => {
     setSelected(null);
     setChecked(new Set());
-    setErr(null);
-    setRunning(true);
-    setShown(PAGE);
-    const errs: string[] = [];
-    let n = 0;
-    try {
-      await Promise.all(
-        ids.map((id) => {
-          const qs = new URLSearchParams({ handle: id, status, kind });
-          return streamNdjson(`/api/walk?${qs}`, {
-            signal: ac.signal,
-            onEntry: (e) => {
-              n++;
-              if (n % 25 === 0) setActivity(`walking… ${n.toLocaleString()} entries`);
-              setEntries((prev) => [...prev, { ...e, mount: id }]);
-            },
-            onError: (m) => errs.push(`${shortTag(id)}: ${m}`),
-          });
-        }),
-      );
-      if (errs.length) setErr(errs.join(" · "));
-      setActivity("");
-      if (n === 0 && !errs.length) toast.push("walk complete — no entries", "info");
-    } catch (e: any) {
-      if (e.name !== "AbortError") {
-        setErr(e.message);
-        toast.push(e.message, "error");
-      }
-    } finally {
-      setRunning(false);
-      setActivity("");
-    }
-  }, [active, status, kind, setActivity, toast, shortTag]);
+    setDir("");
+  }, [volume]);
 
-  // jump from timeline: ?m=..&focus=/path
   useEffect(() => {
-    if (active.size && pendingFocus && entries.length === 0 && !running) {
-      run();
+    if (!focus || !walk.entries.length) return;
+    const hit = walk.entries.find((e) => e.path === focus);
+    if (hit) {
+      setSelected(hit);
+      setSearch(basename(focus));
     }
-  }, [active.size, pendingFocus, entries.length, running, run]);
+  }, [focus, walk.entries]);
+
   useEffect(() => {
-    if (pendingFocus && entries.length) {
-      const hit = entries.find((e) => e.path === pendingFocus);
-      if (hit) {
-        setSelected(hit);
-        setSearch(pendingFocus);
-      }
-    }
-  }, [pendingFocus, entries]);
+    if (q) setSearch(q);
+  }, [q]);
+
+  const entries = walk.entries;
+  const stats = useMemo(() => summarize(entries), [entries]);
+
+  const scoped = useMemo(() => {
+    if (!dir) return entries;
+    return entries.filter((e) => e.path.startsWith(dir + "/"));
+  }, [entries, dir]);
 
   const filtered = useMemo(() => {
-    let list = entries;
-    if (dirPrefix) {
-      const p = dirPrefix === "/" ? "" : dirPrefix;
-      list = list.filter((e) => e.path === p || e.path.startsWith(p + "/"));
-    }
+    let list = scoped;
+    if (filter === "Live") list = list.filter((e) => !isGone(e));
+    else if (filter === "Deleted") list = list.filter(isGone);
+    else if (filter === "Disguised") list = list.filter(isDisguised);
+    else if (filter === "Altered") list = list.filter(isStomped);
+    if (kind !== "all") list = list.filter((e) => e.kind === kind);
     if (search) {
-      if (useRegex) {
+      if (regex) {
         try {
           const re = new RegExp(search, "i");
           list = list.filter((e) => re.test(e.path));
-        } catch { /* bad regex — show all */ }
+        } catch {
+          /* invalid regex: leave unfiltered, the input shows the error */
+        }
       } else {
         const f = search.toLowerCase();
         list = list.filter((e) => e.path.toLowerCase().includes(f));
       }
     }
-    const dir = sortAsc ? 1 : -1;
+    const d = asc ? 1 : -1;
     return [...list].sort((a, b) => {
       switch (sortKey) {
-        case "size": return (a.size - b.size) * dir;
+        case "size":
+          return (a.size - b.size) * d;
         case "mtime":
-          return ((a.timestamps.modified.unix_nanos || 0) - (b.timestamps.modified.unix_nanos || 0)) * dir;
-        case "status": return a.status.localeCompare(b.status) * dir;
-        default: return a.path.localeCompare(b.path) * dir;
+        {
+          // Present timestamps (including a zeroed 1970 epoch) sort by value;
+          // entries with no timestamp at all always go last.
+          const am = a.timestamps.modified, bm = b.timestamps.modified;
+          if (am.has_value !== bm.has_value) return am.has_value ? -1 : 1;
+          return ((am.unix_nanos || 0) - (bm.unix_nanos || 0)) * d;
+        }
+        case "state":
+          return entryState(a).localeCompare(entryState(b)) * d;
+        default:
+          return (a.name || a.path).localeCompare(b.name || b.path) * d;
       }
     });
-  }, [entries, dirPrefix, search, useRegex, sortKey, sortAsc]);
+  }, [scoped, filter, kind, search, regex, sortKey, asc]);
+
+  const regexBad = useMemo(() => {
+    if (!regex || !search) return false;
+    try {
+      new RegExp(search);
+      return false;
+    } catch {
+      return true;
+    }
+  }, [regex, search]);
 
   const visible = filtered.slice(0, shown);
 
-  const counts = useMemo(() => {
-    let live = 0, deleted = 0, errors = 0;
-    for (const e of entries) {
-      if (e.error) errors++;
-      else if (e.status === "deleted") deleted++;
-      else live++;
-    }
-    return { live, deleted, errors };
-  }, [entries]);
-
+  // A filter/search/folder change drops checked rows that are now hidden.
+  useEffect(() => {
+    setChecked((c) => pruneSelection(c, filtered));
+  }, [filtered]);
   const selIdx = selected ? filtered.indexOf(selected) : -1;
+
+  useEffect(() => setShown(PAGE), [filter, kind, dir, search, regex]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const t = e.target as HTMLElement;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return;
+      if (e.metaKey || e.ctrlKey) return;
       if (e.key === "/") {
         e.preventDefault();
         searchRef.current?.focus();
-      } else if (e.key === "j" || e.key === "k") {
-        if (!filtered.length) return;
-        const next =
-          e.key === "j"
-            ? Math.min(selIdx + 1, filtered.length - 1)
-            : Math.max(selIdx - 1, 0);
-        setSelected(filtered[next < 0 ? 0 : next]);
+      } else if ((e.key === "j" || e.key === "k") && filtered.length) {
+        const next = e.key === "j" ? Math.min(selIdx + 1, filtered.length - 1) : Math.max(selIdx - 1, 0);
+        setSelected(filtered[next]);
       } else if (e.key === "Escape") {
         setSelected(null);
       }
@@ -425,260 +159,339 @@ function BrowseInner() {
     return () => window.removeEventListener("keydown", onKey);
   }, [filtered, selIdx]);
 
-  const toggleSort = (k: SortKey) => {
-    if (sortKey === k) setSortAsc((a) => !a);
+  const sortBy = (k: SortKey) => {
+    if (sortKey === k) setAsc((a) => !a);
     else {
       setSortKey(k);
-      setSortAsc(true);
+      setAsc(k === "name");
     }
   };
-
-  const sortIcon = (k: SortKey) =>
-    sortKey === k ? (sortAsc ? "arrow-up" : "arrow-down") : null;
-
-  const toggleCheck = (i: number) => {
-    const next = new Set(checked);
-    next.has(i) ? next.delete(i) : next.add(i);
-    setChecked(next);
-  };
-
-  const checkedEntries = filtered.filter((_, i) => checked.has(i));
-
-  const headerBtn = (k: SortKey, label: string, cls = "") => (
-    <button
-      onClick={() => toggleSort(k)}
-      className={`flex items-center gap-1 font-medium hover:text-[var(--color-fg)] cursor-pointer ${cls}`}
-    >
-      {label}
-      {sortIcon(k) && <Icon name={sortIcon(k)!} size={10} />}
-    </button>
+  const sortHead = (k: SortKey, label: string, first = false) => (
+    <th className={first ? thFirst : th} aria-sort={sortKey === k ? (asc ? "ascending" : "descending") : "none"}>
+      <button type="button" onClick={() => sortBy(k)} className="cursor-pointer border-0 bg-transparent p-0 font-medium text-inherit">
+        {label}
+        {sortKey === k ? (asc ? " ↑" : " ↓") : ""}
+      </button>
+    </th>
   );
 
+  const pickCard = (f: Filter) => setFilter((cur) => (cur === f ? "All" : f));
+  // Export only rows that are checked AND pass the current filter/search;
+  // the selection is re-validated whenever the filter changes, so the
+  // "N selected" count is exactly what an export writes.
+  const toExport = useMemo(() => selectedVisible(filtered, checked), [filtered, checked]);
+
+  if (!mount) {
+    return (
+      <div className="px-7 py-6">
+        <PageHeader title="Files" />
+        <Card className="mt-5">
+          <Empty
+            icon="hard-drive"
+            title="No volume mounted"
+            hint="Add an evidence image, confirm write protection, and mount a volume to browse its files."
+            action={<LinkButton href="/" variant="primary">Add evidence</LinkButton>}
+          />
+        </Card>
+      </div>
+    );
+  }
+
+  const title = dir ? basename(dir) : mount.info?.label ? `${mount.info.label}` : "All files";
+  const elapsed = walk.running ? Math.round((Date.now() - walk.startedAt) / 1000) : 0;
+
   return (
-    <div className="flex min-h-0 flex-1">
-      {showTree && (
-        <div className="resize-x w-56 shrink-0 overflow-auto border-r border-[var(--color-edge)] bg-[var(--color-panel)]">
-          <div className="sticky top-0 flex items-center justify-between border-b border-[var(--color-edge)] bg-[var(--color-panel)] px-2.5 py-1.5">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--color-faint)]">directories</span>
-            {dirPrefix && (
-              <button className="text-[10.5px] text-[var(--color-accent)] cursor-pointer" onClick={() => setDirPrefix("")}>
-                clear
-              </button>
-            )}
-          </div>
-          {entries.length === 0 ? (
-            <p className="p-3 text-[11px] text-[var(--color-faint)]">walk to populate</p>
-          ) : (
-            <DirTree entries={entries} selected={dirPrefix} onSelect={setDirPrefix} />
-          )}
-        </div>
-      )}
+    <div className="flex flex-wrap items-start">
+      <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-5 px-7 py-6">
+        <PageHeader
+          title={title}
+          sub={
+            <>
+              {mount.fs_type.toUpperCase()} · {mountTitle(mount)} · parsed by sutram-{mount.parser}
+              {mount.options ? ` in ${mount.options.strict ? "strict" : "lenient"} mode` : ""}
+              {dir && <span className="mono"> · {dir}</span>}
+            </>
+          }
+          right={
+            walk.running ? (
+              <Button icon="stop" onClick={() => stopWalk(volume)}>Stop walk</Button>
+            ) : (
+              <Button icon="refresh" onClick={() => startWalk(volume)}>Walk again</Button>
+            )
+          }
+        />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-edge)] bg-[var(--color-panel)] px-3 py-2">
-          <button className={iconBtn} title="toggle tree" onClick={() => setShowTree((s) => !s)}>
-            <Icon name="list" size={14} />
-          </button>
-          <div className="flex items-center gap-1">
-            {mounts.length === 0 && (
-              <a
-                href="/"
-                className="flex items-center gap-1.5 text-[12.5px] text-[var(--color-dim)] hover:text-[var(--color-fg)]"
-              >
-                <Icon name="hard-drive" size={13} />
-                no mounts — open an image
-              </a>
-            )}
-            {mounts.map((m) => {
-              const on = active.has(m.id);
-              return (
-                <button
-                  key={m.id}
-                  onClick={() =>
-                    setActive((a) => {
-                      const next = new Set(a);
-                      on ? next.delete(m.id) : next.add(m.id);
-                      return next;
-                    })
-                  }
-                  className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] cursor-pointer transition-colors ${
-                    on
-                      ? "border-[var(--color-accent)] bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
-                      : "border-[var(--color-edge)] text-[var(--color-dim)] hover:text-[var(--color-fg)]"
-                  }`}
-                  title={`${m.fs_type} — ${m.label ?? m.image}\n${m.id}`}
-                >
-                  <span className="mono text-[10px]">{m.fs_type}</span>
-                  {shortTag(m.id)}
-                </button>
-              );
-            })}
+        {walk.running && (
+          <div className="flex items-center gap-3 text-[12.5px] text-[var(--color-muted)]" role="status">
+            <ProgressBar indeterminate className="max-w-[240px]" label="Walking volume" />
+            Walking the volume · {fmtCount(entries.length)} entries · {elapsed} s
           </div>
-          <select className={select} value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="all">all</option>
-            <option value="live">live</option>
-            <option value="deleted">deleted</option>
-          </select>
-          <select className={select} value={kind} onChange={(e) => setKind(e.target.value)}>
-            <option value="all">any kind</option>
-            <option value="file">files</option>
-            <option value="directory">dirs</option>
-            <option value="symlink">symlinks</option>
-          </select>
-          {running ? (
-            <Button icon="stop" onClick={() => abortRef.current?.abort()}>stop</Button>
-          ) : (
-            <Button variant="primary" icon="play" onClick={run} disabled={!active.size}>walk</Button>
+        )}
+        <WalkNotice id={volume} walk={walk} />
+
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+          <FindingCard
+            tone="var(--color-mismatch)"
+            label="Disguised files"
+            n={fmtCount(stats.disguised)}
+            sub={mount.options?.check_magic === false ? "Content checks were off at mount" : "Extension does not match content"}
+            active={filter === "Disguised"}
+            onClick={() => pickCard("Disguised")}
+          />
+          <FindingCard
+            tone="var(--color-deleted)"
+            label="Deleted or orphaned"
+            n={fmtCount(stats.deleted + stats.orphan + stats.remnant)}
+            sub={`${fmtCount(stats.intact)} fully recoverable`}
+            active={filter === "Deleted"}
+            onClick={() => pickCard("Deleted")}
+          />
+          <FindingCard
+            tone="var(--color-orphan)"
+            label="Altered timestamps"
+            n={stats.siFnAvailable ? fmtCount(stats.stomped) : "n/a"}
+            sub={stats.siFnAvailable ? "$SI earlier than $FN" : `Needs $SI/$FN pairs; not available for ${mount.fs_type.toUpperCase()}`}
+            active={filter === "Altered"}
+            onClick={() => pickCard("Altered")}
+            disabled={!stats.siFnAvailable}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-start gap-4">
+          {showTree && entries.length > 0 && (
+            <nav aria-label="Folders" className="max-h-[70vh] w-full shrink-0 overflow-auto rounded-xl border border-[var(--color-line)] bg-white p-2 md:w-[220px]">
+              <div className="flex items-center justify-between px-1.5 pb-1 text-[11.5px] font-semibold text-[var(--color-muted)]">
+                Folders
+                {dir && (
+                  <button type="button" onClick={() => setDir("")} className="cursor-pointer border-0 bg-transparent text-[12px] font-medium text-[var(--color-accent)]">
+                    Show all
+                  </button>
+                )}
+              </div>
+              <DirTree entries={entries} selected={dir} onSelect={setDir} />
+            </nav>
           )}
-          <div className="relative">
-            <Icon name="search" size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--color-faint)]" />
-            <input
-              ref={searchRef}
-              className={`${input} w-44 pl-7`}
-              placeholder="filter paths ( / )"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-          <button
-            className={`rounded px-1.5 py-1 text-[10.5px] cursor-pointer ${useRegex ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : "text-[var(--color-faint)]"}`}
-            onClick={() => setUseRegex((r) => !r)}
-            title="regex filter"
-          >
-            .*
-          </button>
-          <span className="ml-auto flex items-center gap-3 text-[11px] text-[var(--color-dim)]">
-            <span>{filtered.length.toLocaleString()} shown</span>
-            <span className="text-[var(--color-live)]">{counts.live} live</span>
-            <span className="text-[var(--color-deleted)]">{counts.deleted} del</span>
-            {counts.errors > 0 && <span className="text-[var(--color-warn)]">{counts.errors} err</span>}
-          </span>
-          {checked.size > 0 && (
-            <div className="flex items-center gap-1.5">
-              <Badge color="var(--color-accent)">{checked.size} selected</Badge>
-              {(["csv", "json", "bodyfile"] as ExportFmt[]).map((f) => (
+
+          <section aria-label="File list" className="min-w-0 flex-1 overflow-hidden rounded-xl border border-[var(--color-line)] bg-white">
+            <div className="flex flex-wrap items-center gap-2.5 border-b border-[var(--color-line)] px-4 py-3">
+              <IconButton label={showTree ? "Hide folders" : "Show folders"} icon="list" onClick={() => setShowTree((s) => !s)} />
+              <Segmented<Filter>
+                label="Filter"
+                value={filter}
+                onChange={setFilter}
+                options={[
+                  { value: "All", label: "All" },
+                  { value: "Live", label: "Live" },
+                  { value: "Deleted", label: "Deleted" },
+                  { value: "Disguised", label: "Disguised" },
+                ]}
+              />
+              <select aria-label="Kind" className={selectCls} value={kind} onChange={(e) => setKind(e.target.value)}>
+                <option value="all">Any kind</option>
+                <option value="file">Files</option>
+                <option value="directory">Folders</option>
+                <option value="symlink">Symlinks</option>
+                <option value="other">Other</option>
+              </select>
+              <div className="flex items-center gap-1">
+                <input
+                  ref={searchRef}
+                  aria-label="Filter paths"
+                  aria-invalid={regexBad}
+                  className={`${inputCls} w-48`}
+                  placeholder="Filter paths  /"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  style={regexBad ? { borderColor: "var(--color-mismatch)" } : undefined}
+                />
                 <button
-                  key={f}
-                  className="text-[11px] text-[var(--color-accent)] hover:underline cursor-pointer"
-                  onClick={() => exportEntries(checkedEntries, f)}
+                  type="button"
+                  aria-pressed={regex}
+                  onClick={() => setRegex((r) => !r)}
+                  title="Treat the filter as a regular expression"
+                  className="mono min-h-[36px] cursor-pointer rounded-lg border px-2 text-[12px]"
+                  style={{
+                    borderColor: regex ? "var(--color-accent)" : "var(--color-line-strong)",
+                    background: regex ? "var(--color-sel)" : "#fff",
+                    color: regex ? "var(--color-accent-hover)" : "var(--color-muted)",
+                  }}
                 >
-                  {f}
+                  .*
                 </button>
-              ))}
-              <button className={iconBtn} onClick={() => setChecked(new Set())}>
-                <Icon name="x" size={12} />
-              </button>
+              </div>
+              <span className="ml-auto text-[12.5px] text-[var(--color-muted)]">
+                {fmtCount(filtered.length)} of {fmtCount(entries.length)} entries
+              </span>
             </div>
-          )}
-        </div>
-        <Err msg={err} />
 
-        <div className="flex min-h-0 flex-1">
-          <div className="min-w-0 flex-1 overflow-auto">
-            <table className="w-full text-left text-[12px]">
-              <thead className="sticky top-0 z-10 bg-[var(--color-panel)] text-[var(--color-faint)]">
-                <tr className="border-b border-[var(--color-edge)]">
-                  <th className="w-7 px-2 py-1.5" />
-                  <th className="w-24 px-1 py-1.5">status</th>
-                  <th className="px-1 py-1.5">{headerBtn("path", "path")}</th>
-                  <th className="w-20 px-1 py-1.5 text-right">{headerBtn("size", "size", "ml-auto")}</th>
-                  <th className="w-44 px-1 py-1.5">{headerBtn("mtime", "modified")}</th>
-                  <th className="w-16 px-1 py-1.5">kind</th>
-                  <th className="w-8" />
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((e, i) => {
-                  const isSel = selected === e;
-                  return (
-                    <tr
-                      key={i}
-                      onClick={() => setSelected(isSel ? null : e)}
-                      className={`cursor-pointer border-b border-[var(--color-edge)]/40 hover:bg-[var(--color-panel2)] ${
-                        isSel ? "bg-[var(--color-accent)]/10" : ""
-                      } ${e.status === "deleted" ? (e.recovery === "intact" ? "row-deleted-intact" : "row-deleted") : ""}`}
-                    >
-                      <td className="px-2 py-1" onClick={(ev) => ev.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          className="accent-[var(--color-accent)] cursor-pointer"
-                          checked={checked.has(i)}
-                          onChange={() => toggleCheck(i)}
-                        />
-                      </td>
-                      <td className="px-1 py-1">
-                        <span
-                          className="text-[11px]"
-                          style={{ color: statusColor(e.status, e.recovery) }}
-                        >
-                          {e.error ? "error" : statusLabel(e.status, e.recovery)}
-                        </span>
-                      </td>
-                      <td className="mono max-w-0 truncate px-1 py-1" title={e.path}>
-                        {active.size > 1 && e.mount && (
-                          <span className="mr-1 rounded bg-[var(--color-panel3)] px-1 text-[10px] text-[var(--color-dim)]">
-                            {shortTag(e.mount)}
-                          </span>
-                        )}
-                        {e.path || "(record)"}
-                        {e.magic.mismatch && (
-                          <Icon name="alert-triangle" size={11} className="ml-1 inline text-[var(--color-deleted)]" />
-                        )}
-                      </td>
-                      <td className="mono px-1 py-1 text-right text-[var(--color-dim)]">
-                        {e.size ? fmtBytes(e.size) : ""}
-                      </td>
-                      <td className="mono px-1 py-1 text-[11px] text-[var(--color-dim)]">
-                        {fmtTs(e.timestamps.modified.unix_nanos, e.timestamps.modified.has_value)}
-                      </td>
-                      <td className="px-1 py-1 text-[var(--color-faint)]">{e.kind}</td>
-                      <td className="px-1 py-1" onClick={(ev) => ev.stopPropagation()}>
-                        {e.kind === "file" && (
-                          <a className={iconBtn} href={api.readUrl(e.mount ?? "", e.path, "&download=1")} title="download">
-                            <Icon name="download" size={12} />
-                          </a>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {filtered.length > shown && (
-              <button
-                className="m-3 rounded-md border border-[var(--color-edge)] px-3 py-1.5 text-[12px] text-[var(--color-dim)] hover:border-[var(--color-accent)] cursor-pointer"
-                onClick={() => setShown((s) => s + PAGE * 2)}
-              >
-                show more ({filtered.length - shown} remaining)
-              </button>
-            )}
-            {!running && entries.length === 0 && (
-              <Empty icon="folder-open" title="no entries yet" hint="select a mount and press walk — or press / to search" />
-            )}
-            {running && entries.length === 0 && (
-              <div className="flex items-center gap-2 p-6 text-[var(--color-dim)]">
-                <Spinner /> streaming entries…
+            {toExport.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-line)] bg-[var(--color-sel-soft)] px-4 py-2 text-[12.5px]">
+                <span className="font-semibold">{fmtCount(toExport.length)} selected</span>
+                <span className="text-[var(--color-muted)]">Export list as</span>
+                {(["csv", "json", "bodyfile"] as ListFormat[]).map((f) => (
+                  <Button key={f} size="sm" onClick={() => exportEntries(toExport, f)}>
+                    {f.toUpperCase()}
+                  </Button>
+                ))}
+                <Button size="sm" variant="ghost" onClick={() => setChecked(new Set())} className="ml-auto">
+                  Clear selection
+                </Button>
               </div>
             )}
-          </div>
 
-          {selected && (
-            <div className="resize-x w-[380px] shrink-0 overflow-auto border-l border-[var(--color-edge)] bg-[var(--color-panel)] p-3.5">
-              <Detail mount={selected.mount ?? ""} entry={selected} onClose={() => setSelected(null)} />
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] border-collapse">
+                <thead>
+                  <tr className={theadRow}>
+                    <th className={thFirst} style={{ width: 28 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="Select all shown entries"
+                        className="h-4 w-4 accent-[var(--color-accent)]"
+                        checked={visible.length > 0 && visible.every((e) => checked.has(rowKey(e)))}
+                        onChange={(ev) => {
+                          const next = new Set(checked);
+                          for (const e of visible) {
+                            if (ev.target.checked) next.add(rowKey(e));
+                            else next.delete(rowKey(e));
+                          }
+                          setChecked(next);
+                        }}
+                      />
+                    </th>
+                    {sortHead("name", "Name")}
+                    {sortHead("state", "Status")}
+                    <th className={th}>Content</th>
+                    {sortHead("size", "Size")}
+                    {sortHead("mtime", "Modified (UTC)")}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map((e) => {
+                    const k = rowKey(e);
+                    const on = selected === e;
+                    const st = entryState(e);
+                    const s = STATE_STYLE[st];
+                    const dis = isDisguised(e);
+                    return (
+                      <tr
+                        key={k}
+                        onClick={() => setSelected(on ? null : e)}
+                        aria-selected={on}
+                        className="cursor-pointer border-t border-[var(--color-line-soft)] hover:bg-[var(--color-hover)]"
+                        style={{
+                          background: on ? "var(--color-sel)" : undefined,
+                          boxShadow: on ? "inset 3px 0 0 var(--color-accent)" : undefined,
+                        }}
+                      >
+                        <td className="px-4 py-2.5" onClick={(ev) => ev.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${e.name || e.path}`}
+                            className="h-4 w-4 accent-[var(--color-accent)]"
+                            checked={checked.has(k)}
+                            onChange={() => {
+                              const next = new Set(checked);
+                              if (next.has(k)) next.delete(k);
+                              else next.add(k);
+                              setChecked(next);
+                            }}
+                          />
+                        </td>
+                        <td className="max-w-[300px] px-2 py-2.5">
+                          <button
+                            type="button"
+                            className="block w-full cursor-pointer truncate border-0 bg-transparent p-0 text-left font-medium text-[var(--color-ink)]"
+                            title={e.path}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              setSelected(on ? null : e);
+                            }}
+                          >
+                            {e.kind === "directory" && (
+                              <Icon name="folder" size={13} className="mr-1.5 inline align-[-2px] text-[var(--color-muted)]" />
+                            )}
+                            {e.name || e.path || "(record)"}
+                          </button>
+                          {(search || filter !== "All") && (
+                            <span className="mono block truncate text-[11.5px] text-[var(--color-muted)]">{e.path}</span>
+                          )}
+                        </td>
+                        <td className="px-2 py-2.5">
+                          {e.error ? (
+                            <Pill color="var(--color-mismatch)" bg="var(--color-mismatch-bg)">Error</Pill>
+                          ) : (
+                            <Pill color={s.color} bg={s.bg}>{st}</Pill>
+                          )}
+                          {isStomped(e) && (
+                            <span className="ml-1.5 text-[11.5px] font-semibold text-[var(--color-orphan)]" title={e.meta.timestomp_suspect}>
+                              times altered
+                            </span>
+                          )}
+                        </td>
+                        <td
+                          className="max-w-[170px] truncate px-2 py-2.5"
+                          title={e.magic.detected}
+                          style={{ color: dis ? "var(--color-mismatch)" : "var(--color-ink-2)", fontWeight: dis ? 600 : 400 }}
+                        >
+                          {e.magic.present ? (e.magic.detected || "Unrecognised") + (dis ? " · disguised" : "") : e.kind === "file" ? "-" : ""}
+                        </td>
+                        <td className="mono px-2 py-2.5 text-[12.5px] text-[var(--color-muted)]">
+                          {e.kind === "directory" ? "" : fmtBytes(e.size)}
+                        </td>
+                        <td className="mono px-2 py-2.5 pr-4 text-[12.5px] whitespace-nowrap text-[var(--color-muted)]">
+                          {fmtTs(e.timestamps.modified.unix_nanos, e.timestamps.modified.has_value)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          )}
+            {filtered.length > shown && (
+              <div className="border-t border-[var(--color-line-soft)] p-3 text-center">
+                <Button size="sm" onClick={() => setShown((s) => s + PAGE * 2)}>
+                  Show more ({fmtCount(filtered.length - shown)} remaining)
+                </Button>
+              </div>
+            )}
+            {!walk.running && entries.length === 0 && !walk.err && (
+              <Empty icon="folder-open" title="No entries yet" hint="The walk has not produced any entries for this volume." />
+            )}
+            {walk.running && entries.length === 0 && (
+              <div className="flex items-center justify-center gap-2 p-10 text-[var(--color-muted)]">
+                <Spinner /> Reading the filesystem…
+              </div>
+            )}
+            {entries.length > 0 && filtered.length === 0 && (
+              <Empty
+                icon="search"
+                title="Nothing matches"
+                hint="No entries match the current filter, kind and folder."
+                action={
+                  <Button size="sm" onClick={() => { setFilter("All"); setKind("all"); setSearch(""); setDir(""); }}>
+                    Reset filters
+                  </Button>
+                }
+              />
+            )}
+          </section>
         </div>
       </div>
+
+      {selected && (
+        <div className="w-full px-7 pb-6 xl:sticky xl:top-[81px] xl:mt-6 xl:mr-6 xl:w-auto xl:max-w-[400px] xl:flex-[1_1_340px] xl:px-0">
+          <DetailPanel entry={selected} onClose={() => setSelected(null)} />
+        </div>
+      )}
     </div>
   );
 }
 
-export default function BrowsePage() {
+export default function FilesPage() {
   return (
     <Suspense>
-      <div className="flex min-h-0 flex-1 flex-col">
-        <BrowseInner />
-      </div>
+      <FilesInner />
     </Suspense>
   );
 }

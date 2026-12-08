@@ -45,7 +45,7 @@ fn error_display_and_source() {
         assert_eq!(e.to_string(), want);
         assert!(std::error::Error::source(&e).is_none());
     }
-    let io = Error::from(std::io::Error::new(std::io::ErrorKind::Other, "boom"));
+    let io = Error::from(std::io::Error::other("boom"));
     assert!(io.to_string().contains("boom"));
     assert!(std::error::Error::source(&io).is_some());
 }
@@ -64,7 +64,7 @@ fn read_to_end_bounded_limits() {
     struct Fail;
     impl std::io::Read for Fail {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::new(std::io::ErrorKind::Other, "x"))
+            Err(std::io::Error::other("x"))
         }
     }
     assert!(matches!(
@@ -130,13 +130,15 @@ fn cursor_reads_and_errors() {
     let buf = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
     let mut c = Cursor::new(&buf);
     assert_eq!(c.u8().unwrap(), 1);
-    assert_eq!(c.u16().unwrap(), 0x0403);
-    assert_eq!(c.u8().unwrap(), 5);
+    // u16 is little-endian over bytes 02 03.
+    assert_eq!(c.u16().unwrap(), 0x0302);
+    assert_eq!(c.u8().unwrap(), 4);
     let mut c = Cursor::at(&buf, 4);
     assert_eq!(c.u32().unwrap(), 0x08070605);
     let mut c = Cursor::new(&buf);
     assert_eq!(c.be_u32().unwrap(), 0x01020304);
-    assert_eq!(c.be_u64().unwrap(), 0x0102030405060708);
+    assert_eq!(c.be_u32().unwrap(), 0x05060708);
+    assert_eq!(Cursor::new(&buf).be_u64().unwrap(), 0x0102030405060708);
     // Truncation errors.
     let mut c = Cursor::at(&buf, 8);
     assert!(matches!(c.u8(), Err(Error::Truncated { .. })));
@@ -444,8 +446,9 @@ fn hive_subkey_list_variants() {
     let img = h.build(root);
     let keys = reg::Hive::parse(&img).expect("parse").all_keys();
     let names: Vec<&str> = keys.iter().map(|k| k.name.as_str()).collect();
-    assert_eq!(keys.len(), 4);
-    for n in ["R", "P1", "P2", "L2"] {
+    // R, P1, P2 plus both leaves: L1 (via lh) and L2 (via ri -> li).
+    assert_eq!(keys.len(), 5);
+    for n in ["R", "P1", "P2", "L1", "L2"] {
         assert!(names.contains(&n), "missing {n}");
     }
     // L1 reachable via lh under P1.
@@ -456,9 +459,10 @@ fn hive_subkey_list_variants() {
 #[test]
 fn hive_big_data_db() {
     let mut h = HiveBuilder::new();
-    // Two segments of ~0x3000 each → 0x5000 > BIG_DATA_THRESHOLD.
-    let s1 = h.data(&vec![0xAA; 0x3000]);
-    let s2 = h.data(&vec![0xBB; 0x2008]);
+    // Registry big-data layout: every segment but the last holds exactly
+    // 16344 (0x3FD8) bytes; total 0x5008 > BIG_DATA_THRESHOLD.
+    let s1 = h.data(&vec![0xAA; 0x3FD8]);
+    let s2 = h.data(&vec![0xBB; 0x5008 - 0x3FD8]);
     let list = h.val_list(&[s1, s2]);
     let db = h.db(list, 2);
     let v = h.vk("Big", 3, db, 0x5008);
@@ -470,7 +474,8 @@ fn hive_big_data_db() {
     assert!(v.big_data);
     assert_eq!(v.data.len(), 0x5008);
     assert_eq!(v.data[0], 0xAA);
-    assert_eq!(v.data[0x3000], 0xBB);
+    assert_eq!(v.data[0x3FD7], 0xAA);
+    assert_eq!(v.data[0x3FD8], 0xBB);
     assert!(v.data_offset.is_some());
 }
 
@@ -709,9 +714,9 @@ fn irec_edge_cases() {
         recycle::RecycledItem::parse(&v1[..24]),
         Err(Error::Truncated { .. })
     ));
-    // v2 header without name_len → Truncated.
+    // v2 header without a complete name_len field → Truncated.
     assert!(matches!(
-        recycle::RecycledItem::parse(&v1[..27]),
+        recycle::RecycledItem::parse(&irec_v2("C:\\x")[..27]),
         Err(Error::Truncated { .. })
     ));
     // detect: short, wrong version, v2 too short.
@@ -740,12 +745,12 @@ fn plist_from_reader_and_more_scalars() {
         &[0x23, 0x3F, 0xF0, 0, 0, 0, 0, 0, 0],       // real f64 = 1.0
         &[0x21, 0x12, 0x34],                         // real 2-byte → NaN warn
         &[0x10, 0x80],                               // int8 sign-extended → -128
-        &[0x71, 0xE9],                               // utf-8 string
+        &[0x72, 0xC3, 0xA9],                         // utf-8 string "é"
         &[0x81, 0x12, 0x34],                         // uid 0x1234
         &[0xC1, 1],                                  // set {obj1}
     ];
-    // obj0 = array referencing all the scalars (indices 1..=8 incl null)
-    let arr: &[u8] = &[0xA9, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+    // obj0 = array referencing all nine scalar objects (indices 1..=9)
+    let arr: &[u8] = &[0xA9, 1, 2, 3, 4, 5, 6, 7, 8, 9];
     let mut all: Vec<&[u8]> = vec![arr];
     all.extend_from_slice(&objs);
     let img = bplist(&all);
@@ -876,7 +881,7 @@ fn plist_budget_exhaustion() {
     // Root array with 2000 refs to a single int object → node budget
     // (2*8+64 = 80) exhausts, decode degrades to Null + warning.
     let mut arr = vec![0xAF, 0x11, 0x07, 0xD0]; // count 2000
-    arr.extend(std::iter::repeat(1u8).take(2000));
+    arr.extend(std::iter::repeat_n(1u8, 2000));
     let objs: Vec<&[u8]> = vec![&arr, &[0x10, 0x2A]];
     let bp = plist::Bplist::parse(&bplist(&objs)).expect("parse");
     assert!(bp
@@ -986,4 +991,62 @@ fn hostile_input_never_panics() {
             parse_all(&m);
         }
     }
+}
+
+#[test]
+fn guid_v1_rejects_non_rfc4122_variant() {
+    let mut g = droid_guid_v1([0x00, 0x0c, 0x29, 0x11, 0x22, 0x33]);
+    assert!(guid_v1_mac_time(&g).is_some()); // variant 10xx
+    g[8] = 0x3F; // variant 00xx (NCS)
+    assert!(guid_v1_mac_time(&g).is_none());
+    g[8] = 0xC0; // variant 110x (Microsoft)
+    assert!(guid_v1_mac_time(&g).is_none());
+    g[8] = 0xBF; // still 10xx
+    assert!(guid_v1_mac_time(&g).is_some());
+}
+
+#[test]
+fn utf16_str_stops_at_nul() {
+    let mut raw = Vec::new();
+    wstr16(&mut raw, "abc");
+    raw.extend_from_slice(&[0, 0]);
+    wstr16(&mut raw, "stale");
+    assert_eq!(utf16_str(&raw), "abc");
+    // Exact-length string without NUL still works; odd trailing byte ignored.
+    let mut exact = Vec::new();
+    wstr16(&mut exact, "abc");
+    assert_eq!(utf16_str(&exact), "abc");
+    exact.push(0x41);
+    assert_eq!(utf16_str(&exact), "abc");
+    assert_eq!(utf16_str(&[0, 0, 0x41, 0]), "");
+}
+
+#[test]
+fn prefetch_name_with_residue() {
+    let mut b = prefetch(17, 0xA0);
+    // "EVIL.EXE" then NUL then residue from a previous, longer name.
+    let off = prefetch::NAME_OFF + 2 * "EVIL.EXE".len() + 2;
+    for (i, u) in "LONGER.EXE".encode_utf16().enumerate() {
+        b[off + 2 * i] = u as u8;
+        b[off + 2 * i + 1] = (u >> 8) as u8;
+    }
+    let p = prefetch::Prefetch::parse(&b).expect("parse");
+    assert_eq!(p.executable_name.as_deref(), Some("EVIL.EXE"));
+}
+
+#[test]
+fn reg_sz_stops_at_nul() {
+    let mut h = HiveBuilder::new();
+    let mut sz = Vec::new();
+    wstr16(&mut sz, "abc");
+    sz.extend_from_slice(&[0, 0]);
+    wstr16(&mut sz, "stale");
+    sz.extend_from_slice(&[0, 0]);
+    let d = h.data(&sz);
+    let v = h.vk("S", 1, d, sz.len() as u32);
+    let vl = h.val_list(&[v]);
+    let root = h.nk("R", NIL, 0, vl, 1, 1);
+    let img = h.build(root);
+    let keys = reg::Hive::parse(&img).expect("parse").all_keys();
+    assert_eq!(keys[0].values[0].as_string().as_deref(), Some("abc"));
 }

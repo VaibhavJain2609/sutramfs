@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
       const { bytesRead } = await fh.read(buf, 0, len, offset);
       const headers: Record<string, string> = {
         "content-type": "application/octet-stream",
+        "x-content-type-options": "nosniff",
         "x-bytes-read": String(bytesRead),
         "cache-control": "no-store",
       };

@@ -28,6 +28,14 @@ const Ctx = createContext<MountsCtx>({
 
 const KEY = "sutramfs.mounts";
 
+function persist(next: MountInfo[]) {
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
 export function MountsProvider({ children }: { children: React.ReactNode }) {
   const [mounts, setMounts] = useState<MountInfo[]>([]);
 
@@ -40,28 +48,25 @@ export function MountsProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const persist = (next: MountInfo[]) => {
-    setMounts(next);
-    try {
-      sessionStorage.setItem(KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-  };
+  // Functional updates: several partitions can be mounted concurrently.
+  const add = useCallback((m: MountInfo) => {
+    setMounts((prev) => {
+      const next = [
+        ...prev.filter((x) => x.id !== m.id),
+        { ...m, label: m.label ?? `${m.fs_type} @ ${m.image.split("/").pop()}` },
+      ];
+      persist(next);
+      return next;
+    });
+  }, []);
 
-  const add = useCallback(
-    (m: MountInfo) =>
-      persist([
-        ...mounts.filter((x) => x.id !== m.id),
-        { ...m, label: m.label ?? `${m.fs_type} @ ${m.image}` },
-      ]),
-    [mounts],
-  );
-
-  const remove = useCallback(
-    (id: string) => persist(mounts.filter((x) => x.id !== id)),
-    [mounts],
-  );
+  const remove = useCallback((id: string) => {
+    setMounts((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      persist(next);
+      return next;
+    });
+  }, []);
 
   const get = useCallback((id: string) => mounts.find((x) => x.id === id), [mounts]);
 
@@ -74,4 +79,14 @@ export function MountsProvider({ children }: { children: React.ReactNode }) {
 
 export function useMounts() {
   return useContext(Ctx);
+}
+
+/** Seconds until the daemon evicts this mount handle. */
+export function ttlLeft(m: MountInfo): number {
+  return Math.max(0, m.expires_at_unix - Math.floor(Date.now() / 1000));
+}
+
+export function mountTitle(m: MountInfo): string {
+  const part = m.partition !== undefined ? `Partition ${m.partition}` : "Whole image";
+  return `${part} · ${m.fs_type.toUpperCase()}`;
 }

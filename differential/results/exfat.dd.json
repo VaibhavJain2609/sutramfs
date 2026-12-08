@@ -1,0 +1,3522 @@
+{
+ "image": "exfat.dd",
+ "path": "images/exfat.dd",
+ "config": {
+  "name": "exfat.dd",
+  "path": "images/exfat.dd",
+  "fs": "exfat",
+  "id_mode": "dirent",
+  "case_insensitive": true,
+  "tsk_fs": "exfat"
+ },
+ "generated_at": "2026-12-07T06:11:07Z",
+ "image_sha256": "d11783f510f75d664b47ddc69809130bd4bcab6404415b1ef0132d35f8cf6dce",
+ "image_bytes": 67108864,
+ "sutram_detect": {
+  "best": "exfat",
+  "rc": 0,
+  "stderr": ""
+ },
+ "sutram": {
+  "entries": 13,
+  "walk_errors": [],
+  "rc": 0,
+  "info": {
+   "rc": 0,
+   "stderr": "",
+   "type": "exFAT",
+   "label": "EXFATTEST",
+   "uuid": "6ABC-B021",
+   "block_size": "4096",
+   "blocks": "16352",
+   "free_blocks": "16338",
+   "meta.partition_offset_sectors": "0",
+   "meta.fat_offset_sectors": "128",
+   "meta.boot_checksum_ok": "true",
+   "meta.backup_boot_ok": "true",
+   "meta.media": "0x80",
+   "meta.upcase_cluster": "3",
+   "meta.upcase_length": "5836",
+   "meta.sectors_per_cluster": "8",
+   "meta.cluster_count": "16352",
+   "meta.upcase_checksum": "0xe619d30d",
+   "meta.num_fats": "1",
+   "meta.total_sectors": "131072",
+   "meta.bitmap_present": "true",
+   "meta.percent_in_use": "0",
+   "meta.oem": "EXFAT",
+   "meta.root_cluster": "5",
+   "meta.fs_revision": "1.00",
+   "meta.backup_checksum_ok": "true",
+   "meta.volume_flags": "0x0000",
+   "meta.bytes_per_sector": "512",
+   "meta.fat_length_sectors": "128",
+   "meta.cluster_heap_offset_sectors": "256"
+  },
+  "hash_notes": []
+ },
+ "references": {
+  "tsk": {
+   "tool": "tsk",
+   "errors": [],
+   "volume": {
+    "fs_type": "exFAT",
+    "labels": [
+     "EXFATTEST"
+    ],
+    "block_size": 4096,
+    "serial": "6abc-b021",
+    "rc": 0
+   },
+   "entries_total": 18,
+   "metrics": {
+    "ref_entries": 12,
+    "ref_virtual_excluded": 6,
+    "sutram_entries": 12,
+    "sutram_root_excluded": 1,
+    "matched": 12,
+    "matched_by_path": 12,
+    "matched_by_id": 0,
+    "only_ref": 0,
+    "only_sutram": 0,
+    "recall_vs_ref": 1.0,
+    "precision_vs_ref": 1.0,
+    "path_exact": 12,
+    "name_diffs": 0,
+    "type_mismatch": 0,
+    "size_mismatch_files": 0,
+    "size_mismatch_dirs": 0,
+    "alloc_mismatch": 0,
+    "id_or_addr_mismatch": 0,
+    "dirent_addr_calibration": {
+     "offset_slots": 4093,
+     "agreeing_pairs": 12,
+     "total_pairs": 12
+    },
+    "deleted": {
+     "ref_deleted": 2,
+     "sutram_deleted": 2,
+     "ref_deleted_found_by_sutram": 2,
+     "sutram_deleted_found_by_ref": 2,
+     "both_deleted": 2,
+     "sutram_recall_of_ref_deleted": 1.0,
+     "ref_recall_of_sutram_deleted": 1.0
+    },
+    "timestamps": {
+     "m": {
+      "compared": 4,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 4,
+      "one_side_unset": 8
+     },
+     "a": {
+      "compared": 12,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 12,
+      "one_side_unset": 0
+     },
+     "c": {
+      "compared": 0,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "b": {
+      "compared": 2,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 2,
+      "one_side_unset": 10
+     }
+    },
+    "content_allocated": {
+     "pairs": 8,
+     "compared": 8,
+     "equal": 8,
+     "mismatch": 0,
+     "not_comparable": 0
+    },
+    "content_deleted": {
+     "pairs": 2,
+     "compared": 2,
+     "equal": 2,
+     "mismatch": 0,
+     "not_comparable": 0
+    },
+    "diff_categories": {
+     "tsk_limitation": 18,
+     "sutram_bug_suspected": 18
+    },
+    "diff_kinds": {
+     "time": 36
+    }
+   },
+   "virtual_excluded": [
+    "/EXFATTEST (Volume Label Entry)",
+    "/$ALLOC_BITMAP",
+    "/$UPCASE_TABLE",
+    "/$MBR",
+    "/$FAT1",
+    "/$OrphanFiles"
+   ],
+   "diffs": [
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd",
+      "id": "390",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "meta": {
+       "mode": "d/dr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd",
+      "id": "143456",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143456,
+      "meta": {
+       "checksum_ok": "true",
+       "secondary_count": "2",
+       "name_hash": "0x8c66",
+       "no_fat_chain": "true",
+       "valid_data_length": "4096",
+       "modified_utc_offset": "-05:30",
+       "created_utc_offset": "-05:30",
+       "set_checksum": "0x0f72",
+       "accessed_utc_offset": "-05:30",
+       "hidden": "true",
+       "attributes": "0x0012",
+       "data_length": "4096"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036777194,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730954.0,
+     "sutram_value": 1790750754.94,
+     "delta_s": 19800,
+     "tolerance_s": 1,
+     "sutram_raw": {
+      "raw": 102521036824298,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": 1790750754940000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd",
+      "id": "390",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "meta": {
+       "mode": "d/dr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd",
+      "id": "143456",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143456,
+      "meta": {
+       "checksum_ok": "true",
+       "secondary_count": "2",
+       "name_hash": "0x8c66",
+       "no_fat_chain": "true",
+       "valid_data_length": "4096",
+       "modified_utc_offset": "-05:30",
+       "created_utc_offset": "-05:30",
+       "set_checksum": "0x0f72",
+       "accessed_utc_offset": "-05:30",
+       "hidden": "true",
+       "attributes": "0x0012",
+       "data_length": "4096"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036777194,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730952.0,
+     "sutram_value": 1790750752.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036734698,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750752000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd",
+      "id": "390",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "meta": {
+       "mode": "d/dr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd",
+      "id": "143456",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143456,
+      "meta": {
+       "checksum_ok": "true",
+       "secondary_count": "2",
+       "name_hash": "0x8c66",
+       "no_fat_chain": "true",
+       "valid_data_length": "4096",
+       "modified_utc_offset": "-05:30",
+       "created_utc_offset": "-05:30",
+       "set_checksum": "0x0f72",
+       "accessed_utc_offset": "-05:30",
+       "hidden": "true",
+       "attributes": "0x0012",
+       "data_length": "4096"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036777194,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036777194,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd/fseventsd-uuid",
+      "id": "515",
+      "type": "file",
+      "size": 36,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730954.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "79e0d8e4cfb9404237c90622d5a0316cefc2d5edcb0ce82e397a5235abbbff71",
+      "hash_bytes": 36,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd/fseventsd-uuid",
+      "id": "147456",
+      "type": "file",
+      "size": 36,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750754.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 147456,
+      "sha256": "79e0d8e4cfb9404237c90622d5a0316cefc2d5edcb0ce82e397a5235abbbff71",
+      "hash_bytes": 36,
+      "meta": {
+       "name_hash": "0xa0e1",
+       "no_fat_chain": "true",
+       "slack_len": "4060",
+       "created_utc_offset": "-05:30",
+       "data_length": "36",
+       "set_checksum": "0xd1ce",
+       "accessed_utc_offset": "-05:30",
+       "archive": "true",
+       "valid_data_length": "36",
+       "attributes": "0x0020",
+       "checksum_ok": "true",
+       "slack_offset": "0x25024",
+       "modified_utc_offset": "-05:30",
+       "secondary_count": "2"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036800234,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750754000000000
+       },
+       "b": {
+        "raw": 102521036777706,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730954.0,
+     "sutram_value": 1790750754.94,
+     "delta_s": 19800,
+     "tolerance_s": 1,
+     "sutram_raw": {
+      "raw": 102521036824298,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": 1790750754940000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd/fseventsd-uuid",
+      "id": "515",
+      "type": "file",
+      "size": 36,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730954.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "79e0d8e4cfb9404237c90622d5a0316cefc2d5edcb0ce82e397a5235abbbff71",
+      "hash_bytes": 36,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd/fseventsd-uuid",
+      "id": "147456",
+      "type": "file",
+      "size": 36,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750754.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 147456,
+      "sha256": "79e0d8e4cfb9404237c90622d5a0316cefc2d5edcb0ce82e397a5235abbbff71",
+      "hash_bytes": 36,
+      "meta": {
+       "name_hash": "0xa0e1",
+       "no_fat_chain": "true",
+       "slack_len": "4060",
+       "created_utc_offset": "-05:30",
+       "data_length": "36",
+       "set_checksum": "0xd1ce",
+       "accessed_utc_offset": "-05:30",
+       "archive": "true",
+       "valid_data_length": "36",
+       "attributes": "0x0020",
+       "checksum_ok": "true",
+       "slack_offset": "0x25024",
+       "modified_utc_offset": "-05:30",
+       "secondary_count": "2"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036800234,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750754000000000
+       },
+       "b": {
+        "raw": 102521036777706,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730954.0,
+     "sutram_value": 1790750754.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036800234,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750754000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd/fseventsd-uuid",
+      "id": "515",
+      "type": "file",
+      "size": 36,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730954.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "79e0d8e4cfb9404237c90622d5a0316cefc2d5edcb0ce82e397a5235abbbff71",
+      "hash_bytes": 36,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd/fseventsd-uuid",
+      "id": "147456",
+      "type": "file",
+      "size": 36,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750754.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 147456,
+      "sha256": "79e0d8e4cfb9404237c90622d5a0316cefc2d5edcb0ce82e397a5235abbbff71",
+      "hash_bytes": 36,
+      "meta": {
+       "name_hash": "0xa0e1",
+       "no_fat_chain": "true",
+       "slack_len": "4060",
+       "created_utc_offset": "-05:30",
+       "data_length": "36",
+       "set_checksum": "0xd1ce",
+       "accessed_utc_offset": "-05:30",
+       "archive": "true",
+       "valid_data_length": "36",
+       "attributes": "0x0020",
+       "checksum_ok": "true",
+       "slack_offset": "0x25024",
+       "modified_utc_offset": "-05:30",
+       "secondary_count": "2"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036800234,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750754000000000
+       },
+       "b": {
+        "raw": 102521036777706,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036777706,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd/000000000030280c",
+      "id": "518",
+      "type": "file",
+      "size": 185,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730954.0,
+       "c": null,
+       "b": 1790730954.0
+      },
+      "sha256": "17ab658c658ddc9512d30336d32dd8e81214d0f92bddf0e6cfb2905d409c1405",
+      "hash_bytes": 185,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd/000000000030280c",
+      "id": "147552",
+      "type": "file",
+      "size": 185,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750754.0,
+       "c": null,
+       "b": 1790750754.9299998
+      },
+      "addr": 147552,
+      "sha256": "17ab658c658ddc9512d30336d32dd8e81214d0f92bddf0e6cfb2905d409c1405",
+      "hash_bytes": 185,
+      "meta": {
+       "checksum_ok": "true",
+       "archive": "true",
+       "modified_utc_offset": "-05:30",
+       "set_checksum": "0x20a9",
+       "name_hash": "0xc467",
+       "no_fat_chain": "true",
+       "secondary_count": "3",
+       "slack_len": "3911",
+       "slack_offset": "0x2e0b9",
+       "attributes": "0x0020",
+       "data_length": "185",
+       "valid_data_length": "185",
+       "accessed_utc_offset": "-05:30",
+       "created_utc_offset": "-05:30"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036800234,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750754000000000
+       },
+       "b": {
+        "raw": 102521036824042,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754930000000
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730954.0,
+     "sutram_value": 1790750754.94,
+     "delta_s": 19800,
+     "tolerance_s": 1,
+     "sutram_raw": {
+      "raw": 102521036824298,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": 1790750754940000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd/000000000030280c",
+      "id": "518",
+      "type": "file",
+      "size": 185,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730954.0,
+       "c": null,
+       "b": 1790730954.0
+      },
+      "sha256": "17ab658c658ddc9512d30336d32dd8e81214d0f92bddf0e6cfb2905d409c1405",
+      "hash_bytes": 185,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd/000000000030280c",
+      "id": "147552",
+      "type": "file",
+      "size": 185,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750754.0,
+       "c": null,
+       "b": 1790750754.9299998
+      },
+      "addr": 147552,
+      "sha256": "17ab658c658ddc9512d30336d32dd8e81214d0f92bddf0e6cfb2905d409c1405",
+      "hash_bytes": 185,
+      "meta": {
+       "checksum_ok": "true",
+       "archive": "true",
+       "modified_utc_offset": "-05:30",
+       "set_checksum": "0x20a9",
+       "name_hash": "0xc467",
+       "no_fat_chain": "true",
+       "secondary_count": "3",
+       "slack_len": "3911",
+       "slack_offset": "0x2e0b9",
+       "attributes": "0x0020",
+       "data_length": "185",
+       "valid_data_length": "185",
+       "accessed_utc_offset": "-05:30",
+       "created_utc_offset": "-05:30"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036800234,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750754000000000
+       },
+       "b": {
+        "raw": 102521036824042,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754930000000
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730954.0,
+     "sutram_value": 1790750754.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036800234,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750754000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd/000000000030280c",
+      "id": "518",
+      "type": "file",
+      "size": 185,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730954.0,
+       "c": null,
+       "b": 1790730954.0
+      },
+      "sha256": "17ab658c658ddc9512d30336d32dd8e81214d0f92bddf0e6cfb2905d409c1405",
+      "hash_bytes": 185,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd/000000000030280c",
+      "id": "147552",
+      "type": "file",
+      "size": 185,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750754.0,
+       "c": null,
+       "b": 1790750754.9299998
+      },
+      "addr": 147552,
+      "sha256": "17ab658c658ddc9512d30336d32dd8e81214d0f92bddf0e6cfb2905d409c1405",
+      "hash_bytes": 185,
+      "meta": {
+       "checksum_ok": "true",
+       "archive": "true",
+       "modified_utc_offset": "-05:30",
+       "set_checksum": "0x20a9",
+       "name_hash": "0xc467",
+       "no_fat_chain": "true",
+       "secondary_count": "3",
+       "slack_len": "3911",
+       "slack_offset": "0x2e0b9",
+       "attributes": "0x0020",
+       "data_length": "185",
+       "valid_data_length": "185",
+       "accessed_utc_offset": "-05:30",
+       "created_utc_offset": "-05:30"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036800234,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750754000000000
+       },
+       "b": {
+        "raw": 102521036824042,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754930000000
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730954.0,
+     "sutram_value": 1790750754.9299998,
+     "delta_s": 19800,
+     "tolerance_s": 1,
+     "sutram_raw": {
+      "raw": 102521036824042,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": 1790750754930000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd/000000000030280d",
+      "id": "522",
+      "type": "file",
+      "size": 71,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730954.0,
+       "c": null,
+       "b": 1790730954.0
+      },
+      "sha256": "f13509e8172867eb1bda815b8bc7e15030d8940c595e86e0335e211940c8314e",
+      "hash_bytes": 71,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd/000000000030280d",
+      "id": "147680",
+      "type": "file",
+      "size": 71,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750754.0,
+       "c": null,
+       "b": 1790750754.94
+      },
+      "addr": 147680,
+      "sha256": "f13509e8172867eb1bda815b8bc7e15030d8940c595e86e0335e211940c8314e",
+      "hash_bytes": 71,
+      "meta": {
+       "data_length": "71",
+       "accessed_utc_offset": "-05:30",
+       "secondary_count": "3",
+       "checksum_ok": "true",
+       "no_fat_chain": "true",
+       "slack_len": "4025",
+       "name_hash": "0x4468",
+       "valid_data_length": "71",
+       "slack_offset": "0x2f047",
+       "modified_utc_offset": "-05:30",
+       "archive": "true",
+       "set_checksum": "0x390f",
+       "attributes": "0x0020",
+       "created_utc_offset": "-05:30"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036800234,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750754000000000
+       },
+       "b": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730954.0,
+     "sutram_value": 1790750754.94,
+     "delta_s": 19800,
+     "tolerance_s": 1,
+     "sutram_raw": {
+      "raw": 102521036824298,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": 1790750754940000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd/000000000030280d",
+      "id": "522",
+      "type": "file",
+      "size": 71,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730954.0,
+       "c": null,
+       "b": 1790730954.0
+      },
+      "sha256": "f13509e8172867eb1bda815b8bc7e15030d8940c595e86e0335e211940c8314e",
+      "hash_bytes": 71,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd/000000000030280d",
+      "id": "147680",
+      "type": "file",
+      "size": 71,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750754.0,
+       "c": null,
+       "b": 1790750754.94
+      },
+      "addr": 147680,
+      "sha256": "f13509e8172867eb1bda815b8bc7e15030d8940c595e86e0335e211940c8314e",
+      "hash_bytes": 71,
+      "meta": {
+       "data_length": "71",
+       "accessed_utc_offset": "-05:30",
+       "secondary_count": "3",
+       "checksum_ok": "true",
+       "no_fat_chain": "true",
+       "slack_len": "4025",
+       "name_hash": "0x4468",
+       "valid_data_length": "71",
+       "slack_offset": "0x2f047",
+       "modified_utc_offset": "-05:30",
+       "archive": "true",
+       "set_checksum": "0x390f",
+       "attributes": "0x0020",
+       "created_utc_offset": "-05:30"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036800234,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750754000000000
+       },
+       "b": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730954.0,
+     "sutram_value": 1790750754.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036800234,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750754000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/.fseventsd/000000000030280d",
+      "id": "522",
+      "type": "file",
+      "size": 71,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730954.0,
+       "a": 1790730954.0,
+       "c": null,
+       "b": 1790730954.0
+      },
+      "sha256": "f13509e8172867eb1bda815b8bc7e15030d8940c595e86e0335e211940c8314e",
+      "hash_bytes": 71,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/.fseventsd/000000000030280d",
+      "id": "147680",
+      "type": "file",
+      "size": 71,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": 1790750754.94,
+       "a": 1790750754.0,
+       "c": null,
+       "b": 1790750754.94
+      },
+      "addr": 147680,
+      "sha256": "f13509e8172867eb1bda815b8bc7e15030d8940c595e86e0335e211940c8314e",
+      "hash_bytes": 71,
+      "meta": {
+       "data_length": "71",
+       "accessed_utc_offset": "-05:30",
+       "secondary_count": "3",
+       "checksum_ok": "true",
+       "no_fat_chain": "true",
+       "slack_len": "4025",
+       "name_hash": "0x4468",
+       "valid_data_length": "71",
+       "slack_offset": "0x2f047",
+       "modified_utc_offset": "-05:30",
+       "archive": "true",
+       "set_checksum": "0x390f",
+       "attributes": "0x0020",
+       "created_utc_offset": "-05:30"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       },
+       "a": {
+        "raw": 102521036800234,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750754000000000
+       },
+       "b": {
+        "raw": 102521036824298,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": 1790750754940000000
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730954.0,
+     "sutram_value": 1790750754.94,
+     "delta_s": 19800,
+     "tolerance_s": 1,
+     "sutram_raw": {
+      "raw": 102521036824298,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": 1790750754940000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/hello.txt",
+      "id": "393",
+      "type": "file",
+      "size": 12,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "8f6c6c887f16ffbd860eeb0116b33eddf0401772cbbdf570c2f21bd92d6f56da",
+      "hash_bytes": 12,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/hello.txt",
+      "id": "143552",
+      "type": "file",
+      "size": 12,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143552,
+      "sha256": "8f6c6c887f16ffbd860eeb0116b33eddf0401772cbbdf570c2f21bd92d6f56da",
+      "hash_bytes": 12,
+      "meta": {
+       "archive": "true",
+       "slack_len": "4084",
+       "data_length": "12",
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0x3046",
+       "created_utc_offset": "-05:30",
+       "valid_data_length": "12",
+       "set_checksum": "0x845d",
+       "accessed_utc_offset": "-05:30",
+       "slack_offset": "0x2700c",
+       "attributes": "0x0020",
+       "secondary_count": "2",
+       "checksum_ok": "true",
+       "no_fat_chain": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780010,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/hello.txt",
+      "id": "393",
+      "type": "file",
+      "size": 12,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "8f6c6c887f16ffbd860eeb0116b33eddf0401772cbbdf570c2f21bd92d6f56da",
+      "hash_bytes": 12,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/hello.txt",
+      "id": "143552",
+      "type": "file",
+      "size": 12,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143552,
+      "sha256": "8f6c6c887f16ffbd860eeb0116b33eddf0401772cbbdf570c2f21bd92d6f56da",
+      "hash_bytes": 12,
+      "meta": {
+       "archive": "true",
+       "slack_len": "4084",
+       "data_length": "12",
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0x3046",
+       "created_utc_offset": "-05:30",
+       "valid_data_length": "12",
+       "set_checksum": "0x845d",
+       "accessed_utc_offset": "-05:30",
+       "slack_offset": "0x2700c",
+       "attributes": "0x0020",
+       "secondary_count": "2",
+       "checksum_ok": "true",
+       "no_fat_chain": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730952.0,
+     "sutram_value": 1790750752.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036734698,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750752000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/hello.txt",
+      "id": "393",
+      "type": "file",
+      "size": 12,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "8f6c6c887f16ffbd860eeb0116b33eddf0401772cbbdf570c2f21bd92d6f56da",
+      "hash_bytes": 12,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/hello.txt",
+      "id": "143552",
+      "type": "file",
+      "size": 12,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143552,
+      "sha256": "8f6c6c887f16ffbd860eeb0116b33eddf0401772cbbdf570c2f21bd92d6f56da",
+      "hash_bytes": 12,
+      "meta": {
+       "archive": "true",
+       "slack_len": "4084",
+       "data_length": "12",
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0x3046",
+       "created_utc_offset": "-05:30",
+       "valid_data_length": "12",
+       "set_checksum": "0x845d",
+       "accessed_utc_offset": "-05:30",
+       "slack_offset": "0x2700c",
+       "attributes": "0x0020",
+       "secondary_count": "2",
+       "checksum_ok": "true",
+       "no_fat_chain": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780010,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/._hello.txt",
+      "id": "396",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/._hello.txt",
+      "id": "143648",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143648,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "hidden": "true",
+       "data_length": "4096",
+       "modified_utc_offset": "-05:30",
+       "checksum_ok": "true",
+       "created_utc_offset": "-05:30",
+       "accessed_utc_offset": "-05:30",
+       "valid_data_length": "4096",
+       "attributes": "0x0022",
+       "archive": "true",
+       "secondary_count": "2",
+       "name_hash": "0x8053",
+       "no_fat_chain": "true",
+       "set_checksum": "0x481f"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780010,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/._hello.txt",
+      "id": "396",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/._hello.txt",
+      "id": "143648",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143648,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "hidden": "true",
+       "data_length": "4096",
+       "modified_utc_offset": "-05:30",
+       "checksum_ok": "true",
+       "created_utc_offset": "-05:30",
+       "accessed_utc_offset": "-05:30",
+       "valid_data_length": "4096",
+       "attributes": "0x0022",
+       "archive": "true",
+       "secondary_count": "2",
+       "name_hash": "0x8053",
+       "no_fat_chain": "true",
+       "set_checksum": "0x481f"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730952.0,
+     "sutram_value": 1790750752.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036734698,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750752000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/._hello.txt",
+      "id": "396",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/._hello.txt",
+      "id": "143648",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143648,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "hidden": "true",
+       "data_length": "4096",
+       "modified_utc_offset": "-05:30",
+       "checksum_ok": "true",
+       "created_utc_offset": "-05:30",
+       "accessed_utc_offset": "-05:30",
+       "valid_data_length": "4096",
+       "attributes": "0x0022",
+       "archive": "true",
+       "secondary_count": "2",
+       "name_hash": "0x8053",
+       "no_fat_chain": "true",
+       "set_checksum": "0x481f"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780010,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780010,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/dir1",
+      "id": "399",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "meta": {
+       "mode": "d/drwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/dir1",
+      "id": "143744",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143744,
+      "meta": {
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0x9025",
+       "valid_data_length": "4096",
+       "created_utc_offset": "-05:30",
+       "no_fat_chain": "true",
+       "accessed_utc_offset": "-05:30",
+       "attributes": "0x0010",
+       "checksum_ok": "true",
+       "data_length": "4096",
+       "set_checksum": "0x36fa",
+       "secondary_count": "2"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780266,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/dir1",
+      "id": "399",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "meta": {
+       "mode": "d/drwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/dir1",
+      "id": "143744",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143744,
+      "meta": {
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0x9025",
+       "valid_data_length": "4096",
+       "created_utc_offset": "-05:30",
+       "no_fat_chain": "true",
+       "accessed_utc_offset": "-05:30",
+       "attributes": "0x0010",
+       "checksum_ok": "true",
+       "data_length": "4096",
+       "set_checksum": "0x36fa",
+       "secondary_count": "2"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730952.0,
+     "sutram_value": 1790750752.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036734698,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750752000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/dir1",
+      "id": "399",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "meta": {
+       "mode": "d/drwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/dir1",
+      "id": "143744",
+      "type": "dir",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143744,
+      "meta": {
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0x9025",
+       "valid_data_length": "4096",
+       "created_utc_offset": "-05:30",
+       "no_fat_chain": "true",
+       "accessed_utc_offset": "-05:30",
+       "attributes": "0x0010",
+       "checksum_ok": "true",
+       "data_length": "4096",
+       "set_checksum": "0x36fa",
+       "secondary_count": "2"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780266,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/dir1/file1.bin",
+      "id": "1027",
+      "type": "file",
+      "size": 5,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "6667b2d1aab6a00caa5aee5af8ad9f1465e567abf1c209d15727d57b3e8f6e5f",
+      "hash_bytes": 5,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/dir1/file1.bin",
+      "id": "163840",
+      "type": "file",
+      "size": 5,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 163840,
+      "sha256": "6667b2d1aab6a00caa5aee5af8ad9f1465e567abf1c209d15727d57b3e8f6e5f",
+      "hash_bytes": 5,
+      "meta": {
+       "data_length": "5",
+       "no_fat_chain": "true",
+       "created_utc_offset": "-05:30",
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0xb067",
+       "archive": "true",
+       "slack_len": "4091",
+       "checksum_ok": "true",
+       "set_checksum": "0x8fb4",
+       "accessed_utc_offset": "-05:30",
+       "attributes": "0x0020",
+       "slack_offset": "0x2b005",
+       "valid_data_length": "5",
+       "secondary_count": "2"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780522,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/dir1/file1.bin",
+      "id": "1027",
+      "type": "file",
+      "size": 5,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "6667b2d1aab6a00caa5aee5af8ad9f1465e567abf1c209d15727d57b3e8f6e5f",
+      "hash_bytes": 5,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/dir1/file1.bin",
+      "id": "163840",
+      "type": "file",
+      "size": 5,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 163840,
+      "sha256": "6667b2d1aab6a00caa5aee5af8ad9f1465e567abf1c209d15727d57b3e8f6e5f",
+      "hash_bytes": 5,
+      "meta": {
+       "data_length": "5",
+       "no_fat_chain": "true",
+       "created_utc_offset": "-05:30",
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0xb067",
+       "archive": "true",
+       "slack_len": "4091",
+       "checksum_ok": "true",
+       "set_checksum": "0x8fb4",
+       "accessed_utc_offset": "-05:30",
+       "attributes": "0x0020",
+       "slack_offset": "0x2b005",
+       "valid_data_length": "5",
+       "secondary_count": "2"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730952.0,
+     "sutram_value": 1790750752.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036734698,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750752000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/dir1/file1.bin",
+      "id": "1027",
+      "type": "file",
+      "size": 5,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "6667b2d1aab6a00caa5aee5af8ad9f1465e567abf1c209d15727d57b3e8f6e5f",
+      "hash_bytes": 5,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/dir1/file1.bin",
+      "id": "163840",
+      "type": "file",
+      "size": 5,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 163840,
+      "sha256": "6667b2d1aab6a00caa5aee5af8ad9f1465e567abf1c209d15727d57b3e8f6e5f",
+      "hash_bytes": 5,
+      "meta": {
+       "data_length": "5",
+       "no_fat_chain": "true",
+       "created_utc_offset": "-05:30",
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0xb067",
+       "archive": "true",
+       "slack_len": "4091",
+       "checksum_ok": "true",
+       "set_checksum": "0x8fb4",
+       "accessed_utc_offset": "-05:30",
+       "attributes": "0x0020",
+       "slack_offset": "0x2b005",
+       "valid_data_length": "5",
+       "secondary_count": "2"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780266,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/dir1/._file1.bin",
+      "id": "1030",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/dir1/._file1.bin",
+      "id": "163936",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 163936,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "created_utc_offset": "-05:30",
+       "no_fat_chain": "true",
+       "checksum_ok": "true",
+       "valid_data_length": "4096",
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0x0075",
+       "data_length": "4096",
+       "attributes": "0x0022",
+       "secondary_count": "2",
+       "accessed_utc_offset": "-05:30",
+       "hidden": "true",
+       "archive": "true",
+       "set_checksum": "0x4eaf"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780266,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/dir1/._file1.bin",
+      "id": "1030",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/dir1/._file1.bin",
+      "id": "163936",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 163936,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "created_utc_offset": "-05:30",
+       "no_fat_chain": "true",
+       "checksum_ok": "true",
+       "valid_data_length": "4096",
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0x0075",
+       "data_length": "4096",
+       "attributes": "0x0022",
+       "secondary_count": "2",
+       "accessed_utc_offset": "-05:30",
+       "hidden": "true",
+       "archive": "true",
+       "set_checksum": "0x4eaf"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730952.0,
+     "sutram_value": 1790750752.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036734698,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750752000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/dir1/._file1.bin",
+      "id": "1030",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/dir1/._file1.bin",
+      "id": "163936",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 163936,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "created_utc_offset": "-05:30",
+       "no_fat_chain": "true",
+       "checksum_ok": "true",
+       "valid_data_length": "4096",
+       "modified_utc_offset": "-05:30",
+       "name_hash": "0x0075",
+       "data_length": "4096",
+       "attributes": "0x0022",
+       "secondary_count": "2",
+       "accessed_utc_offset": "-05:30",
+       "hidden": "true",
+       "archive": "true",
+       "set_checksum": "0x4eaf"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780266,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/._dir1",
+      "id": "402",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/._dir1",
+      "id": "143840",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143840,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "name_hash": "0xc565",
+       "attributes": "0x0022",
+       "no_fat_chain": "true",
+       "created_utc_offset": "-05:30",
+       "hidden": "true",
+       "data_length": "4096",
+       "archive": "true",
+       "set_checksum": "0x64d4",
+       "secondary_count": "2",
+       "accessed_utc_offset": "-05:30",
+       "checksum_ok": "true",
+       "modified_utc_offset": "-05:30",
+       "valid_data_length": "4096"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780266,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/._dir1",
+      "id": "402",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/._dir1",
+      "id": "143840",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143840,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "name_hash": "0xc565",
+       "attributes": "0x0022",
+       "no_fat_chain": "true",
+       "created_utc_offset": "-05:30",
+       "hidden": "true",
+       "data_length": "4096",
+       "archive": "true",
+       "set_checksum": "0x64d4",
+       "secondary_count": "2",
+       "accessed_utc_offset": "-05:30",
+       "checksum_ok": "true",
+       "modified_utc_offset": "-05:30",
+       "valid_data_length": "4096"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730952.0,
+     "sutram_value": 1790750752.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036734698,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750752000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/._dir1",
+      "id": "402",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "allocated",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/._dir1",
+      "id": "143840",
+      "type": "file",
+      "size": 4096,
+      "allocated": true,
+      "status": "live",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143840,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "name_hash": "0xc565",
+       "attributes": "0x0022",
+       "no_fat_chain": "true",
+       "created_utc_offset": "-05:30",
+       "hidden": "true",
+       "data_length": "4096",
+       "archive": "true",
+       "set_checksum": "0x64d4",
+       "secondary_count": "2",
+       "accessed_utc_offset": "-05:30",
+       "checksum_ok": "true",
+       "modified_utc_offset": "-05:30",
+       "valid_data_length": "4096"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780266,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780266,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/kill.txt",
+      "id": "405",
+      "type": "file",
+      "size": 9,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1939f79a66d1eb20ed3c701a02620141204afa1d58329ff22561aba1f551b64a",
+      "hash_bytes": 9,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/kill.txt",
+      "id": "143936",
+      "type": "file",
+      "size": 9,
+      "allocated": false,
+      "status": "deleted:intact",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143936,
+      "sha256": "1939f79a66d1eb20ed3c701a02620141204afa1d58329ff22561aba1f551b64a",
+      "hash_bytes": 9,
+      "meta": {
+       "no_fat_chain": "true",
+       "secondary_count": "2",
+       "set_checksum": "0x3846",
+       "name_hash": "0x2e96",
+       "accessed_utc_offset": "-05:30",
+       "deleted_marker": "entry_type_inuse_cleared",
+       "valid_data_length": "9",
+       "archive": "true",
+       "checksum_ok": "true",
+       "attributes": "0x0020",
+       "created_utc_offset": "-05:30",
+       "data_length": "9",
+       "modified_utc_offset": "-05:30"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780522,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/kill.txt",
+      "id": "405",
+      "type": "file",
+      "size": 9,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1939f79a66d1eb20ed3c701a02620141204afa1d58329ff22561aba1f551b64a",
+      "hash_bytes": 9,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/kill.txt",
+      "id": "143936",
+      "type": "file",
+      "size": 9,
+      "allocated": false,
+      "status": "deleted:intact",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143936,
+      "sha256": "1939f79a66d1eb20ed3c701a02620141204afa1d58329ff22561aba1f551b64a",
+      "hash_bytes": 9,
+      "meta": {
+       "no_fat_chain": "true",
+       "secondary_count": "2",
+       "set_checksum": "0x3846",
+       "name_hash": "0x2e96",
+       "accessed_utc_offset": "-05:30",
+       "deleted_marker": "entry_type_inuse_cleared",
+       "valid_data_length": "9",
+       "archive": "true",
+       "checksum_ok": "true",
+       "attributes": "0x0020",
+       "created_utc_offset": "-05:30",
+       "data_length": "9",
+       "modified_utc_offset": "-05:30"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730952.0,
+     "sutram_value": 1790750752.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036734698,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750752000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/kill.txt",
+      "id": "405",
+      "type": "file",
+      "size": 9,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1939f79a66d1eb20ed3c701a02620141204afa1d58329ff22561aba1f551b64a",
+      "hash_bytes": 9,
+      "meta": {
+       "mode": "r/rrwxrwxrwx",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/kill.txt",
+      "id": "143936",
+      "type": "file",
+      "size": 9,
+      "allocated": false,
+      "status": "deleted:intact",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 143936,
+      "sha256": "1939f79a66d1eb20ed3c701a02620141204afa1d58329ff22561aba1f551b64a",
+      "hash_bytes": 9,
+      "meta": {
+       "no_fat_chain": "true",
+       "secondary_count": "2",
+       "set_checksum": "0x3846",
+       "name_hash": "0x2e96",
+       "accessed_utc_offset": "-05:30",
+       "deleted_marker": "entry_type_inuse_cleared",
+       "valid_data_length": "9",
+       "archive": "true",
+       "checksum_ok": "true",
+       "attributes": "0x0020",
+       "created_utc_offset": "-05:30",
+       "data_length": "9",
+       "modified_utc_offset": "-05:30"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780522,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/._kill.txt",
+      "id": "408",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/._kill.txt",
+      "id": "144032",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted:intact",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 144032,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "secondary_count": "2",
+       "checksum_ok": "true",
+       "modified_utc_offset": "-05:30",
+       "hidden": "true",
+       "attributes": "0x0022",
+       "set_checksum": "0xa39a",
+       "name_hash": "0x6ecb",
+       "data_length": "4096",
+       "valid_data_length": "4096",
+       "created_utc_offset": "-05:30",
+       "accessed_utc_offset": "-05:30",
+       "deleted_marker": "entry_type_inuse_cleared",
+       "no_fat_chain": "true",
+       "archive": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "m",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780522,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/._kill.txt",
+      "id": "408",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/._kill.txt",
+      "id": "144032",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted:intact",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 144032,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "secondary_count": "2",
+       "checksum_ok": "true",
+       "modified_utc_offset": "-05:30",
+       "hidden": "true",
+       "attributes": "0x0022",
+       "set_checksum": "0xa39a",
+       "name_hash": "0x6ecb",
+       "data_length": "4096",
+       "valid_data_length": "4096",
+       "created_utc_offset": "-05:30",
+       "accessed_utc_offset": "-05:30",
+       "deleted_marker": "entry_type_inuse_cleared",
+       "no_fat_chain": "true",
+       "archive": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "a",
+     "ref_value": 1790730952.0,
+     "sutram_value": 1790750752.0,
+     "delta_s": 19800,
+     "tolerance_s": 2,
+     "sutram_raw": {
+      "raw": 102521036734698,
+      "enc": "exfat-datetime",
+      "gran_s": 2.0,
+      "value_ns": 1790750752000000000
+     },
+     "category": "tsk_limitation",
+     "rule": "EXFAT_UTC_OFFSET_IGNORED_BY_TSK",
+     "explanation": "exFAT stores local time + a UTC-offset byte (OffsetValid bit set). sutram applies the offset to produce a true UTC instant; TSK 4.x ignores it and prints local time as-is. Delta equals the stored offset."
+    },
+    {
+     "kind": "time",
+     "ref": {
+      "path": "/._kill.txt",
+      "id": "408",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted",
+      "times": {
+       "m": 1790730953.0,
+       "a": 1790730952.0,
+       "c": null,
+       "b": 1790730953.0
+      },
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "mode": "r/rr-xr-xr-x",
+       "uid": "0",
+       "gid": "0"
+      }
+     },
+     "sutram": {
+      "path": "/._kill.txt",
+      "id": "144032",
+      "type": "file",
+      "size": 4096,
+      "allocated": false,
+      "status": "deleted:intact",
+      "times": {
+       "m": null,
+       "a": 1790750752.0,
+       "c": null,
+       "b": null
+      },
+      "addr": 144032,
+      "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
+      "hash_bytes": 4096,
+      "meta": {
+       "secondary_count": "2",
+       "checksum_ok": "true",
+       "modified_utc_offset": "-05:30",
+       "hidden": "true",
+       "attributes": "0x0022",
+       "set_checksum": "0xa39a",
+       "name_hash": "0x6ecb",
+       "data_length": "4096",
+       "valid_data_length": "4096",
+       "created_utc_offset": "-05:30",
+       "accessed_utc_offset": "-05:30",
+       "deleted_marker": "entry_type_inuse_cleared",
+       "no_fat_chain": "true",
+       "archive": "true"
+      },
+      "time_raw": {
+       "m": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       },
+       "a": {
+        "raw": 102521036734698,
+        "enc": "exfat-datetime",
+        "gran_s": 2.0,
+        "value_ns": 1790750752000000000
+       },
+       "b": {
+        "raw": 102521036780522,
+        "enc": "exfat-datetime",
+        "gran_s": 0.01,
+        "value_ns": null
+       }
+      }
+     },
+     "via": "path",
+     "field": "b",
+     "ref_value": 1790730953.0,
+     "sutram_value": null,
+     "delta_s": null,
+     "missing": "sutram",
+     "sutram_raw": {
+      "raw": 102521036780522,
+      "enc": "exfat-datetime",
+      "gran_s": 0.01,
+      "value_ns": null
+     },
+     "category": "sutram_bug_suspected",
+     "rule": "TS_DECODE_NULL",
+     "explanation": "the on-disk timestamp field is non-zero (raw value present) but sutram decoded value=null."
+    }
+   ],
+   "pairs": [
+    {
+     "via": "path",
+     "ref": "/.fseventsd",
+     "ref_id": "390",
+     "sutram": "/.fseventsd",
+     "sutram_id": "143456"
+    },
+    {
+     "via": "path",
+     "ref": "/.fseventsd/fseventsd-uuid",
+     "ref_id": "515",
+     "sutram": "/.fseventsd/fseventsd-uuid",
+     "sutram_id": "147456"
+    },
+    {
+     "via": "path",
+     "ref": "/.fseventsd/000000000030280c",
+     "ref_id": "518",
+     "sutram": "/.fseventsd/000000000030280c",
+     "sutram_id": "147552"
+    },
+    {
+     "via": "path",
+     "ref": "/.fseventsd/000000000030280d",
+     "ref_id": "522",
+     "sutram": "/.fseventsd/000000000030280d",
+     "sutram_id": "147680"
+    },
+    {
+     "via": "path",
+     "ref": "/hello.txt",
+     "ref_id": "393",
+     "sutram": "/hello.txt",
+     "sutram_id": "143552"
+    },
+    {
+     "via": "path",
+     "ref": "/._hello.txt",
+     "ref_id": "396",
+     "sutram": "/._hello.txt",
+     "sutram_id": "143648"
+    },
+    {
+     "via": "path",
+     "ref": "/dir1",
+     "ref_id": "399",
+     "sutram": "/dir1",
+     "sutram_id": "143744"
+    },
+    {
+     "via": "path",
+     "ref": "/dir1/file1.bin",
+     "ref_id": "1027",
+     "sutram": "/dir1/file1.bin",
+     "sutram_id": "163840"
+    },
+    {
+     "via": "path",
+     "ref": "/dir1/._file1.bin",
+     "ref_id": "1030",
+     "sutram": "/dir1/._file1.bin",
+     "sutram_id": "163936"
+    },
+    {
+     "via": "path",
+     "ref": "/._dir1",
+     "ref_id": "402",
+     "sutram": "/._dir1",
+     "sutram_id": "143840"
+    },
+    {
+     "via": "path",
+     "ref": "/kill.txt",
+     "ref_id": "405",
+     "sutram": "/kill.txt",
+     "sutram_id": "143936"
+    },
+    {
+     "via": "path",
+     "ref": "/._kill.txt",
+     "ref_id": "408",
+     "sutram": "/._kill.txt",
+     "sutram_id": "144032"
+    }
+   ]
+  }
+ },
+ "tool_versions": {
+  "sutram": "sutramfs @ a3fc6159+dirty",
+  "tsk": "The Sleuth Kit ver 4.15.0",
+  "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
+  "hashwalk": "built"
+ }
+}

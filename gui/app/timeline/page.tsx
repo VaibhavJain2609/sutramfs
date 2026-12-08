@@ -1,263 +1,341 @@
 "use client";
 
-import { Suspense, useMemo, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { streamNdjson } from "@/lib/api";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { streamJournal } from "@/lib/api";
 import { useMounts } from "@/lib/mounts";
-import { useActivity } from "@/lib/activity";
-import { fmtTs } from "@/lib/format";
-import { Button, Empty, Err, input, Panel, select, Spinner } from "@/components/ui";
-import { Icon } from "@/lib/icons";
+import { useWalk, useWorkspace } from "@/lib/workspace";
+import { csvCell, saveBlob } from "@/lib/download";
+import { errMsg, fmtCount, fmtDay, fmtShortDay, fmtTime, fmtTs, isAbort } from "@/lib/format";
+import { hasSiFn, isDisguised, isGone, isStomped } from "@/lib/findings";
+import type { FsEntry } from "@/lib/types";
+import {
+  Button, Card, Check, Empty, Err, inputCls, LinkButton, PageHeader, ProgressBar, Spinner, Tag,
+} from "@/components/ui";
 import MountPicker from "@/components/mount-picker";
+import { WalkNotice } from "@/components/walk-notice";
 
-interface Event {
+type K = "M" | "A" | "C" | "B" | "D";
+const KINDS: { k: K; label: string; field: keyof FsEntry["timestamps"] }[] = [
+  { k: "M", label: "Modified", field: "modified" },
+  { k: "A", label: "Accessed", field: "accessed" },
+  { k: "C", label: "Changed", field: "changed" },
+  { k: "B", label: "Born", field: "created" },
+  { k: "D", label: "Deleted", field: "deleted" },
+];
+const DAY = 86_400e9;
+const HOUR = 3_600e9;
+const PAGE = 600;
+
+interface Ev {
   nanos: number;
-  type: string;
+  k: K;
+  what: string;
   path: string;
-  status: string;
+  src: string;
+  deleted: boolean;
+  flag: string;
+  journal: boolean;
 }
 
-const TYPES = ["created", "modified", "accessed", "changed", "deleted"] as const;
-const TYPE_COLOR: Record<string, string> = {
-  created: "var(--color-live)",
-  modified: "var(--color-accent)",
-  accessed: "var(--color-dim)",
-  changed: "var(--color-accent2)",
-  deleted: "var(--color-deleted)",
-};
+function journalSource(e: FsEntry): string {
+  if (e.path.startsWith("/$USN_JRNL/")) return "$UsnJrnl";
+  if (e.path.startsWith("/$LOGFILE/")) return "$LogFile";
+  return e.meta.journal ? `${e.meta.journal} journal` : "journal";
+}
 
-const PAGE = 1000;
+function journalWhat(e: FsEntry): string {
+  if (e.meta.usn_reason_names) return e.meta.usn_reason_names.split(",").map((r) => r.replace(/_/g, " ").toLowerCase()).join(", ");
+  if (e.meta.op) return e.meta.op;
+  return "Journal record";
+}
 
 function TimelineInner() {
-  const params = useSearchParams();
   const router = useRouter();
   const { mounts } = useMounts();
-  const { setStatus } = useActivity();
-  const [mount, setMount] = useState(params.get("m") ?? "");
-  const [events, setEvents] = useState<Event[]>([]);
-  const [running, setRunning] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [enabled, setEnabled] = useState<Set<string>>(new Set(TYPES));
-  const [textFilter, setTextFilter] = useState("");
-  const [range, setRange] = useState<[number, number] | null>(null);
+  const { volume, setVolume, ensureWalk } = useWorkspace();
+  const mount = mounts.find((m) => m.id === volume);
+  const walk = useWalk(volume);
+
+  const [on, setOn] = useState<Record<K, boolean>>({ M: true, A: false, C: true, B: true, D: true });
+  const [delOnly, setDelOnly] = useState(false);
+  const [text, setText] = useState("");
+  const [day, setDay] = useState<number | null>(null);
   const [shown, setShown] = useState(PAGE);
-  const abortRef = useRef<AbortController | null>(null);
+  const [withJournal, setWithJournal] = useState(false);
+  const [journal, setJournal] = useState<FsEntry[]>([]);
+  const [jState, setJState] = useState<{ running: boolean; err: string | null }>({ running: false, err: null });
+  const jAbort = useRef<AbortController | null>(null);
 
-  const run = async () => {
-    if (!mount) return;
-    abortRef.current?.abort();
+  useEffect(() => {
+    if (volume) ensureWalk(volume);
+  }, [volume, ensureWalk]);
+
+  useEffect(() => {
+    jAbort.current?.abort();
+    setJournal([]);
+    setJState({ running: false, err: null });
+    setDay(null);
+    if (!withJournal || !volume) return;
     const ac = new AbortController();
-    abortRef.current = ac;
-    setEvents([]);
-    setErr(null);
-    setRange(null);
-    setShown(PAGE);
-    setRunning(true);
-    try {
-      let n = 0;
-      await streamNdjson(`/api/walk?handle=${encodeURIComponent(mount)}`, {
-        signal: ac.signal,
-        onEntry: (e) => {
-          const evs: Event[] = [];
-          for (const t of TYPES) {
-            const ts = e.timestamps[t];
-            if (ts?.has_value && ts.unix_nanos > 0)
-              evs.push({ nanos: ts.unix_nanos, type: t, path: e.path, status: e.status });
-          }
-          n++;
-          if (n % 25 === 0) setStatus(`scanning… ${n.toLocaleString()} entries`);
-          if (evs.length) setEvents((prev) => [...prev, ...evs]);
-        },
-        onError: setErr,
-      });
-    } catch (e: any) {
-      if (e.name !== "AbortError") setErr(e.message);
-    } finally {
-      setRunning(false);
-      setStatus("");
+    jAbort.current = ac;
+    const buf: FsEntry[] = [];
+    setJState({ running: true, err: null });
+    streamJournal(volume, {
+      signal: ac.signal,
+      onEntry: (e) => buf.push(e),
+      onError: (m) => setJState((s) => ({ ...s, err: m })),
+    })
+      .then(() => setJournal(buf))
+      .catch((e) => {
+        if (!isAbort(e)) setJState((s) => ({ ...s, err: errMsg(e) }));
+      })
+      .finally(() => !ac.signal.aborted && setJState((s) => ({ ...s, running: false })));
+    return () => ac.abort();
+  }, [withJournal, volume]);
+
+  const events = useMemo(() => {
+    const out: Ev[] = [];
+    for (const e of walk.entries) {
+      const src = hasSiFn(e) ? "$SI" : (mount?.fs_type ?? "").toUpperCase() || "metadata";
+      const flag = isStomped(e) ? "$SI earlier than $FN" : isDisguised(e) ? "Disguised" : "";
+      for (const { k, label, field } of KINDS) {
+        const t = e.timestamps[field];
+        if (t?.has_value && Number.isFinite(t.unix_nanos))
+          out.push({ nanos: t.unix_nanos, k, what: label, path: e.path, src, deleted: isGone(e), flag, journal: false });
+      }
     }
-  };
+    for (const e of journal) {
+      const t = e.timestamps.changed.has_value ? e.timestamps.changed : e.timestamps.modified;
+      if (!t.has_value || !Number.isFinite(t.unix_nanos)) continue;
+      const parent = e.meta.parent_name ? `${e.meta.parent_name}/` : "";
+      const name = e.meta.target_file_name || e.meta.target_name || e.name;
+      const deleted = /delete/i.test(e.meta.usn_reason_names ?? "");
+      out.push({ nanos: t.unix_nanos, k: deleted ? "D" : "C", what: journalWhat(e), path: parent + name, src: journalSource(e), deleted, flag: "", journal: true });
+    }
+    return out.sort((a, b) => b.nanos - a.nanos);
+  }, [walk.entries, journal, mount?.fs_type]);
 
-  const filtered = useMemo(() => {
-    const f = textFilter.toLowerCase();
-    return events
-      .filter(
-        (e) =>
-          enabled.has(e.type) &&
-          (!f || e.path.toLowerCase().includes(f)) &&
-          (!range || (e.nanos >= range[0] && e.nanos < range[1])),
-      )
-      .sort((a, b) => a.nanos - b.nanos);
-  }, [events, enabled, textFilter, range]);
+  const base = useMemo(() => {
+    const f = text.toLowerCase();
+    return events.filter((e) => on[e.k] && (!delOnly || e.deleted) && (!f || e.path.toLowerCase().includes(f)));
+  }, [events, on, delOnly, text]);
 
-  const buckets = useMemo(() => {
-    if (!events.length) return [];
-    const sorted = [...events].sort((a, b) => a.nanos - b.nanos);
-    const min = sorted[0].nanos;
-    const max = sorted[sorted.length - 1].nanos;
-    const span = Math.max(max - min, 1);
-    const N = Math.min(120, Math.max(20, Math.floor(Math.sqrt(events.length))));
-    const size = Math.ceil(span / N);
-    const counts = new Array(N).fill(0);
-    for (const e of sorted) counts[Math.min(N - 1, Math.floor((e.nanos - min) / size))]++;
-    const peak = Math.max(...counts, 1);
-    return counts.map((c, i) => ({
-      count: c,
-      start: min + i * size,
-      end: min + (i + 1) * size,
-      pct: (c / peak) * 100,
-    }));
-  }, [events]);
+  // Bucket per day, or per hour when everything happened within two days.
+  const step = useMemo(() => {
+    if (!base.length) return DAY;
+    let lo = Infinity, hi = 0;
+    for (const e of base) {
+      if (e.nanos < lo) lo = e.nanos;
+      if (e.nanos > hi) hi = e.nanos;
+    }
+    return hi - lo <= 2 * DAY ? HOUR : DAY;
+  }, [base]);
+
+  const filtered = useMemo(
+    () => (day === null ? base : base.filter((e) => e.nanos >= day && e.nanos < day + step)),
+    [base, day, step],
+  );
+
+  // Event counts per bucket (capped at the last 120 buckets with data).
+  const days = useMemo(() => {
+    if (!base.length) return [];
+    const m = new Map<number, number>();
+    for (const e of base) {
+      const d = Math.floor(e.nanos / step) * step;
+      m.set(d, (m.get(d) ?? 0) + 1);
+    }
+    const keys = [...m.keys()].sort((a, b) => a - b);
+    const last = keys[keys.length - 1];
+    const first = Math.max(keys[0], last - 119 * step);
+    const out: { d: number; n: number }[] = [];
+    for (let d = first; d <= last; d += step) out.push({ d, n: m.get(d) ?? 0 });
+    return out;
+  }, [base, step]);
+  const unit = step === HOUR ? "hour" : "day";
+  const bucketLabel = (n: number) => (step === HOUR ? `${fmtShortDay(n)} ${fmtTime(n).slice(0, 5)}` : fmtShortDay(n));
+  const peak = days.reduce((a, b) => (b.n > a.n ? b : a), { d: 0, n: 0 });
+
+  useEffect(() => setShown(PAGE), [on, delOnly, text, day]);
 
   const exportCsv = () => {
-    const csv =
-      "time_utc,event,status,path\n" +
-      filtered
-        .map(
-          (e) =>
-            `${new Date(e.nanos / 1e6).toISOString()},${e.type},${e.status},"${e.path.replace(/"/g, '""')}"`,
-        )
-        .join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "sutramfs-timeline.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+    const rows = filtered.map((e) =>
+      [new Date(e.nanos / 1e6).toISOString(), e.k, e.what, e.src, e.deleted ? "yes" : "", e.flag, e.path].map(csvCell).join(","),
+    );
+    saveBlob("sutram-timeline.csv", "time_utc,macb,event,source,deleted,flag,path\n" + rows.join("\n"), "text/csv");
   };
 
+  if (!mount) {
+    return (
+      <div className="px-7 py-6">
+        <PageHeader title="Timeline" />
+        <Card className="mt-5">
+          <Empty icon="activity" title="No volume mounted" hint="Mount a volume to build its timeline." action={<LinkButton href="/" variant="primary">Add evidence</LinkButton>} />
+        </Card>
+      </div>
+    );
+  }
+
   const visible = filtered.slice(0, shown);
+  let lastDay = "";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-edge)] bg-[var(--color-panel)] px-3 py-2">
-        <MountPicker value={mount} onChange={setMount} />
-        {running ? (
-          <Button icon="stop" onClick={() => abortRef.current?.abort()}>stop</Button>
-        ) : (
-          <Button variant="primary" icon="activity" onClick={run} disabled={!mount}>
-            build timeline
-          </Button>
-        )}
-        <div className="flex items-center gap-1">
-          {TYPES.map((t) => (
+    <div className="flex flex-col gap-4.5 px-7 py-6">
+      <PageHeader
+        title="Timeline"
+        sub={`File metadata${withJournal ? " and journal records" : ""} merged in UTC`}
+        right={
+          <>
+            <MountPicker value={volume} onChange={setVolume} />
+            {filtered.length > 0 && <Button icon="export" onClick={exportCsv}>Export CSV</Button>}
+          </>
+        }
+      />
+
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span className="mono inline-flex min-h-[34px] items-center rounded-lg border border-[var(--color-line-strong)] bg-white px-3 text-[13px]">
+          {days.length ? `${fmtTs(days[0].d, true).slice(0, 10)} → ${fmtTs(days[days.length - 1].d, true).slice(0, 10)}` : "No dates yet"}
+        </span>
+        <div role="group" aria-label="Event types" className="inline-flex flex-wrap gap-1.5">
+          {KINDS.map(({ k, label }) => (
             <button
-              key={t}
-              onClick={() => {
-                const next = new Set(enabled);
-                next.has(t) ? next.delete(t) : next.add(t);
-                setEnabled(next);
+              key={k}
+              type="button"
+              aria-pressed={on[k]}
+              onClick={() => setOn({ ...on, [k]: !on[k] })}
+              className="min-h-[34px] cursor-pointer rounded-lg border px-3 font-medium"
+              style={{
+                background: on[k] ? "var(--color-sel)" : "#fff",
+                borderColor: on[k] ? "var(--color-accent)" : "var(--color-line-strong)",
+                color: on[k] ? "var(--color-accent-hover)" : "var(--color-muted)",
               }}
-              className={`rounded border px-1.5 py-0.5 text-[10.5px] capitalize cursor-pointer transition-opacity ${
-                enabled.has(t) ? "opacity-100" : "opacity-35"
-              }`}
-              style={{ color: TYPE_COLOR[t], borderColor: "var(--color-edge)" }}
             >
-              {t}
+              <span className="mono font-semibold">{k}</span> {label}
             </button>
           ))}
         </div>
         <input
-          className={`${input} w-44`}
-          placeholder="filter paths…"
-          value={textFilter}
-          onChange={(e) => setTextFilter(e.target.value)}
+          aria-label="Filter paths"
+          className={`${inputCls} w-52`}
+          placeholder="Filter paths"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
         />
-        {range && (
-          <Button variant="ghost" icon="x" onClick={() => setRange(null)}>
-            clear range
-          </Button>
-        )}
-        <span className="ml-auto text-[11px] text-[var(--color-dim)]">
-          {filtered.length.toLocaleString()} events
-        </span>
-        {filtered.length > 0 && (
-          <Button icon="export" onClick={exportCsv}>csv</Button>
-        )}
+        <div className="ml-auto flex flex-wrap items-center gap-4">
+          <Check checked={withJournal} onChange={setWithJournal} label="Include journal records" />
+          <Check checked={delOnly} onChange={setDelOnly} label="Deleted files only" />
+        </div>
       </div>
-      <Err msg={err} />
 
-      {buckets.length > 0 && (
-        <div className="border-b border-[var(--color-edge)] bg-[var(--color-panel)] px-3 py-2">
-          <div className="flex h-16 items-end gap-px">
-            {buckets.map((b, i) => (
+      {walk.running && (
+        <div className="flex items-center gap-3 text-[12.5px] text-[var(--color-muted)]" role="status">
+          <ProgressBar indeterminate className="max-w-[240px]" label="Walking volume" />
+          Walking the volume · {fmtCount(walk.entries.length)} entries
+        </div>
+      )}
+      {jState.running && (
+        <div className="flex items-center gap-2 text-[12.5px] text-[var(--color-muted)]" role="status">
+          <Spinner size={12} /> Reading journal…
+        </div>
+      )}
+      <WalkNotice id={volume} walk={walk} />
+      <Err msg={jState.err} />
+
+      {days.length > 0 && (
+        <Card>
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="font-semibold">Events per {unit}</span>
+            <span className="text-[12.5px] text-[var(--color-muted)]">
+              {bucketLabel(peak.d)} has the most activity ({fmtCount(peak.n)}). Select a bar to focus on that {unit}.
+            </span>
+            {day !== null && (
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setDay(null)}>
+                Show all
+              </Button>
+            )}
+          </div>
+          <div className="mt-3.5 flex h-[110px] items-end gap-[3px]">
+            {days.map((d) => (
               <button
-                key={i}
-                title={`${fmtTs(b.start, true)} — ${b.count} events`}
-                onClick={() =>
-                  setRange((r) =>
-                    r && r[0] === b.start && r[1] === b.end ? null : [b.start, b.end],
-                  )
-                }
-                className="min-w-0 flex-1 cursor-pointer rounded-t transition-colors"
+                key={d.d}
+                type="button"
+                aria-label={`${bucketLabel(d.d)}: ${d.n} events`}
+                aria-pressed={day === d.d}
+                title={`${bucketLabel(d.d)}: ${d.n} events`}
+                disabled={d.n === 0}
+                onClick={() => setDay(day === d.d ? null : d.d)}
+                className="min-w-0 flex-1 cursor-pointer rounded-t border-0 p-0 disabled:cursor-default"
                 style={{
-                  height: `${Math.max(3, b.pct)}%`,
-                  background:
-                    range && range[0] === b.start
-                      ? "var(--color-accent)"
-                      : "var(--color-edge2)",
+                  height: `${Math.max(3, Math.round((d.n / Math.max(peak.n, 1)) * 100))}px`,
+                  background: day === d.d || (day === null && d.d === peak.d) ? "var(--color-accent)" : "var(--color-accent-soft)",
                 }}
               />
             ))}
           </div>
-          <div className="mt-1 flex justify-between text-[10px] text-[var(--color-faint)]">
-            <span>{buckets.length ? fmtTs(buckets[0].start, true).slice(0, 10) : ""}</span>
-            <span>{buckets.length ? fmtTs(buckets[buckets.length - 1].end, true).slice(0, 10) : ""}</span>
+          <div className="mono mt-1.5 flex justify-between text-[11.5px] text-[var(--color-muted)]">
+            <span>{bucketLabel(days[0].d)}</span>
+            {days.length > 2 && <span>{bucketLabel(days[Math.floor(days.length / 2)].d)}</span>}
+            <span>{bucketLabel(days[days.length - 1].d)}</span>
           </div>
-        </div>
+        </Card>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full text-left text-[12px]">
-          <thead className="sticky top-0 bg-[var(--color-panel)] text-[var(--color-faint)]">
-            <tr className="border-b border-[var(--color-edge)]">
-              <th className="w-52 px-3 py-1.5 font-medium">time (UTC)</th>
-              <th className="w-24 px-1 py-1.5 font-medium">event</th>
-              <th className="w-20 px-1 py-1.5 font-medium">status</th>
-              <th className="px-1 py-1.5 font-medium">path</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map((e, i) => (
-              <tr
-                key={i}
-                className="cursor-pointer border-b border-[var(--color-edge)]/40 hover:bg-[var(--color-panel2)]"
-                onClick={() =>
-                  router.push(
-                    `/browse?m=${encodeURIComponent(mount)}&focus=${encodeURIComponent(e.path)}`,
-                  )
-                }
-                title="open in browser"
+      <section aria-label="Events" className="overflow-hidden rounded-xl border border-[var(--color-line)] bg-white">
+        <div className="border-b border-[var(--color-line)] px-4 py-2.5 text-[12.5px] text-[var(--color-muted)]">
+          {fmtCount(filtered.length)} events{day !== null ? ` in ${bucketLabel(day)}` : ""}
+        </div>
+        {visible.map((e, i) => {
+          const dl = fmtDay(e.nanos);
+          const head = dl !== lastDay;
+          lastDay = dl;
+          return (
+            <div key={i}>
+              {head && (
+                <div className="border-t border-[var(--color-line-soft)] bg-[var(--color-sidebar)] px-4 py-2.5 text-[12.5px] font-semibold text-[var(--color-ink-2)]">
+                  {dl}
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={e.journal}
+                onClick={() => router.push(`/browse?focus=${encodeURIComponent(e.path)}`)}
+                className="flex w-full flex-wrap items-center gap-3.5 border-0 border-t border-[var(--color-line-soft)] bg-transparent px-4 py-2.5 text-left hover:bg-[var(--color-hover)] disabled:cursor-default disabled:hover:bg-transparent"
+                style={{ cursor: e.journal ? "default" : "pointer" }}
+                title={e.journal ? undefined : "Open in Files"}
               >
-                <td className="mono whitespace-nowrap px-3 py-1">{fmtTs(e.nanos, true)}</td>
-                <td className="px-1 py-1" style={{ color: TYPE_COLOR[e.type] }}>{e.type}</td>
-                <td className="px-1 py-1 text-[var(--color-dim)]">{e.status}</td>
-                <td className="mono max-w-0 truncate px-1 py-1" title={e.path}>{e.path}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                <span className="mono w-[70px] shrink-0 text-[var(--color-muted)]">{fmtTime(e.nanos)}</span>
+                <span className="mono flex w-[96px] shrink-0 gap-[3px]" aria-label={`Event type ${e.what}`}>
+                  {(["M", "A", "C", "B", "D"] as K[]).map((l) => (
+                    <span
+                      key={l}
+                      aria-hidden
+                      className="flex h-[18px] w-4 items-center justify-center rounded-[3px] text-[11px] font-semibold"
+                      style={{ background: l === e.k ? "var(--color-accent)" : "var(--color-subtle)", color: l === e.k ? "#fff" : "var(--color-muted)" }}
+                    >
+                      {l}
+                    </span>
+                  ))}
+                </span>
+                <span className="min-w-0 flex-[1_1_280px]">
+                  <span className="font-medium text-[var(--color-ink)]">{e.what}</span>{" "}
+                  <span className="mono text-[12.5px] break-all text-[var(--color-muted)]">{e.path}</span>
+                </span>
+                <Tag>{e.src}</Tag>
+                {e.deleted && !e.journal && <Tag color="var(--color-deleted)" bg="var(--color-deleted-bg)">Deleted file</Tag>}
+                {e.flag && <Tag color={e.flag === "Disguised" ? "var(--color-mismatch)" : "var(--color-deleted)"} bg={e.flag === "Disguised" ? "var(--color-mismatch-bg)" : "var(--color-deleted-bg)"} bold>{e.flag}</Tag>}
+              </button>
+            </div>
+          );
+        })}
         {filtered.length > shown && (
-          <button
-            className="m-3 rounded-md border border-[var(--color-edge)] px-3 py-1.5 text-[12px] text-[var(--color-dim)] cursor-pointer"
-            onClick={() => setShown((s) => s + PAGE)}
-          >
-            show more ({(filtered.length - shown).toLocaleString()} remaining)
-          </button>
-        )}
-        {!running && events.length === 0 && (
-          <Empty
-            icon="activity"
-            title="no events"
-            hint="pick a mount and build a timeline — MACBD timestamps become plottable events"
-          />
-        )}
-        {running && events.length === 0 && (
-          <div className="flex items-center gap-2 p-6 text-[var(--color-dim)]">
-            <Spinner /> scanning timestamps…
+          <div className="border-t border-[var(--color-line-soft)] p-3 text-center">
+            <Button size="sm" onClick={() => setShown((s) => s + PAGE)}>Show more ({fmtCount(filtered.length - shown)} remaining)</Button>
           </div>
         )}
-      </div>
+        {!walk.running && filtered.length === 0 && (
+          <Empty icon="activity" title="No events" hint={events.length ? "No events match the selected types and filters." : "This volume has no timestamps to plot yet."} />
+        )}
+      </section>
     </div>
   );
 }

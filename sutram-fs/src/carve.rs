@@ -109,7 +109,7 @@ impl CarveIter {
 
         let read_more = |rel: u64, n: usize| -> Result<Vec<u8>> {
             self.src
-                .read_slice(pos + rel, usize::try_from(n).unwrap_or(usize::MAX))
+                .read_slice(pos + rel, n)
                 .map_err(FsError::Io)
         };
 
@@ -160,7 +160,7 @@ impl CarveIter {
             }
             for f in footers {
                 if let Some(m) = find_subslice(&win, f) {
-                    let mut end = cur + m as u64 + f.len() as u64;
+                    let mut end = cur + m as u64 + f.len();
                     if eol {
                         // absorb the label run out to the line ending —
                         // covers `%%EOF\r\n` and `-----END CERT-----`.
@@ -175,7 +175,7 @@ impl CarveIter {
             }
             // window ended without a match; step forward (overlap by
             // longest footer minus 1 so a boundary match is not missed)
-            let step = (win.len() as u64).saturating_sub(longest as u64 - 1);
+            let step = (win.len() as u64).saturating_sub(longest - 1);
             if step == 0 {
                 return Ok(None);
             }
@@ -427,9 +427,20 @@ impl Iterator for CarveIter {
             let pos = self.pos;
             let remain = usize::try_from(self.end - pos).unwrap_or(usize::MAX);
             let probe_len = HEADER_PROBE.min(remain);
-            let probe = match self.src.read_slice(pos, probe_len) {
+            let first = self.src.read_slice(pos, probe_len);
+            // A large probe may straddle a bad region; retry with a small
+            // one so hits outside the bad window are still found.
+            let first = match first {
+                Err(_) if probe_len > 512 => self.src.read_slice(pos, 512),
+                other => other,
+            };
+            let probe = match first {
                 Ok(h) => h,
-                Err(e) => return Some(Err(FsError::Io(e))),
+                Err(e) => {
+                    // Skip the unreadable position so we never spin.
+                    self.pos = pos + self.align;
+                    return Some(Err(FsError::Io(e)));
+                }
             };
             match sutram_magic::detect(&probe) {
                 Some(kind) => {
@@ -440,10 +451,16 @@ impl Iterator for CarveIter {
                             // aligned signature hit or the per-type cap.
                             match self.scan_to_next(pos, kind) {
                                 Ok(v) => v,
-                                Err(e) => return Some(Err(e)),
+                                Err(e) => {
+                                    self.pos = pos + self.align;
+                                    return Some(Err(e));
+                                }
                             }
                         }
-                        Err(e) => return Some(Err(e)),
+                        Err(e) => {
+                            self.pos = pos + self.align;
+                            return Some(Err(e));
+                        }
                     };
                     let len = len.max(1).min(self.end - pos);
                     // Resume scanning past the carved extent (a small

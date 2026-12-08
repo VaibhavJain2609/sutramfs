@@ -1,0 +1,25 @@
+[package]
+name = "sutram-hashwalk"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Differential-test helper: walk a filesystem once and SHA-256 every entry's recoverable data via FileSystem::read_file"
+publish = false
+
+[[bin]]
+name = "sutram-hashwalk"
+path = "src/main.rs"
+
+[dependencies]
+sha2 = "0.10"
+sutram-io = { path = "../../../sutram-io" }
+sutram-fs = { path = "../../../sutram-fs" }
+sutram-fat = { path = "../../../sutram-fat" }
+sutram-exfat = { path = "../../../sutram-exfat" }
+sutram-ext4 = { path = "../../../sutram-ext4" }
+sutram-btrfs = { path = "../../../sutram-btrfs" }
+sutram-f2fs = { path = "../../../sutram-f2fs" }
+sutram-xfs = { path = "../../../sutram-xfs" }
+sutram-hfs = { path = "../../../sutram-hfs" }
+sutram-ntfs = { path = "../../../sutram-ntfs" }
+sutram-apfs = { path = "../../../sutram-apfs" }

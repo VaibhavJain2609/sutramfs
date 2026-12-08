@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fs-device"
+description = "Enables the fs_device command without any pre-configured scope."
+commands.allow = ["fs_device"]
+
+[[permission]]
+identifier = "deny-fs-device"
+description = "Denies the fs_device command without any pre-configured scope."
+commands.deny = ["fs_device"]

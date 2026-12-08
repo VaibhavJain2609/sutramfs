@@ -8,34 +8,25 @@
 
 mod common;
 
-#[allow(dead_code)]
 #[path = "../../sutram-fat/tests/common/mod.rs"]
 mod fat_img;
-#[allow(dead_code)]
 #[path = "../../sutram-exfat/tests/common/mod.rs"]
 mod exfat_img;
-#[allow(dead_code)]
 #[path = "../../sutram-ext4/tests/common/mod.rs"]
 mod ext4_img;
 #[allow(dead_code)]
 #[path = "../../sutram-btrfs/tests/common/mod.rs"]
 mod btrfs_img;
-#[allow(dead_code)]
 #[path = "../../sutram-f2fs/tests/common/mod.rs"]
 mod f2fs_img;
-#[allow(dead_code)]
 #[path = "../../sutram-xfs/tests/common/mod.rs"]
 mod xfs_img;
-#[allow(dead_code)]
 #[path = "../../sutram-hfs/tests/common/mod.rs"]
 mod hfs_img;
-#[allow(dead_code)]
 #[path = "../../sutram-ntfs/tests/common/mod.rs"]
 mod ntfs_img;
-#[allow(dead_code)]
 #[path = "../../sutram-apfs/tests/common/mod.rs"]
 mod apfs_img;
-#[allow(dead_code)]
 #[path = "../../sutram-part/tests/common/mod.rs"]
 mod part_img;
 

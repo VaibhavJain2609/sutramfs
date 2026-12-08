@@ -1,0 +1,73 @@
+[package]
+name = "sutramfs-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+description = "SUTRAM-FS desktop shell (Tauri v2): static Next.js UI + managed sutramfsd sidecar"
+publish = false
+
+# Standalone crate: not part of any parent workspace.
+[workspace]
+
+[lib]
+# `_lib` suffix avoids a name clash with the bin target on Windows
+# (cargo issue #8519). staticlib/cdylib are only needed for mobile targets.
+name = "sutramfs_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "sutramfs-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+# Client stubs generated from ../../sutram-fsd/proto/sutramfs.proto — the
+# same proto (and tonic/prost major versions) the daemon is built from.
+tonic-build = "0.12"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tonic = "0.12"
+prost = "0.13"
+tokio = { version = "1", features = ["sync", "time", "net", "process", "io-util", "rt", "macros", "signal"] }
+# Native open/save/folder dialogs, driven from Rust only (the webview gets no
+# dialog permission; see capabilities/default.json).
+tauri-plugin-dialog = "2"
+# Hashing for hash/save/export (pure Rust, RustCrypto).
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+blake2 = "0.10"
+hex = "0.4"
+
+# In-process engine for the routes that shell out to the `sutramfs` CLI in
+# web mode (parts, android, remnants, rebuild). Same crates the CLI links.
+sutram-io    = { path = "../../sutram-io" }
+sutram-fs    = { path = "../../sutram-fs" }
+sutram-part  = { path = "../../sutram-part" }
+sutram-fat   = { path = "../../sutram-fat" }
+sutram-exfat = { path = "../../sutram-exfat" }
+sutram-ntfs  = { path = "../../sutram-ntfs" }
+sutram-ext4  = { path = "../../sutram-ext4" }
+sutram-xfs   = { path = "../../sutram-xfs" }
+sutram-btrfs = { path = "../../sutram-btrfs" }
+sutram-apfs  = { path = "../../sutram-apfs" }
+sutram-hfs   = { path = "../../sutram-hfs" }
+sutram-f2fs  = { path = "../../sutram-f2fs" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+# unwind, not abort: sutram parsers run in-process on hostile images
+# (commands/engine.rs, carve.rs); a parser panic must become an error, not
+# kill the app. See commands::catch_panic.
+panic = "unwind"
+strip = true

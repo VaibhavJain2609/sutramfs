@@ -346,15 +346,16 @@ pub fn utf16_lossy(units: &[u16]) -> String {
 }
 
 /// Read a NUL-terminated-or-exact UTF-16LE string from raw bytes.
-/// Trailing NULs are stripped; odd trailing bytes are ignored.
+/// The string ends at the first U+0000 code unit (anything after it is stale
+/// buffer residue); odd trailing bytes are ignored.
 pub fn utf16_str(raw: &[u8]) -> String {
     let n = raw.len() / 2;
     let mut units = Vec::with_capacity(n);
     for i in 0..n {
         units.push(u16::from_le_bytes([raw[2 * i], raw[2 * i + 1]]));
     }
-    while units.last() == Some(&0) {
-        units.pop();
+    if let Some(end) = units.iter().position(|&u| u == 0) {
+        units.truncate(end);
     }
     utf16_lossy(&units)
 }
@@ -391,6 +392,10 @@ pub fn guid_v1_mac_time(b: &[u8]) -> Option<(String, u64)> {
     }
     let d3 = u16::from_le_bytes([b[6], b[7]]);
     if (d3 >> 12) != 1 {
+        return None;
+    }
+    // RFC 4122 variant bits (clock_seq_hi_and_reserved, byte 8) must be 10xx.
+    if b[8] & 0xC0 != 0x80 {
         return None;
     }
     let d1 = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64;

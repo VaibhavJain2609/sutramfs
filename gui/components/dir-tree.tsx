@@ -26,9 +26,11 @@ export default function DirTree({
   const [open, setOpen] = useState<Set<string>>(new Set(["/"]));
 
   const root = useMemo(() => {
-    const r: DirNode = { path: "/", name: "/", children: new Map(), deleted: 0, files: 0 };
+    const r: DirNode = { path: "/", name: "Volume root", children: new Map(), deleted: 0, files: 0 };
     for (const e of entries) {
-      const parts = e.path.split("/").filter(Boolean);
+      // Only folders become tree nodes; files count toward their parent.
+      const all = e.path.split("/").filter(Boolean);
+      const parts = e.kind === "directory" ? all : all.slice(0, -1);
       let node = r;
       let acc = "";
       for (let i = 0; i < parts.length; i++) {
@@ -72,43 +74,45 @@ export default function DirTree({
       a.name.localeCompare(b.name),
     );
     const isOpen = open.has(n.path);
-    const isSel = selected === n.path || selected === n.path + "/";
+    const isSel = (selected || "/") === n.path || selected === n.path + "/";
     return (
-      <div key={n.path}>
+      <li key={n.path} role="treeitem" aria-expanded={kids.length ? isOpen : undefined} aria-selected={isSel}>
         <div
-          className={`flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-[var(--color-panel3)] ${
-            isSel ? "bg-[var(--color-accent)]/15 text-[var(--color-accent)]" : ""
-          }`}
-          style={{ paddingLeft: 4 + depth * 12 }}
-          onClick={() => onSelect(n.path === "/" ? "" : n.path)}
+          className="flex items-center gap-1 rounded-md pr-1.5"
+          style={{
+            paddingLeft: 4 + depth * 12,
+            background: isSel ? "var(--color-sel)" : undefined,
+            color: isSel ? "var(--color-accent-hover)" : "var(--color-ink-2)",
+          }}
         >
           <button
-            className="shrink-0 text-[var(--color-faint)] cursor-pointer"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggle(n.path);
-            }}
+            type="button"
+            aria-label={isOpen ? `Collapse ${n.name}` : `Expand ${n.name}`}
+            className="flex h-6 w-5 shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--color-muted)]"
+            onClick={() => toggle(n.path)}
+            disabled={kids.length === 0}
+            tabIndex={kids.length ? 0 : -1}
           >
-            {kids.length > 0 ? (
-              <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={11} />
-            ) : (
-              <span className="inline-block w-[11px]" />
+            {kids.length > 0 && <Icon name={isOpen ? "chevron-down" : "chevron-right"} size={12} />}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelect(n.path === "/" ? "" : n.path)}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent py-1 text-left text-[13px]"
+            style={{ color: "inherit", fontWeight: isSel ? 500 : 400 }}
+          >
+            <Icon name={isOpen ? "folder-open" : "folder"} size={13} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{n.name}</span>
+            {n.deleted > 0 && (
+              <span className="text-[11.5px] text-[var(--color-deleted)]" title={`${n.deleted} deleted`}>{n.deleted}</span>
             )}
           </button>
-          <Icon name={isOpen ? "folder-open" : "folder"} size={12} className="shrink-0 text-[var(--color-dim)]" />
-          <span className="min-w-0 flex-1 truncate text-[11.5px]">{n.name}</span>
-          {n.deleted > 0 && (
-            <span className="text-[10px] text-[var(--color-deleted)]">+{n.deleted}d</span>
-          )}
-          {n.files > 0 && (
-            <span className="text-[10px] text-[var(--color-faint)]">{n.files}</span>
-          )}
         </div>
-        {isOpen && kids.map((k) => render(k, depth + 1))}
-      </div>
+        {isOpen && kids.length > 0 && <ul role="group" className="m-0 list-none p-0">{kids.map((k) => render(k, depth + 1))}</ul>}
+      </li>
     );
   };
 
   if (entries.length === 0) return null;
-  return <div className="py-1">{render(root, 0)}</div>;
+  return <ul role="tree" aria-label="Folders" className="m-0 list-none p-0 py-1">{render(root, 0)}</ul>;
 }

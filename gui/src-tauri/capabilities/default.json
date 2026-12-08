@@ -1,0 +1,32 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: core APIs only (core:default includes IPC channels used for streaming). The sutramfsd sidecar is spawned from Rust, so the webview gets NO shell/spawn/execute permission. Native open/save/folder dialogs are opened from Rust inside app commands (pick_image, save_entry, save_image_range, export_entries), so the webview gets NO dialog:* or fs:* permission either: it can ask for a dialog but never choose or write a path itself. Custom app commands are allowlisted individually (build.rs AppManifest): only the commands the UI calls are granted below.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-health",
+    "allow-detect",
+    "allow-mount",
+    "allow-unmount",
+    "allow-walk",
+    "allow-journal",
+    "allow-read-entry",
+    "allow-hash",
+    "allow-save-entry",
+    "allow-export-entries",
+    "allow-carve",
+    "allow-parts",
+    "allow-android",
+    "allow-remnants",
+    "allow-rebuild",
+    "allow-pick-image",
+    "allow-fs-list",
+    "allow-fs-read",
+    "allow-fs-device",
+    "allow-save-image-range",
+    "allow-cancel-stream"
+  ]
+}

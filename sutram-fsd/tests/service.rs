@@ -35,6 +35,47 @@ const FILE_BYTES: usize = 1_500_000;
 
 struct StubParser;
 struct NeverParser;
+struct PanicParser;
+
+/// Filesystem whose walk lists one file and whose read_file panics, to
+/// prove a parser panic surfaces as an error status instead of a clean EOF.
+struct PanicFs;
+
+impl FileSystem for PanicFs {
+    fn info(&self) -> FsInfo {
+        StubFs.info()
+    }
+    fn source(&self) -> Arc<dyn sutram_io::ByteSource> {
+        Arc::new(vec![0u8; 4096])
+    }
+    fn walk(&self) -> Box<dyn Iterator<Item = FsResult<FsEntry>> + Send + '_> {
+        Box::new(std::iter::once(Ok(entry(
+            "/BOOM.BIN",
+            EntryKind::File,
+            FsEntryStatus::Live,
+            10,
+        ))))
+    }
+    fn read_file(&self, _e: &FsEntry) -> FsResult<Box<dyn std::io::Read + Send>> {
+        panic!("hostile image");
+    }
+}
+
+impl FsParser for PanicParser {
+    fn name(&self) -> &'static str {
+        "panic"
+    }
+    fn detect(&self, _src: &dyn sutram_io::ByteSource) -> DetectConfidence {
+        DetectConfidence::None
+    }
+    fn mount_with(
+        &self,
+        _src: Arc<dyn sutram_io::ByteSource>,
+        _opts: &MountOptions,
+    ) -> FsResult<Box<dyn FileSystem>> {
+        Ok(Box::new(PanicFs))
+    }
+}
 
 fn entry(path: &str, kind: EntryKind, status: FsEntryStatus, size: u64) -> FsEntry {
     FsEntry {
@@ -98,10 +139,7 @@ impl FileSystem for StubFs {
     fn read_file(&self, e: &FsEntry) -> FsResult<Box<dyn std::io::Read + Send>> {
         match e.path.as_str() {
             "/A.BIN" => Ok(Box::new(std::io::Cursor::new(vec![0xAAu8; FILE_BYTES]))),
-            "/BROKEN" => Err(FsError::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "simulated source failure",
-            ))),
+            "/BROKEN" => Err(FsError::Io(std::io::Error::other("simulated source failure"))),
             other => Err(FsError::InvalidInput {
                 msg: format!("not a readable file: {other}"),
             }),
@@ -150,9 +188,16 @@ fn stub_registry() -> Vec<Box<dyn FsParser>> {
 }
 
 async fn spawn_stub(ttl: Duration) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    spawn_with(stub_registry(), ttl).await
+}
+
+async fn spawn_with(
+    parsers: Vec<Box<dyn FsParser>>,
+    ttl: Duration,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let svc = SutramFsService::with_parsers(stub_registry(), ttl);
+    let svc = SutramFsService::with_parsers(parsers, ttl);
     let h = tokio::spawn(async move {
         Server::builder()
             .add_service(SutramFsServer::new(svc))
@@ -320,8 +365,14 @@ async fn walk_filters_and_error_records() {
         },
     )
     .await;
-    let paths: Vec<&str> = got.iter().map(|e| e.path.as_str()).collect();
+    let paths: Vec<&str> = got
+        .iter()
+        .filter(|e| e.error.is_empty())
+        .map(|e| e.path.as_str())
+        .collect();
     assert_eq!(paths, ["/A.BIN"]);
+    // Walk errors are still delivered under a path_prefix filter (BUG-008).
+    assert_eq!(got.iter().filter(|e| !e.error.is_empty()).count(), 1);
 
     // max_entries bounds the stream (error records count too).
     let got = collect_walk(
@@ -694,4 +745,45 @@ async fn mount_path_source_is_read_only() {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     std::fs::remove_file(&path).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn worker_panic_becomes_status() {
+    let (addr, _srv) = spawn_with(vec![Box::new(PanicParser)], Duration::from_secs(60)).await;
+    let mut client = SutramFsClient::connect(format!("http://{addr}")).await.unwrap();
+    let h = client
+        .mount(Request::new(pb::MountRequest {
+            image: Some(image_ref()),
+            options: None,
+            parser: "panic".into(),
+        }))
+        .await
+        .expect("mount")
+        .into_inner();
+    let mut s = client
+        .read(Request::new(pb::ReadRequest {
+            handle_id: h.id.clone(),
+            path: "/BOOM.BIN".into(),
+            offset: 0,
+            len: 0,
+            chunk_size: 0,
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let res = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match s.message().await {
+                Ok(Some(c)) if c.eof => return Ok(()),
+                Ok(Some(_)) => continue,
+                Ok(None) => return Ok(()),
+                Err(st) => return Err(st),
+            }
+        }
+    })
+    .await
+    .expect("stream must terminate");
+    let st = res.expect_err("a panic must not look like a clean end of stream");
+    assert_eq!(st.code(), Code::Internal);
+    assert!(st.message().contains("panic"), "{}", st.message());
 }

@@ -107,6 +107,26 @@ impl SutramFsService {
 
 /// Pull `x-evidence-id` / `x-job-id` out of request metadata into the
 /// snake_case keys used in response `meta` maps.
+/// Run a streaming worker on the blocking pool. A panic inside a parser
+/// (hostile image) would otherwise drop `tx` and look like a clean end of
+/// stream; instead the client receives `Status::internal("parser panic ...")`.
+fn spawn_guarded<T, F>(tx: mpsc::Sender<Result<T, Status>>, work: F)
+where
+    T: Send + 'static,
+    F: FnOnce() + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || {
+        if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown".into());
+            let _ = tx.blocking_send(Err(Status::internal(format!("parser panic: {msg}"))));
+        }
+    });
+}
+
 fn extract_meta(md: &MetadataMap) -> HashMap<String, String> {
     let mut m = HashMap::new();
     for (key, name) in [("x-evidence-id", "evidence_id"), ("x-job-id", "job_id")] {
@@ -246,7 +266,7 @@ impl SutramFs for SutramFsService {
             .lookup(&req.handle_id)
             .ok_or_else(|| convert::unknown_handle(&req.handle_id))?;
         let (tx, rx) = mpsc::channel(WALK_CHANNEL);
-        tokio::task::spawn_blocking(move || {
+        spawn_guarded(tx.clone(), move || {
             let mut emitted = 0u32;
             for item in mount.fs.walk() {
                 let proto = match item {
@@ -256,12 +276,9 @@ impl SutramFs for SutramFsService {
                         }
                         convert::entry_to_proto(&e)
                     }
-                    Err(err) => {
-                        if !req.path_prefix.is_empty() {
-                            continue;
-                        }
-                        convert::error_to_proto(&err)
-                    }
+                    // Errors are evidence-integrity signals: always delivered,
+                    // even when a path_prefix filter is active.
+                    Err(err) => convert::error_to_proto(&err),
                 };
                 emitted += 1;
                 if tx.blocking_send(Ok(proto)).is_err() {
@@ -301,15 +318,36 @@ impl SutramFs for SutramFsService {
             (req.chunk_size as usize).clamp(1, MAX_READ_CHUNK)
         };
         let (tx, rx) = mpsc::channel(READ_CHANNEL);
-        tokio::task::spawn_blocking(move || {
-            // FileSystem exposes no by-path lookup: walk until the first
-            // match. Documented limitation — one O(tree) scan per Read.
-            let entry = match mount.fs.walk().flatten().find(|e| e.path == req.path) {
-                Some(e) => e,
-                None => {
+        spawn_guarded(tx.clone(), move || {
+            // Live entries win over deleted ones; ambiguity is an error.
+            // `entry:<id>` addresses an entry by the id Walk reported.
+            let q = match req.path.strip_prefix("entry:").map(str::parse::<u64>) {
+                Some(Ok(id)) => sutram_fs::resolve::Query::EntryId(id),
+                Some(Err(_)) => {
+                    let _ = tx.blocking_send(Err(Status::invalid_argument(format!(
+                        "bad entry reference '{}'",
+                        req.path
+                    ))));
+                    return;
+                }
+                None => sutram_fs::resolve::Query::Path(&req.path),
+            };
+            let entry = match sutram_fs::resolve::resolve(mount.fs.as_ref(), &q) {
+                Ok(r) => r.entry,
+                Err((sutram_fs::resolve::ResolveError::NotFound, _)) => {
                     let _ = tx.blocking_send(Err(Status::not_found(format!(
                         "no entry at path '{}'",
                         req.path
+                    ))));
+                    return;
+                }
+                Err((sutram_fs::resolve::ResolveError::Ambiguous(c), _)) => {
+                    let ids: Vec<String> = c.iter().map(|e| e.entry_id.to_string()).collect();
+                    let _ = tx.blocking_send(Err(Status::invalid_argument(format!(
+                        "ambiguous: '{}' matches {} entries (entry ids {}); use entry:<id>",
+                        req.path,
+                        c.len(),
+                        ids.join(", ")
                     ))));
                     return;
                 }
@@ -402,7 +440,7 @@ impl SutramFs for SutramFsService {
             (req.chunk_size as usize).clamp(1, MAX_READ_CHUNK)
         };
         let (tx, rx) = mpsc::channel(READ_CHANNEL);
-        tokio::task::spawn_blocking(move || {
+        spawn_guarded(tx.clone(), move || {
             let start = req.offset;
             let total = src.len().saturating_sub(start);
             let remaining = if req.len == 0 { total } else { req.len.min(total) };
@@ -463,7 +501,7 @@ impl SutramFs for SutramFsService {
             .ok_or_else(|| convert::unknown_handle(&req.handle_id))?;
         let align = if req.align == 0 { 512 } else { req.align };
         let (tx, rx) = mpsc::channel(READ_CHANNEL);
-        tokio::task::spawn_blocking(move || {
+        spawn_guarded(tx.clone(), move || {
             let ranges: Vec<(u64, u64)> = match req.region.as_str() {
                 "whole" | "" => vec![(0, 0)],
                 "range" => vec![(req.offset, req.length)],
@@ -512,7 +550,7 @@ impl SutramFs for SutramFsService {
             .lookup(&id)
             .ok_or_else(|| convert::unknown_handle(&id))?;
         let (tx, rx) = mpsc::channel(WALK_CHANNEL);
-        tokio::task::spawn_blocking(move || {
+        spawn_guarded(tx.clone(), move || {
             for item in mount.fs.journal_entries() {
                 let proto = match item {
                     Ok(e) => convert::entry_to_proto(&e),

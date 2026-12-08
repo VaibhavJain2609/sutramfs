@@ -300,10 +300,7 @@ mod tests {
             tonic::Code::FailedPrecondition
         );
         assert_eq!(
-            status_err(&FsError::Io(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "disk gone"
-            )))
+            status_err(&FsError::Io(std::io::Error::other("disk gone")))
             .code(),
             tonic::Code::Internal
         );

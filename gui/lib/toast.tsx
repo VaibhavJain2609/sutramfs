@@ -18,15 +18,10 @@ export function useToast() {
   return useContext(Ctx);
 }
 
-const COLORS: Record<Kind, string> = {
-  info: "var(--color-accent)",
-  success: "var(--color-live)",
-  error: "var(--color-deleted)",
-};
-const ICONS: Record<Kind, "info" | "check" | "alert-triangle"> = {
-  info: "info",
-  success: "check",
-  error: "alert-triangle",
+const STYLE: Record<Kind, { color: string; bg: string; icon: "info" | "check" | "alert-triangle" }> = {
+  info: { color: "var(--color-accent)", bg: "var(--color-surface)", icon: "info" },
+  success: { color: "var(--color-success)", bg: "var(--color-surface)", icon: "check" },
+  error: { color: "var(--color-mismatch)", bg: "var(--color-surface)", icon: "alert-triangle" },
 };
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
@@ -45,17 +40,26 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <Ctx.Provider value={{ push }}>
       {children}
-      <div className="fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2 no-print">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            className="fadein flex items-start gap-2 rounded-lg border bg-[var(--color-panel3)] p-2.5 text-[12px] shadow-lg"
-            style={{ borderColor: `color-mix(in srgb, ${COLORS[t.kind]} 40%, transparent)` }}
-          >
-            <Icon name={ICONS[t.kind]} size={14} className="mt-0.5 shrink-0" />
-            <span className="break-words">{t.msg}</span>
-          </div>
-        ))}
+      <div
+        className="no-print fixed bottom-12 right-4 z-50 flex w-80 flex-col gap-2"
+        role="status"
+        aria-live="polite"
+      >
+        {toasts.map((t) => {
+          const s = STYLE[t.kind];
+          return (
+            <div
+              key={t.id}
+              className="fadein flex items-start gap-2.5 rounded-[10px] border border-[var(--color-line)] p-3 text-[13px] shadow-[0_4px_16px_rgba(22,27,34,0.10)]"
+              style={{ background: s.bg, boxShadow: `inset 3px 0 0 ${s.color}, 0 4px 16px rgba(22,27,34,0.10)` }}
+            >
+              <span style={{ color: s.color }} className="mt-0.5 shrink-0">
+                <Icon name={s.icon} size={14} />
+              </span>
+              <span className="break-words text-[var(--color-ink)]">{t.msg}</span>
+            </div>
+          );
+        })}
       </div>
     </Ctx.Provider>
   );

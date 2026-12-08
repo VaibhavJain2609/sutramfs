@@ -309,3 +309,44 @@ async fn handle_ttl_expires() {
         .expect_err("expired handle must fail");
     assert_eq!(err.code(), Code::NotFound);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_by_entry_id() {
+    let (addr, _srv) = spawn_server(Duration::from_secs(60)).await;
+    let mut client = SutramFsClient::connect(format!("http://{addr}")).await.unwrap();
+    let h = mount(&mut client).await;
+    let entries = walk_all(&mut client, &h.id).await;
+    let hello = entries.iter().find(|e| e.path == "/HELLO.TXT").unwrap();
+    // `entry:<id>` addresses the entry exactly as Walk reported it.
+    let mut s = client
+        .read(pb::ReadRequest {
+            handle_id: h.id.clone(),
+            path: format!("entry:{}", hello.entry_id),
+            offset: 0,
+            len: 0,
+            chunk_size: 0,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut data = Vec::new();
+    while let Some(c) = s.message().await.unwrap() {
+        data.extend_from_slice(&c.data);
+    }
+    assert_eq!(data, b"hello forensic world");
+    // Case-insensitive path on FAT.
+    let mut s = client
+        .read(pb::ReadRequest {
+            handle_id: h.id.clone(),
+            path: "/hello.txt".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut data = Vec::new();
+    while let Some(c) = s.message().await.unwrap() {
+        data.extend_from_slice(&c.data);
+    }
+    assert_eq!(data, b"hello forensic world");
+}

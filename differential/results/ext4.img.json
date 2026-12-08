@@ -1,0 +1,53 @@
+{
+ "image": "ext4.img",
+ "path": "images/ext4.img",
+ "config": {
+  "name": "ext4.img",
+  "path": "images/ext4.img",
+  "fs": "ext4",
+  "id_mode": "inode",
+  "case_insensitive": false,
+  "tsk_fs": "ext4"
+ },
+ "generated_at": "2026-12-07T06:11:07Z",
+ "image_sha256": "83ee47245398adee79bd9c0a8bc57b821e92aba10f5f9ade8a5d1fae4d8c4302",
+ "image_bytes": 33554432,
+ "all_zero_sample": true,
+ "sutram_detect": {
+  "best": null,
+  "rc": 0,
+  "stderr": ""
+ },
+ "sutram": {
+  "entries": 0,
+  "walk_errors": [
+   "error: no parser recognised the image (use -t to force)"
+  ],
+  "rc": 1,
+  "info": {
+   "rc": 1,
+   "stderr": "error: no parser recognised the image (use -t to force)"
+  }
+ },
+ "references": {
+  "tsk": {
+   "tool": "tsk",
+   "errors": [
+    "fsstat: Invalid magic value (not an EXTxFS file system (magic))"
+   ],
+   "volume": {
+    "labels": [],
+    "rc": 1
+   },
+   "entries_total": 0,
+   "skipped": "neither tool produced entries (image sampled all-zero: no filesystem present)",
+   "diffs": []
+  }
+ },
+ "tool_versions": {
+  "sutram": "sutramfs @ a3fc6159+dirty",
+  "tsk": "The Sleuth Kit ver 4.15.0",
+  "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
+  "hashwalk": "built"
+ }
+}

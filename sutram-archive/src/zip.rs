@@ -912,14 +912,20 @@ impl ZipFs {
         let mut pos = 0u64;
         let mut found: HashSet<u64> = HashSet::new();
         while pos + 4 <= limit {
-            let want = (limit - pos).min(SCAN_WIN) as usize;
-            let win = match self.src.read_slice(pos, want) {
-                Ok(w) => w,
-                Err(e) => {
-                    self.errors.push(FsError::Io(e));
-                    break;
+            let mut want = (limit - pos).min(SCAN_WIN) as usize;
+            // A read fault inside the window must not discard the readable
+            // bytes before it: halve the window until the good prefix reads.
+            let win = loop {
+                match self.src.read_slice(pos, want) {
+                    Ok(w) => break Some(w),
+                    Err(_) if want > 64 => want /= 2,
+                    Err(e) => {
+                        self.errors.push(FsError::Io(e));
+                        break None;
+                    }
                 }
             };
+            let Some(win) = win else { break };
             if win.len() < 4 {
                 break;
             }

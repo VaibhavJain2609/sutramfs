@@ -1,0 +1,13 @@
+{
+  "_comment": "Image manifest for run.py. Paths are relative to differential/. Fields: fs (sutram parser name), id_mode (inode|dirent: how TSK inode numbers relate to sutram ids), case_insensitive (path matching), tsk_fs (fls -f), sutram_opts (extra sutramfs args, e.g. [\"-p\",\"0\"]), container (ewf), raw_twin (raw image the container must decode to), expect (free-text notes).",
+  "images": [
+    {"name": "fat32.dd",  "path": "images/fat32.dd",  "fs": "fat",   "id_mode": "dirent", "case_insensitive": true,  "tsk_fs": "fat"},
+    {"name": "fat32.E01", "path": "images/fat32.E01", "fs": "fat",   "id_mode": "dirent", "case_insensitive": true,  "tsk_fs": "fat",
+     "container": "ewf", "raw_twin": "images/fat32.dd"},
+    {"name": "exfat.dd",  "path": "images/exfat.dd",  "fs": "exfat", "id_mode": "dirent", "case_insensitive": true,  "tsk_fs": "exfat"},
+    {"name": "hfs.dd",    "path": "images/hfs.dd",    "fs": "hfs",   "id_mode": "inode",  "case_insensitive": true,  "tsk_fs": "hfs"},
+    {"name": "ext4.img",  "path": "images/ext4.img",  "fs": "ext4",  "id_mode": "inode",  "case_insensitive": false, "tsk_fs": "ext4"},
+    {"name": "ext4-gen.img", "path": "images/ext4-gen.img", "fs": "ext4", "id_mode": "inode", "case_insensitive": false, "tsk_fs": "ext4",
+     "generated_by": "make_ext4.py", "expect": "live files only (mke2fs -d cannot create deleted entries)"}
+  ]
+}

@@ -38,6 +38,8 @@ pub const MAX_KEYS: usize = 4_000_000;
 pub const MAX_DEPTH: usize = 512;
 /// Values larger than this may live in `db` big-data segments.
 pub const BIG_DATA_THRESHOLD: usize = 0x4000;
+/// Maximum payload of one `db` big-data segment (16344 bytes).
+const DB_SEGMENT_MAX: usize = 16344;
 
 /// Registry value types (`vk` field), names per MSDN.
 pub fn value_type_name(ty: u32) -> &'static str {
@@ -598,7 +600,10 @@ impl Hive {
                         msg: "db segment in free cell".into(),
                     });
                 }
-                buf.extend_from_slice(&sb[..sb.len().min(size - buf.len().min(size))]);
+                // Each segment carries at most 16344 bytes; anything past
+                // that in the cell is 8-byte alignment padding, not data.
+                let room = size - buf.len().min(size);
+                buf.extend_from_slice(&sb[..sb.len().min(DB_SEGMENT_MAX).min(room)]);
             }
             buf.truncate(size);
             return Ok((buf, off as u64, true));

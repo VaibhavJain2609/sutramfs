@@ -44,6 +44,7 @@
 
 pub mod carve;
 mod error;
+pub mod resolve;
 mod traits;
 mod types;
 pub mod util;
