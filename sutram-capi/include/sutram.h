@@ -28,6 +28,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/** Package version of this header, independent of the C ABI version. */
+#define SUTRAM_VERSION_MAJOR 0
+#define SUTRAM_VERSION_MINOR 1
+#define SUTRAM_VERSION_PATCH 0
+
+/** Increment only for breaking changes to public C layouts or functions. */
+#define SUTRAM_ABI_VERSION 1
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -35,13 +43,17 @@ extern "C" {
 /** Opaque mounted-filesystem handle. */
 typedef struct SutramFs SutramFs;
 
-/** Library version string — borrowed, do not free. */
+/** Library package version string — borrowed, do not free. */
 const char *sutram_version(void);
+
+/** ABI version of the linked library; compare with SUTRAM_ABI_VERSION. */
+uint32_t sutram_abi_version(void);
 
 /**
  * Last error on this thread — borrowed, do not free.
- * NULL when the previous call succeeded. Valid until the next sutram_*
- * call on the same thread.
+ * The version queries leave the error state unchanged. Otherwise, NULL
+ * when the previous call succeeded. Valid until the next sutram_* call
+ * on the same thread.
  */
 const char *sutram_last_error(void);
 
