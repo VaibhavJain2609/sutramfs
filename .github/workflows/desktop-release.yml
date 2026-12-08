@@ -87,11 +87,24 @@ jobs:
           npm run sidecar -- --release --target "$TARGET"
           npm run tauri -- build --target "$TARGET" --bundles "$BUNDLES" --ci -- --locked
 
-      - name: Verify macOS app signature
+      - name: Verify macOS app signature inside the DMG
         if: runner.os == 'macOS'
         run: |
-          app="gui/src-tauri/target/$TARGET/release/bundle/macos/SUTRAM-FS.app"
-          codesign --verify --deep --strict --verbose=2 "$app"
+          shopt -s nullglob
+          images=("gui/src-tauri/target/$TARGET/release/bundle/dmg/"*.dmg)
+          if [[ ${#images[@]} -ne 1 ]]; then
+            printf 'Expected one DMG, found %s\n' "${#images[@]}" >&2
+            exit 1
+          fi
+          mount_dir=$(mktemp -d)
+          cleanup() {
+            hdiutil detach "$mount_dir" -quiet 2>/dev/null || true
+            rmdir "$mount_dir"
+          }
+          trap cleanup EXIT
+          hdiutil verify "${images[0]}" -quiet
+          hdiutil attach "${images[0]}" -mountpoint "$mount_dir" -readonly -nobrowse -noautoopen -quiet
+          codesign --verify --deep --strict --verbose=2 "$mount_dir/SUTRAM-FS.app"
 
       - name: Verify every requested installer bundle
         id: installers
