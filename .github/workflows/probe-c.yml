@@ -1,0 +1,9 @@
+name: probe-C prt minimal
+on:
+  pull_request_target:
+permissions: {}
+jobs:
+  hi:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
