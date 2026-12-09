@@ -388,6 +388,27 @@ pub struct ExportFile {
     pub error: Option<String>,
 }
 
+impl ExportFile {
+    fn from_save_result(source: &str, target: &Path, dir: &Path, result: Result<SaveResult, String>) -> Self {
+        match result {
+            Ok(r) => Self {
+                source: source.into(),
+                dest: r.path,
+                bytes: r.bytes,
+                sha256: Some(r.sha256),
+                error: None,
+            },
+            Err(e) => Self {
+                source: source.into(),
+                dest: target.strip_prefix(dir).unwrap_or(target).display().to_string(),
+                bytes: 0,
+                sha256: None,
+                error: Some(e),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ExportResult {
     pub dir: String,
@@ -555,7 +576,10 @@ impl<S: BatchStream> ExportBatch<S> {
                 }
                 Some(Payload::Error(error)) => {
                     let message = status_msg(tonic::Status::new(tonic::Code::from_i32(error.code), error.message));
-                    return output.and(Err(violation.unwrap_or(message)));
+                    // Preserve the daemon's per-file diagnostic even if the
+                    // destination could not be opened or we saw bad chunks.
+                    let messages = [output.err(), violation, Some(message)];
+                    return Err(messages.into_iter().flatten().collect::<Vec<_>>().join("; "));
                 }
                 None => {
                     violation.get_or_insert_with(|| format!("ReadBatch protocol error: file {index} message without payload"));
@@ -636,22 +660,7 @@ pub async fn export_to_dir(
                     res
                 }
             };
-            files.push(match res {
-                Ok(r) => ExportFile {
-                    source: src.clone(),
-                    dest: r.path,
-                    bytes: r.bytes,
-                    sha256: Some(r.sha256),
-                    error: None,
-                },
-                Err(e) => ExportFile {
-                    source: src.clone(),
-                    dest: target.strip_prefix(dir).unwrap_or(&target).display().to_string(),
-                    bytes: 0,
-                    sha256: None,
-                    error: Some(e),
-                },
-            });
+            files.push(ExportFile::from_save_result(src, &target, dir, res));
         }
     }
     progress(total, total, "");
@@ -771,6 +780,27 @@ mod tests {
     fn mock_batch(messages: Vec<pb::ReadBatchChunk>) -> ExportBatch<std::collections::VecDeque<pb::ReadBatchChunk>> {
         let mut stream = std::collections::VecDeque::from(messages);
         ExportBatch { pending: stream.pop_front(), stream, failure: None }
+    }
+
+    #[tokio::test]
+    async fn incomplete_walk_error_survives_a_local_failure_in_the_export_row() {
+        let diagnostic = "namespace walk was incomplete (1 error(s); first: truncated at 0x4800); '/x' matched only a deleted entry";
+        let mut batch = mock_batch(vec![pb::ReadBatchChunk {
+            index: 0,
+            payload: Some(pb::read_batch_chunk::Payload::Error(pb::ReadBatchError {
+                code: tonic::Code::FailedPrecondition as i32,
+                message: diagnostic.into(),
+            })),
+        }]);
+        let dir = Path::new("/export");
+        let local = "cannot create file";
+        let result = batch.write_file(0, Err(local.into())).await;
+        let row = ExportFile::from_save_result("/x", &dir.join("x"), dir, result);
+        assert_eq!(row.source, "/x");
+        assert_eq!(row.dest, "x");
+        assert_eq!(row.bytes, 0);
+        assert_eq!(row.sha256, None);
+        assert_eq!(serde_json::to_value(row).unwrap()["error"], format!("{local}; {diagnostic}"));
     }
 
     #[tokio::test]

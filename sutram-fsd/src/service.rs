@@ -20,7 +20,7 @@ use tonic::metadata::{Ascii, MetadataMap, MetadataValue};
 use tonic::{Request, Response, Status};
 
 use sutram_fs::resolve::{self, BatchResolution, Query, ResolveError};
-use sutram_fs::{FileSystem, FsEntry, FsParser};
+use sutram_fs::{FileSystem, FsEntry, FsError, FsParser};
 
 use crate::convert;
 use crate::handles::{new_mount, HandleTable, Mount};
@@ -206,17 +206,38 @@ fn read_query(path: &str) -> Result<Query<'_>, Status> {
     }
 }
 
-fn read_resolve_status(path: &str, err: ResolveError) -> Status {
+fn read_resolve_status(path: &str, err: ResolveError, incomplete: Option<&str>) -> Status {
     match err {
-        ResolveError::NotFound => not_found_status(path),
+        ResolveError::NotFound => not_found_status(path, incomplete),
         ResolveError::Ambiguous(entries) => {
             ambiguous_status(path, entries.len(), entries.iter().map(|e| e.entry_id))
         }
     }
 }
 
-fn not_found_status(path: &str) -> Status {
-    Status::not_found(format!("no entry at path '{path}'"))
+fn incomplete_walk(errors: &[FsError]) -> Option<String> {
+    errors.first().map(|first| {
+        format!("namespace walk was incomplete ({} error(s); first: {first})", errors.len())
+    })
+}
+
+fn not_found_status(path: &str, incomplete: Option<&str>) -> Status {
+    match incomplete {
+        // Keep the diagnostic before the untrusted path: batch messages are capped.
+        Some(detail) => Status::not_found(format!("{detail}; could not locate '{path}'")),
+        None => Status::not_found(format!("no entry at path '{path}'")),
+    }
+}
+
+fn unsafe_deleted_match(query: &Query<'_>, entry: &FsEntry, incomplete: Option<&str>) -> Option<Status> {
+    // An explicit entry ID does not depend on the live-over-deleted path fallback.
+    if let (Query::Path(path), true, Some(detail)) = (query, entry.is_deleted(), incomplete) {
+        Some(Status::failed_precondition(format!(
+            "{detail}; '{path}' matched only a deleted entry; use entry:<id> to read it explicitly"
+        )))
+    } else {
+        None
+    }
 }
 
 /// Single reads list every candidate. Batch reads pass a bounded sample and
@@ -438,9 +459,13 @@ impl SutramFs for SutramFsService {
         spawn_guarded(tx.clone(), move || {
             let result = (|| {
                 let q = read_query(&req.path)?;
-                let entry = resolve::resolve(mount.fs.as_ref(), &q)
-                    .map_err(|(err, _)| read_resolve_status(&req.path, err))?
-                    .entry;
+                let resolve::Resolved { entry, walk_errors } = resolve::resolve(mount.fs.as_ref(), &q)
+                    .map_err(|(err, errors)| {
+                        read_resolve_status(&req.path, err, incomplete_walk(&errors).as_deref())
+                    })?;
+                if let Some(status) = unsafe_deleted_match(&q, &entry, incomplete_walk(&walk_errors).as_deref()) {
+                    return Err(status);
+                }
                 let mut buf = vec![0; read_chunk_size(req.chunk_size)];
                 stream_file(mount.fs.as_ref(), &entry, req.offset, req.len, &mut buf, |chunk| {
                     tx.blocking_send(Ok(chunk)).is_ok()
@@ -478,7 +503,8 @@ impl SutramFs for SutramFsService {
             let queries: Vec<_> = parsed.iter().filter_map(|q| q.as_ref().ok().cloned()).collect();
             // A panic during the shared walk fails the whole batch through
             // `spawn_guarded`'s stream status, like Read.
-            let (entries, _walk_errors) = resolve::resolve_many(mount.fs.as_ref(), &queries);
+            let (entries, walk_errors) = resolve::resolve_many(mount.fs.as_ref(), &queries);
+            let incomplete = incomplete_walk(&walk_errors);
             let mut entries = entries.into_iter();
             let mut buf = vec![0; read_chunk_size(req.chunk_size)];
             for (index, (path, query)) in req.paths.iter().zip(parsed).enumerate() {
@@ -494,18 +520,24 @@ impl SutramFs for SutramFsService {
                     }))
                     .is_ok()
                 };
-                let resolution = query.map(|_| entries.next().expect("one result per valid query"));
                 // A parser panic while reading one file is that file's error;
                 // the remaining files still follow.
-                let result = resolution.and_then(|resolution| match resolution {
-                    BatchResolution::Found(entry) => catch_parser_panic(|| {
-                        stream_file(mount.fs.as_ref(), &entry, 0, 0, &mut buf, |chunk| {
-                            send(Payload::Chunk(chunk))
-                        })
-                    }),
-                    BatchResolution::NotFound => Err(not_found_status(path)),
-                    BatchResolution::Ambiguous { count, sample } => {
-                        Err(ambiguous_status(path, count, sample.iter().map(|e| e.entry_id)))
+                let result = query.and_then(|query| {
+                    match entries.next().expect("one result per valid query") {
+                        BatchResolution::Found(entry) => {
+                            if let Some(status) = unsafe_deleted_match(&query, &entry, incomplete.as_deref()) {
+                                return Err(status);
+                            }
+                            catch_parser_panic(|| {
+                                stream_file(mount.fs.as_ref(), &entry, 0, 0, &mut buf, |chunk| {
+                                    send(Payload::Chunk(chunk))
+                                })
+                            })
+                        }
+                        BatchResolution::NotFound => Err(not_found_status(path, incomplete.as_deref())),
+                        BatchResolution::Ambiguous { count, sample } => {
+                            Err(ambiguous_status(path, count, sample.iter().map(|e| e.entry_id)))
+                        }
                     }
                 });
                 if let Err(status) = result {

@@ -123,6 +123,73 @@ async fn read_batch_orders_files_and_continues_after_per_file_errors() {
     assert_eq!(status.code(), Code::InvalidArgument);
 }
 
+#[tokio::test]
+async fn incomplete_walk_never_serves_a_shadowed_remnant_as_the_file() {
+    let service = SutramFsService::new(Duration::from_secs(60));
+    let path = "/TESTDIR/_X.TXT";
+    let missing = "/missing";
+    for truncated in [false, true] {
+        let handle = service
+            .mount(Request::new(pb::MountRequest {
+                image: Some(pb::ImageRef {
+                    source: Some(Source::Inline(common::fat12_shadowed_file(truncated))),
+                    ..Default::default()
+                }),
+                options: Some(pb::MountOptionsProto { strict: true, ..Default::default() }),
+                parser: "fat".into(),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .id;
+        let paths = [path, missing, "/HELLO.TXT", "entry:3"];
+        let batch = collect_batch(&service, &handle, paths.map(String::from).to_vec()).await;
+        for (path, outcome) in paths.into_iter().zip(&batch) {
+            let mut single = service
+                .read(Request::new(pb::ReadRequest {
+                    handle_id: handle.clone(),
+                    path: path.into(),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+            match outcome {
+                Ok(expected) => {
+                    let mut bytes = Vec::new();
+                    while let Some(chunk) = single.next().await {
+                        bytes.extend(chunk.unwrap().data);
+                    }
+                    assert_eq!(&bytes, expected);
+                }
+                Err((code, message)) => {
+                    let status = single.next().await.unwrap().unwrap_err();
+                    assert_eq!((status.code() as i32, status.message()), (*code, message.as_str()));
+                    assert!(single.next().await.is_none());
+                }
+            }
+        }
+
+        if truncated {
+            let (code, msg) = batch[0].as_ref().expect_err("must not return the deleted remnant");
+            assert_eq!(*code, Code::FailedPrecondition as i32);
+            assert!(msg.contains("only a deleted entry") && msg.contains(path), "{msg}");
+            let (missing_code, missing_msg) = batch[1].as_ref().unwrap_err();
+            assert_eq!(*missing_code, Code::NotFound as i32);
+            let first = format!("truncated at {:#x}", common::clus_off(8));
+            for msg in [msg, missing_msg] {
+                assert!(msg.contains("namespace walk was incomplete (1 error(s); first: "), "{msg}");
+                assert!(msg.contains(&first), "{msg}");
+            }
+        } else {
+            assert_eq!(batch[0], Ok(b"live".to_vec()));
+            assert_eq!(batch[1], Err((Code::NotFound as i32, "no entry at path '/missing'".into())));
+        }
+        assert_eq!(batch[2], Ok(b"hello forensic world".to_vec()));
+        assert_eq!(batch[3], Ok(b"deleted data".to_vec()), "an explicit entry ID stays usable");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Mock filesystem: panicking reads/walks and a heavily ambiguous path
 // ---------------------------------------------------------------------------
