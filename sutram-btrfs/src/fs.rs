@@ -1087,7 +1087,8 @@ impl BtrfsFs {
     /// Sum of free logical bytes (extent-complement), for `info()`.
     fn free_bytes(&self) -> Option<u64> {
         let unalloc = self.unallocated_logical();
-        Some(unalloc.iter().map(|(_, l)| *l).sum())
+        // Overlapping hostile chunks can sum past u64::MAX.
+        Some(unalloc.iter().fold(0u64, |acc, (_, l)| acc.saturating_add(*l)))
     }
 
     /// Unallocated *logical* ranges: chunk coverage minus extent-tree
@@ -1331,6 +1332,9 @@ impl FileSystem for BtrfsFs {
         ];
         let mut free = Vec::new();
         'outer: for (off, len) in out {
+            // Clamp hostile ranges so every returned (off, len) satisfies
+            // off + len <= u64::MAX.
+            let len = len.min(u64::MAX - off);
             let mut segs = vec![(off, len)];
             for &(roff, rlen) in &reserved {
                 let rend = roff + rlen;

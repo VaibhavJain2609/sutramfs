@@ -14,7 +14,12 @@ fn replay(name: &str) {
     let _ = parser.detect(src.as_ref() as &dyn ByteSource);
     if let Ok(fs) = parser.mount(src) {
         let _ = fs.info();
-        let _ = fs.unallocated_ranges();
+        for (off, len) in fs.unallocated_ranges() {
+            assert!(
+                off.checked_add(len).is_some(),
+                "range ({off:#x}, {len:#x}) overflows u64"
+            );
+        }
         for e in fs.walk().take(2048).flatten() {
             if let Ok(r) = fs.read_file(&e) {
                 let mut sink = Vec::new();
