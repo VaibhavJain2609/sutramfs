@@ -387,6 +387,7 @@ fn orphans_and_broken_chains() {
     // drec whose parent chain is broken → orphan path + note.
     let stray = es.iter().find(|e| e.entry_id == 403).expect("stray entry");
     assert!(stray.meta["note"].contains("parent directory chain"));
+    assert_eq!(stray.meta.get("orphan").map(String::as_str), Some("true"));
     // Sibling-map mismatch: alias3 maps to a different oid.
     let a3 = es
         .iter()

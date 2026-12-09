@@ -141,7 +141,9 @@ fn suspicious_meta_and_orphan_flags() {
     let mut o2 = stub_entry(3, "/list_orphan.bin", EntryKind::File, 4);
     o2.meta = HashMap::from([("orphan_list".into(), "inode 88".into())]);
     fs.push(o2);
-    fs.push(stub_entry(4, "/$LOST/chain_3", EntryKind::File, 4));
+    let mut o3 = stub_entry(4, "/$LOST/chain_3", EntryKind::File, 4);
+    o3.meta.insert("orphan".into(), "true".into());
+    fs.push(o3);
 
     let r = generate(&fs, &opts());
     let meta_anoms: Vec<_> = r
@@ -170,6 +172,31 @@ fn suspicious_meta_and_orphan_flags() {
     assert_eq!(orphans.len(), 3, "{:?}", orphans);
     assert!(orphans.iter().any(|a| a.detail.contains("orphan list")));
     assert!(orphans.iter().any(|a| a.path == "/$LOST/chain_3"));
+}
+
+#[test]
+fn orphan_report_uses_metadata_even_for_identical_paths() {
+    let mut fs = StubFs::new();
+    fs.push(stub_entry(1, "/$ORPHANED", EntryKind::Directory, 0));
+    fs.push(stub_entry(2, "/$ORPHANED/0x4", EntryKind::File, 4));
+    let mut lost = stub_entry(3, "/nest/$LOST/live.bin", EntryKind::File, 4);
+    lost.meta.insert("orphan".into(), "false".into());
+    fs.push(lost);
+
+    let mut orphan = stub_entry(4, "/$ORPHANED/0x4", EntryKind::File, 4);
+    orphan.status = deleted(RecoveryState::Intact);
+    orphan.meta.insert("orphan".into(), "true".into());
+    fs.push(orphan);
+
+    let report = generate(&fs, &opts());
+    let orphans: Vec<_> = report
+        .anomalies
+        .iter()
+        .filter(|a| a.kind == "orphan")
+        .collect();
+    assert_eq!(orphans.len(), 1, "{orphans:?}");
+    assert_eq!(orphans[0].path, "/$ORPHANED/0x4");
+    assert_eq!(orphans[0].detail, "meta flag: orphan");
 }
 
 #[test]

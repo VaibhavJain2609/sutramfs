@@ -820,7 +820,7 @@ impl Img {
 /// (a whole 4 KiB block, or an inode's inline-dentry region).
 /// `entries` = (name, ino, file_type, live); `live:false` writes residue
 /// (dirent + name bytes present, bitmap bit clear).
-fn write_dentries(b: &mut [u8], region_off: usize, len: usize, entries: &[(&[u8], u32, u8, bool)]) {
+pub fn write_dentries(b: &mut [u8], region_off: usize, len: usize, entries: &[(&[u8], u32, u8, bool)]) {
     let nr = len * 8 / (19 * 8 + 1);
     let bitmap_len = nr.div_ceil(8);
     let dentry_off = region_off + bitmap_len + (len - (19 * nr + bitmap_len));

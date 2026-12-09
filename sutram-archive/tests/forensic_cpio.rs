@@ -162,6 +162,8 @@ fn slack_after_trailer_is_carve_candidate() {
         }
     );
     assert_eq!(e.meta["carve_candidate"], "true");
+    assert_eq!(e.meta.get("source").map(String::as_str), Some("archive-slack"));
+    assert!(!e.meta.contains_key("orphan"));
     assert_eq!(e.meta["slack_len"], "40");
     // The slack is real, readable, carvable bytes.
     assert_eq!(fs.unallocated_ranges(), vec![e.allocated_ranges[0]]);

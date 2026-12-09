@@ -4,7 +4,7 @@ import {
   inspectBrowseSelection, pickedRow, type BrowseFilter, type BrowseRow, type SortKey,
 } from "@/lib/browse-index";
 import { directoryProjection, type DirNode } from "@/lib/directory-index";
-import { summarize } from "@/lib/findings";
+import { entryState, summarize } from "@/lib/findings";
 import { indexAt, indexRange, indexSize, put, type Index } from "@/lib/ordered-index";
 import { rowKey } from "@/lib/selection";
 import { appendWalk, deriveView, materializeWalk, newWalkSnapshot, projectWalk, type WalkProjection, type WalkSnapshot } from "@/lib/walk-snapshot";
@@ -125,6 +125,29 @@ describe("walk snapshots", () => {
     expect(builds).toBe(n);
     expect(compares).toBeLessThan(n * 12);
     expect(projectWalk(snapshot, projection, view)).toBe(view);
+  });
+});
+
+describe("Browse orphan provenance", () => {
+  it("never gives a deleted entry an orphan badge from its path", () => {
+    const path = "/$ORPHANED/0x14";
+    expect(entryState(entry(path, { status: "deleted" }))).toBe("Deleted");
+    expect(entryState(entry(path, { status: "deleted", meta: { orphan: "true" } }))).toBe("Orphan");
+  });
+
+  it("does not include orphan rows or counts in a real folder with the same path", () => {
+    const dir = entry("/$ORPHANED", { kind: "directory" });
+    const live = entry("/$ORPHANED/0x14");
+    const orphan = entry(live.path, { entry_id: 20, status: "deleted", meta: { orphan: "true" } });
+    const snapshot = appendWalk(appendWalk(newWalkSnapshot(), [dir, live]), [orphan]);
+    const tree = projectWalk(snapshot, directoryProjection).value;
+    const real = indexAt(tree.children, 0);
+    expect(real?.path).toBe(dir.path);
+    expect(real?.files).toBe(1);
+    expect(real?.deleted).toBe(0);
+    const result = projectWalk(snapshot, browseRows({ dir: dir.path, filter: "All", kind: "all", search: "", regex: false })).value;
+    expect(result.count).toBe(1);
+    expect(result.tail?.entries[0].entry).toBe(live);
   });
 });
 

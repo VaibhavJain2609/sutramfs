@@ -476,6 +476,16 @@ mod tests {
     }
 
     #[test]
+    fn orphan_score_requires_metadata() {
+        for path in ["/$ORPHANED/file.bin", "/$LOST/file.bin"] {
+            let mut e = entry(1, path);
+            assert_eq!(score_entry(&e, &no_signals()).score, 0);
+            e.meta.insert("orphan".into(), "true".into());
+            assert_eq!(score_entry(&e, &no_signals()).score, 10);
+        }
+    }
+
+    #[test]
     fn reputation_scores() {
         let e = entry(1, "/f.bin");
         let s = score_entry(
