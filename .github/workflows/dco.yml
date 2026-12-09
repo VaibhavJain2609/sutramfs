@@ -1,29 +1,12 @@
 name: DCO
 
+# pull_request_target runs this file from the base branch, so a PR cannot
+# edit the check that gates it. That is safe here only because the job never
+# checks out or executes PR content and runs with no token permissions: it
+# reads commit objects into a bare repository and compares trailers.
 on:
-  pull_request:
-    types:
-      - assigned
-      - unassigned
-      - labeled
-      - unlabeled
-      - opened
-      - edited
-      - closed
-      - reopened
-      - synchronize
-      - converted_to_draft
-      - locked
-      - unlocked
-      - enqueued
-      - dequeued
-      - milestoned
-      - demilestoned
-      - ready_for_review
-      - review_requested
-      - review_request_removed
-      - auto_merge_enabled
-      - auto_merge_disabled
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
 
 permissions: {}
 
@@ -37,18 +20,27 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           # Read commit objects only: never check out or execute PR code.
           git init --bare --quiet "$RUNNER_TEMP/dco.git"
           cd "$RUNNER_TEMP/dco.git"
-          git fetch --quiet --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$BASE_SHA" "$HEAD_SHA"
+          # refs/pull/N/head also carries commits from forks.
+          git fetch --quiet --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$BASE_SHA" "+refs/pull/$PR_NUMBER/head:refs/pr-head"
+          if [[ $(git rev-parse refs/pr-head) != "$HEAD_SHA" ]]; then
+            printf '::error::PR head moved while checking (expected %s); re-run the check.\n' "$HEAD_SHA"
+            exit 1
+          fi
 
           same_email() (
             shopt -s nocasematch
             [[ $1 == "$2" ]]
           )
 
-          commits=$(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA")
+          # Only commits this PR adds: anything reachable from the merge-base is
+          # already on the base branch and is not this PR's responsibility.
+          merge_base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          commits=$(git rev-list --no-merges "$HEAD_SHA" --not "$merge_base")
           identity='^(.+) <([^<>]+)>$'
           failed=0
           while IFS= read -r commit; do
