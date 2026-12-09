@@ -76,6 +76,64 @@ fn cached_source_equivalence_random_boundaries_and_eof() {
     }
 }
 
+#[test]
+fn cached_file_source_equivalence_and_resize_bypass() {
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    struct TempFile(PathBuf);
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    let path = std::env::temp_dir().join(format!("sutram-io-cached-{}.raw", std::process::id()));
+    let mut writer = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    let file = TempFile(path);
+    let data = bytes(3 * PAGE + 5);
+    writer.write_all(&data).unwrap();
+    let direct = crate::FileSource::open(&file.0).unwrap();
+    let src = cached(crate::FileSource::open(&file.0).unwrap(), PAGE * 2);
+    assert!(src.inner.cacheable_regular_file());
+    assert!(!src.supports_read_ahead());
+    assert!(!src.supports_read_at_coalescing());
+    for (off, len) in [(1, 5), (62, 5), (129, 7), (193, 4), (193, 10), (199, 2)] {
+        compare_reads(&src, &direct, off, len);
+    }
+
+    assert_eq!(src.read_slice(12, 1).unwrap(), [data[12]]); // warm the first page
+    assert!(src
+        .cache
+        .lock()
+        .unwrap()
+        .pages
+        .iter()
+        .any(|page| page.start == 0));
+    writer.set_len(4).unwrap();
+    // Only a cross-page fallback sees the truncation before regrowth.
+    compare_reads(&src, &direct, 0, PAGE + 1);
+
+    writer.set_len(data.len() as u64).unwrap();
+    assert_eq!(src.read_slice(12, 1).unwrap(), [0]); // no stale cache hit after regrowth
+    assert!(!src.inner.cacheable_regular_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn nonregular_file_source_stays_uncached() {
+    let src = cached(crate::FileSource::open("/dev/null").unwrap(), PAGE);
+    assert!(!src.inner.cacheable_regular_file());
+    assert!(!src.supports_read_ahead());
+    assert_eq!(src.read_at(0, &mut [0; 2]).unwrap(), 0);
+    assert_eq!(src.cache.lock().unwrap().used, 0);
+}
+
 struct TraceSource {
     data: Vec<u8>,
     fault: Fault,
@@ -88,6 +146,7 @@ enum Fault {
     Sector,
     Offset,
     ShortPage,
+    InterruptedPage,
     CrossPage,
 }
 
@@ -111,7 +170,11 @@ impl ByteSource for TraceSource {
     }
 
     fn supports_read_ahead(&self) -> bool {
-        self.fault != Fault::Offset
+        !matches!(self.fault, Fault::Offset | Fault::InterruptedPage)
+    }
+
+    fn cacheable_regular_file(&self) -> bool {
+        matches!(self.fault, Fault::InterruptedPage)
     }
 
     fn read_at(&self, off: u64, buf: &mut [u8]) -> io::Result<usize> {
@@ -129,6 +192,9 @@ impl ByteSource for TraceSource {
             Fault::ShortPage if off == 0 && buf.len() == PAGE => {
                 self.data.read_at(off, &mut buf[..16])
             }
+            Fault::InterruptedPage if off == 0 && buf.len() == PAGE => {
+                Err(io::ErrorKind::Interrupted.into())
+            }
             // Reads inside either page may succeed; that does not imply that
             // a request spanning both pages succeeds.
             Fault::CrossPage if off < PAGE as u64 && end > PAGE as u64 => {
@@ -137,6 +203,20 @@ impl ByteSource for TraceSource {
             _ => self.data.read_at(off, buf),
         }
     }
+}
+
+#[test]
+fn interrupted_regular_file_fill_retries_only_the_requested_range() {
+    let trace = std::sync::Arc::new(TraceSource::new(Fault::InterruptedPage));
+    let src = cached(trace.clone(), PAGE);
+    assert!(!src.supports_read_ahead());
+    let mut buf = [0; 4];
+    for _ in 0..2 {
+        assert_eq!(src.read_at(5, &mut buf).unwrap(), buf.len());
+        assert_eq!(buf, trace.data[5..9]);
+        assert_eq!(trace.take_calls(), [(0, PAGE), (5, 4)]);
+    }
+    assert_eq!(src.cache.lock().unwrap().used, 0);
 }
 
 #[test]

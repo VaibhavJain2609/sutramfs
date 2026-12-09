@@ -38,7 +38,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use sutram_fs::{DetectConfidence, FsParser, MountOptions};
-use sutram_io::ByteSource;
+use sutram_io::{ByteSource, CachedSource};
 
 fn parsers() -> Vec<Box<dyn FsParser>> {
     vec![
@@ -61,10 +61,15 @@ fn usage() -> ! {
 
 fn open_image(path: &str) -> io::Result<Arc<dyn ByteSource>> {
     // sniff raw/E01/VHD/VHDX/QCOW2/split-raw in one place
-    sutram_io::open_image(path).map_err(|e| match e {
+    let src = sutram_io::open_image(path).map_err(|e| match e {
         sutram_io::Error::Io(e) => e,
         e => io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
-    })
+    })?;
+    if std::env::var_os("SUTRAM_READ_CACHE").is_some_and(|value| value == "1") {
+        Ok(sutram_io::into_arc(CachedSource::new(src)))
+    } else {
+        Ok(src)
+    }
 }
 
 /// Optional `-p N`: scope the source to partition N (0-based).

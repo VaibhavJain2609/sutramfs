@@ -16,14 +16,15 @@
 //! * `len()` must be exact and constant for the lifetime of the source.
 //!
 //! `File` implements `ByteSource` via positioned reads on Unix
-//! (`FileExt::read_at`) and Windows (`FileExt::seek_read`). On other targets —
-//! or when a `Mutex`-protected cursor is preferred — wrap the file in
-//! [`std::io::BufReader`]-free [`FileSource`]. Memory-mapped I/O is
+//! (`FileExt::read_at`) and Windows (`FileExt::seek_read`). [`FileSource`]
+//! supplies portable file-backed reads, including sector-aligned device I/O.
+//! Memory-mapped I/O is
 //! deliberately left out of the core impl (no `unsafe`, no mmap dependency);
 //! an mmap-backed `ByteSource` can live behind a feature flag downstream.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 /// A read-only, randomly addressable byte source.
@@ -57,6 +58,16 @@ pub trait ByteSource: Send + Sync {
     /// contained `read_at` would succeed in one call with the same bytes, not
     /// just that an exact read would succeed after retrying `Interrupted`.
     fn supports_read_at_coalescing(&self) -> bool {
+        false
+    }
+
+    /// Whether an explicit page cache may treat this source as an immutable regular file.
+    ///
+    /// Only advertise for a direct regular-file byte source; recheck that its
+    /// length is unchanged before cache use. The cache caller is responsible
+    /// for using immutable evidence. This is not the lifetime-long subrange
+    /// guarantee of [`Self::supports_read_ahead`].
+    fn cacheable_regular_file(&self) -> bool {
         false
     }
 
@@ -239,13 +250,15 @@ impl ByteSource for File {
     }
 }
 
-/// Portable file-backed source using a mutex-guarded seek+read cursor.
+/// Portable file-backed source with a fixed length at open.
 ///
-/// Slower than the positioned-read impls but works on every platform and is
-/// the only option on targets without `FileExt::read_at`/`seek_read`.
+/// Uses positioned I/O for regular files on Unix and a mutex-guarded
+/// seek/read cursor elsewhere, including for raw devices.
 pub struct FileSource {
     file: Mutex<File>,
     len: u64,
+    regular_file: bool,
+    cache_disabled: AtomicBool,
     /// Raw character devices (macOS `/dev/rdisk*`, Linux `/dev/raw*`) reject
     /// reads whose offset or length is not a multiple of the sector size —
     /// reads must go through a sector-aligned bounce window.
@@ -275,6 +288,8 @@ impl FileSource {
         Ok(Self {
             file: Mutex::new(file),
             len,
+            regular_file: meta.is_file(),
+            cache_disabled: AtomicBool::new(false),
             sector_bounce,
         })
     }
@@ -315,11 +330,32 @@ impl ByteSource for FileSource {
         self.len
     }
 
+    fn cacheable_regular_file(&self) -> bool {
+        if !self.regular_file || self.cache_disabled.load(Relaxed) {
+            return false;
+        }
+        // The explicit cache assumes immutable evidence. This length check
+        // detects truncation/extension, not same-length rewrites or a race
+        // with an external writer. Once a change is seen, don't reuse old
+        // pages even if the file is later restored to its original length.
+        let Ok(file) = self.file.lock() else {
+            return false;
+        };
+        if self.cache_disabled.load(Relaxed) {
+            return false;
+        }
+        let unchanged = file.metadata().is_ok_and(|meta| meta.len() == self.len);
+        if !unchanged {
+            self.cache_disabled.store(true, Relaxed);
+        }
+        unchanged
+    }
+
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         if offset >= self.len {
             return Ok(0);
         }
-        let want = buf.len().min((self.len - offset) as usize);
+        let want = (self.len - offset).min(buf.len() as u64) as usize;
         if want == 0 {
             return Ok(0);
         }
@@ -327,6 +363,11 @@ impl ByteSource for FileSource {
             .file
             .lock()
             .map_err(|_| io::Error::other("FileSource lock poisoned"))?;
+        #[cfg(unix)]
+        if self.regular_file {
+            use std::os::unix::fs::FileExt;
+            return FileExt::read_at(&*f, &mut buf[..want], offset);
+        }
         if !self.sector_bounce {
             f.seek(SeekFrom::Start(offset))?;
             return f.read(&mut buf[..want]);
@@ -369,6 +410,9 @@ impl<T: ByteSource + ?Sized> ByteSource for Arc<T> {
     fn supports_read_at_coalescing(&self) -> bool {
         (**self).supports_read_at_coalescing()
     }
+    fn cacheable_regular_file(&self) -> bool {
+        (**self).cacheable_regular_file()
+    }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(offset, buf)
     }
@@ -389,6 +433,9 @@ impl<T: ByteSource + ?Sized> ByteSource for Box<T> {
     }
     fn supports_read_at_coalescing(&self) -> bool {
         (**self).supports_read_at_coalescing()
+    }
+    fn cacheable_regular_file(&self) -> bool {
+        (**self).cacheable_regular_file()
     }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(offset, buf)

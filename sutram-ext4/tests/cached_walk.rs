@@ -2,45 +2,45 @@
 
 mod common;
 
-use std::io;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use sutram_ext4::Ext4Parser;
 use sutram_fs::{EntryKind, FsEntry, FsEntryStatus, FsParser, FsTimestamp, RecoveryState};
-use sutram_io::{ByteSource, CachedSource};
+use sutram_io::{ByteSource, CachedSource, FileSource};
 
 struct CountingSource {
-    data: Arc<Vec<u8>>,
+    file: FileSource,
     reads: Arc<AtomicUsize>,
 }
 
 impl ByteSource for CountingSource {
     fn len(&self) -> u64 {
-        self.data.as_slice().len() as u64
+        self.file.len()
     }
 
-    fn supports_read_ahead(&self) -> bool {
-        // The underlying bytes are immutable for both walks.
-        true
-    }
-
-    fn supports_read_at_coalescing(&self) -> bool {
-        self.data.supports_read_at_coalescing()
+    fn cacheable_regular_file(&self) -> bool {
+        self.file.cacheable_regular_file()
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        self.reads.fetch_add(1, Ordering::Relaxed);
-        self.data.read_at(offset, buf)
+        // Each nonempty, in-range FileSource read on a regular Unix file
+        // issues one pread. The file's metadata checks are not reads.
+        if !buf.is_empty() && offset < self.file.len() {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+        }
+        self.file.read_at(offset, buf)
     }
 }
 
 /// Returns the entries and underlying read counts for mount and walk separately.
-fn walk_image(data: Arc<Vec<u8>>, cached: bool) -> (Vec<FsEntry>, usize, usize) {
+fn walk_image(path: &Path, cached: bool) -> (Vec<FsEntry>, usize, usize) {
     let reads = Arc::new(AtomicUsize::new(0));
     let inner = CountingSource {
-        data,
+        file: FileSource::open(path).expect("open ext4 image read-only"),
         reads: Arc::clone(&reads),
     };
     let source: Arc<dyn ByteSource> = if cached {
@@ -107,10 +107,9 @@ fn assert_same_entry(cached: &FsEntry, uncached: &FsEntry) {
     }
 }
 
-fn assert_walk_equivalence_and_read_reduction(data: Vec<u8>) -> Vec<FsEntry> {
-    let data = Arc::new(data);
-    let (uncached, uncached_mount, uncached_walk) = walk_image(Arc::clone(&data), false);
-    let (cached, cached_mount, cached_walk) = walk_image(data, true);
+fn assert_walk_equivalence_and_read_reduction(path: &Path) -> Vec<FsEntry> {
+    let (uncached, uncached_mount, uncached_walk) = walk_image(path, false);
+    let (cached, cached_mount, cached_walk) = walk_image(path, true);
     let uncached_total = uncached_mount + uncached_walk;
     let cached_total = cached_mount + cached_walk;
     println!(
@@ -133,9 +132,22 @@ fn assert_walk_equivalence_and_read_reduction(data: Vec<u8>) -> Vec<FsEntry> {
     uncached
 }
 
+struct TempImage(PathBuf);
+
+impl Drop for TempImage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 #[test]
 fn cached_ext4_walk_preserves_entries_and_reduces_underlying_reads() {
-    let uncached = assert_walk_equivalence_and_read_reduction(common::build_ext4_walk());
+    let path = std::env::temp_dir().join(format!("sutram-ext4-cached-{}.img", std::process::id()));
+    let mut file = std::fs::File::create_new(&path).unwrap();
+    let image = TempImage(path);
+    file.write_all(&common::build_ext4_walk()).unwrap();
+    drop(file);
+    let uncached = assert_walk_equivalence_and_read_reduction(&image.0);
     let live_files = (common::WALK_DIRS * common::WALK_FILES_PER_DIR) as usize;
     let dirs = 1 + common::WALK_DIRS as usize; // includes the root
     assert_eq!(uncached.len(), dirs + live_files + 1); // plus the deleted inode
@@ -159,14 +171,13 @@ fn cached_ext4_walk_preserves_entries_and_reduces_underlying_reads() {
         }));
 }
 
-/// Test a local corpus snapshot, not live file-backed I/O. Run with
-/// `EXT4_IMG=/path/to/img cargo test --test cached_walk -- --ignored --nocapture`.
+/// Run with `EXT4_IMG=/path/to/img cargo test --test cached_walk -- --ignored --nocapture`.
 #[test]
-#[ignore = "requires EXT4_IMG and enough RAM to load a local corpus image"]
-fn cached_real_ext4_snapshot_reduces_underlying_reads() {
-    let path = std::env::var_os("EXT4_IMG").expect("set EXT4_IMG to a large ext4 image");
-    let data = std::fs::read(path).expect("load immutable ext4 image snapshot");
-    let size = data.len();
-    let entries = assert_walk_equivalence_and_read_reduction(data);
-    println!("ext4 snapshot: {size} bytes, {} entries", entries.len());
+#[ignore = "requires EXT4_IMG to point to an immutable regular file"]
+fn cached_real_ext4_file_reduces_underlying_reads() {
+    let path =
+        PathBuf::from(std::env::var_os("EXT4_IMG").expect("set EXT4_IMG to a large ext4 image"));
+    let size = path.metadata().unwrap().len();
+    let entries = assert_walk_equivalence_and_read_reduction(&path);
+    println!("ext4 file: {size} bytes, {} entries", entries.len());
 }

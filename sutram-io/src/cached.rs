@@ -16,13 +16,13 @@ const CAPACITY: usize = 64 * 1024 * 1024;
 /// enclosing page boundary. If the full page is unavailable, the original
 /// request is retried unchanged. Requests spanning multiple pages go straight
 /// to the source: successful small reads do not prove a larger read succeeds.
-/// Raw `read_at` calls are cached only on sources that also advertise
-/// [`ByteSource::supports_read_at_coalescing`].
+/// On sources with [`ByteSource::supports_read_ahead`], raw `read_at` calls
+/// additionally require [`ByteSource::supports_read_at_coalescing`].
 ///
-/// The inner source must advertise [`ByteSource::supports_read_ahead`] before
-/// any requests can be served from the cache. Otherwise this wrapper passes
-/// through all requests. In particular, a successful page fetch on a plain
-/// [`crate::FileSource`] is not proof that every exact read within it succeeds.
+/// A regular [`crate::FileSource`] can also be cached. Only opt in for files
+/// that will not be modified while the source is open. The original file
+/// length is checked before cache use; devices and other sources without a
+/// cache capability pass through.
 ///
 /// The capacity covers page data, including concurrent fills, but not cache
 /// bookkeeping, caller buffers, or allocations made inside the inner source.
@@ -56,11 +56,20 @@ impl<S: ByteSource> CachedSource<S> {
         &self,
         offset: u64,
         len: usize,
+        exact: bool,
         use_bytes: impl FnOnce(&[u8]) -> T,
     ) -> Option<T> {
-        if self.capacity == 0 || len == 0 || !self.inner.supports_read_ahead() {
+        if self.capacity == 0 || len == 0 {
             return None;
         }
+        // Check even for cross-page reads so an observed resize disables
+        // old cache hits if the original file length is later restored.
+        let stable =
+            self.inner.supports_read_ahead() && (exact || self.inner.supports_read_at_coalescing());
+        if !stable && !self.inner.cacheable_regular_file() {
+            return None;
+        }
+
         let page_size = self.page_size.get() as u64;
         let start = offset - offset % page_size;
         let page_len = self.len().saturating_sub(start).min(page_size) as usize;
@@ -108,13 +117,17 @@ impl<S: ByteSource> CachedSource<S> {
         data.try_reserve_exact(page_len).ok()?;
         data.resize(page_len, 0);
         let mut data = data.into_boxed_slice();
-        if !matches!(self.inner.read_at(start, &mut data), Ok(n) if n == page_len) {
-            if let Ok(mut cache) = self.cache.lock() {
-                // Bounded backoff for the most recent failed speculation,
-                // not a cached error: every caller still makes its exact read.
-                cache.last_failed = Some(start);
+        match self.inner.read_at(start, &mut data) {
+            Ok(n) if n == page_len => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => return None,
+            _ => {
+                if let Ok(mut cache) = self.cache.lock() {
+                    // Bounded backoff for the most recent failed speculation,
+                    // not a cached error: callers still make their exact read.
+                    cache.last_failed = Some(start);
+                }
+                return None;
             }
-            return None;
         }
         let result = use_bytes(&data[base..end]);
         fill.commit(data);
@@ -128,10 +141,9 @@ impl<S: ByteSource> ByteSource for CachedSource<S> {
     }
 
     fn supports_read_ahead(&self) -> bool {
-        // Only replace reads contained in a successful page on an inner
-        // source that already guarantees subrange equivalence. Everything
-        // else retains the inner source's exact-read behavior, so the
-        // wrapper can forward (but cannot strengthen) that guarantee.
+        // Regular-file caching is a caller's explicit immutable-evidence
+        // assumption, not a lifetime-long guarantee for parser speculation.
+        // Forward only the inner source's stronger read-ahead capability.
         self.inner.supports_read_ahead()
     }
 
@@ -140,12 +152,12 @@ impl<S: ByteSource> ByteSource for CachedSource<S> {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
-        // Exact reads retry Interrupted; individual read_at calls do not.
+        // A failed speculation (including Interrupted) never supplies the
+        // result of the raw read: only the original request can do that.
         let len = buf.len();
-        if self.supports_read_at_coalescing()
-            && self
-                .with_page(offset, len, |data| buf.copy_from_slice(data))
-                .is_some()
+        if self
+            .with_page(offset, len, false, |data| buf.copy_from_slice(data))
+            .is_some()
         {
             return Ok(len);
         }
@@ -153,14 +165,15 @@ impl<S: ByteSource> ByteSource for CachedSource<S> {
     }
 
     fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-        if let Some(()) = self.with_page(offset, buf.len(), |data| buf.copy_from_slice(data)) {
+        if let Some(()) = self.with_page(offset, buf.len(), true, |data| buf.copy_from_slice(data))
+        {
             return Ok(());
         }
         self.inner.read_exact_at(offset, buf)
     }
 
     fn read_slice(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-        if let Some(data) = self.with_page(offset, len, <[u8]>::to_vec) {
+        if let Some(data) = self.with_page(offset, len, true, <[u8]>::to_vec) {
             return Ok(data);
         }
         self.inner.read_slice(offset, len)

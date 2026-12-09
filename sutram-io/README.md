@@ -65,19 +65,22 @@ for part in open_partitions(disk)? {
 
 ## Optional read cache
 
-Wrap an immutable source that advertises `ByteSource::supports_read_ahead()`
-with `CachedSource::new(source)` to coalesce small reads into 1 MiB pages.
-The default LRU budget is 64 MiB of page data (resident and in flight);
-`CachedSource::with_limits` changes both limits. A failed page fill retries
-only the original request. Reads that span pages also go straight to the
-inner source so any range-specific error stays visible. Caching individual
-`read_at` calls also requires `ByteSource::supports_read_at_coalescing()`;
-the exact-read guarantee alone doesn't rule out `Interrupted` on a raw read.
+Wrap a read-only `FileSource` for an **immutable regular file** with
+`CachedSource::new(source)` to coalesce small reads into 1 MiB pages. The
+cache checks the file length before use and stops caching if it detects a
+change. The caller must still prevent writes; a length check cannot detect
+a same-length overwrite. Devices, EWF and split images pass through.
 
-Sources that do not advertise read-ahead, including `FileSource`, pass
-through unchanged: a successful large read could still hide the error of
-an exact read on those sources. Neither the CLI nor the engine enables
-this cache by default.
+The default LRU budget is 64 MiB of page data (resident and in flight);
+`CachedSource::with_limits` changes both limits. A failed or short page
+fill retries only the original request. Cross-page reads also go straight
+to the inner source so range-specific errors stay visible.
+
+Sources that advertise `ByteSource::supports_read_ahead()` can also be
+cached. For those sources, caching individual `read_at` calls requires
+`ByteSource::supports_read_at_coalescing()` as well. Neither the CLI nor the
+engine enables this cache by default; set `SUTRAM_READ_CACHE=1` for an
+immutable regular raw image in the CLI.
 
 ## EWF (E01) support
 
