@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use sutram_fs::resolve::{resolve, Query};
 use sutram_fs::{FileSystem, FsError, MountOptions};
-use sutram_io::ByteSource;
+use sutram_io::{ByteSource, CachedSource};
 
 use crate::fs::FatScan;
 use crate::{FatFs, FatType};
@@ -42,16 +42,9 @@ impl ByteSource for CountingSource {
         if (SECTOR as u64..self.fat_end).contains(&offset) {
             self.fat_reads.fetch_add(1, Relaxed);
             self.max_fat_read.fetch_max(buf.len(), Relaxed);
-            let hits_fault = (offset..offset + buf.len() as u64).contains(&self.fault_at);
             match self.fault {
                 Fault::PageError if buf.len() > 4 => {
                     return Err(io::Error::other("page read rejected"))
-                }
-                Fault::EntryError if hits_fault => {
-                    return Err(io::Error::other(format!(
-                        "unreadable FAT byte at {:#x}",
-                        self.fault_at
-                    )));
                 }
                 Fault::ExactEntryError if offset == self.fault_at - 1 && buf.len() == 2 => {
                     return Err(io::Error::other("exact FAT slot read failed"));
@@ -60,6 +53,14 @@ impl ByteSource for CountingSource {
             }
         }
         let n = self.len().saturating_sub(offset).min(buf.len() as u64) as usize;
+        if matches!(self.fault, Fault::EntryError)
+            && (offset..offset + n as u64).contains(&self.fault_at)
+        {
+            return Err(io::Error::other(format!(
+                "unreadable FAT byte at {:#x}",
+                self.fault_at
+            )));
+        }
         let backed = self.prefix.len().saturating_sub(offset as usize).min(n);
         if backed != 0 {
             buf[..backed].copy_from_slice(&self.prefix[offset as usize..][..backed]);
@@ -87,6 +88,15 @@ fn write_entry(image: &mut [u8], variant: FatType, c: u32, value: u32) {
 }
 
 fn mount(variant: FatType, fault: Fault, opts: MountOptions) -> (FatFs, Arc<CountingSource>) {
+    mount_source(variant, fault, opts, false)
+}
+
+fn mount_source(
+    variant: FatType,
+    fault: Fault,
+    opts: MountOptions,
+    cached: bool,
+) -> (FatFs, Arc<CountingSource>) {
     let clusters: u32 = match variant {
         FatType::Fat12 => 4000,
         FatType::Fat16 => 5000,
@@ -156,7 +166,12 @@ fn mount(variant: FatType, fault: Fault, opts: MountOptions) -> (FatFs, Arc<Coun
             + (fault_cluster * bits / 8) as u64
             + if bits == 32 { 3 } else { 1 },
     });
-    let fs = FatFs::mount(src.clone(), opts).unwrap();
+    let source: Arc<dyn ByteSource> = if cached {
+        Arc::new(CachedSource::new(src.clone()))
+    } else {
+        src.clone()
+    };
+    let fs = FatFs::mount(source, opts).unwrap();
     src.fat_reads.store(0, Relaxed);
     src.max_fat_read.store(0, Relaxed);
     (fs, src)
@@ -303,6 +318,28 @@ fn fat_entry_errors_preserve_scan_policies_and_diagnostics() {
     assert_eq!(walk.next().unwrap().unwrap().path, "/HELLO.TXT");
     assert_eq!(walk.next().unwrap().unwrap_err().to_string(), expected[0]);
     assert!(walk.next().is_none());
+}
+
+#[test]
+fn cached_damaged_fat_preserves_scan_results_and_errors() {
+    for opts in [MountOptions::default(), MountOptions::strict()] {
+        let (direct, _) = mount(FatType::Fat12, Fault::EntryError, opts.clone());
+        let (cached, _) = mount_source(FatType::Fat12, Fault::EntryError, opts, true);
+        assert!(cached.src.supports_read_ahead());
+        assert_eq!(cached.info().free_blocks, direct.info().free_blocks);
+        assert_eq!(cached.unallocated_ranges(), direct.unallocated_ranges());
+        let walk = |fs: &FatFs| {
+            fs.walk()
+                .map(|item| {
+                    item.map(|entry| (entry.path, entry.disk_offset, entry.allocated_ranges))
+                        .map_err(|e| e.to_string())
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = walk(&direct);
+        assert!(expected.iter().any(Result::is_err));
+        assert_eq!(walk(&cached), expected);
+    }
 }
 
 #[test]

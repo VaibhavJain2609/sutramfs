@@ -34,6 +34,7 @@
 
 #![forbid(unsafe_code)]
 
+mod cached;
 mod error;
 pub mod le;
 mod partition;
@@ -75,6 +76,7 @@ pub mod qcow2;
 /// [`image::open_image`] into one [`ByteSource`].
 pub mod image;
 
+pub use cached::CachedSource;
 pub use error::{Error, Result};
 pub use image::open_image;
 pub use partition::{

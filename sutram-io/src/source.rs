@@ -51,6 +51,15 @@ pub trait ByteSource: Send + Sync {
         false
     }
 
+    /// Whether a successful full read can replace individual [`Self::read_at`] calls.
+    ///
+    /// In addition to [`Self::supports_read_ahead`], this requires that every
+    /// contained `read_at` would succeed in one call with the same bytes, not
+    /// just that an exact read would succeed after retrying `Interrupted`.
+    fn supports_read_at_coalescing(&self) -> bool {
+        false
+    }
+
     /// Read up to `buf.len()` bytes starting at absolute `offset`.
     ///
     /// Returns the number of bytes read; fewer than `buf.len()` only at EOF.
@@ -147,6 +156,10 @@ impl ByteSource for Vec<u8> {
         true
     }
 
+    fn supports_read_at_coalescing(&self) -> bool {
+        true
+    }
+
     fn len(&self) -> u64 {
         self.as_slice().len() as u64
     }
@@ -158,6 +171,10 @@ impl ByteSource for Vec<u8> {
 
 impl ByteSource for &[u8] {
     fn supports_read_ahead(&self) -> bool {
+        true
+    }
+
+    fn supports_read_at_coalescing(&self) -> bool {
         true
     }
 
@@ -349,8 +366,17 @@ impl<T: ByteSource + ?Sized> ByteSource for Arc<T> {
     fn supports_read_ahead(&self) -> bool {
         (**self).supports_read_ahead()
     }
+    fn supports_read_at_coalescing(&self) -> bool {
+        (**self).supports_read_at_coalescing()
+    }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(offset, buf)
+    }
+    fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        (**self).read_exact_at(offset, buf)
+    }
+    fn read_slice(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        (**self).read_slice(offset, len)
     }
 }
 
@@ -361,8 +387,17 @@ impl<T: ByteSource + ?Sized> ByteSource for Box<T> {
     fn supports_read_ahead(&self) -> bool {
         (**self).supports_read_ahead()
     }
+    fn supports_read_at_coalescing(&self) -> bool {
+        (**self).supports_read_at_coalescing()
+    }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(offset, buf)
+    }
+    fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        (**self).read_exact_at(offset, buf)
+    }
+    fn read_slice(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        (**self).read_slice(offset, len)
     }
 }
 
