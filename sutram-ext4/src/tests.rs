@@ -102,6 +102,16 @@ fn ext4_nsec_timestamps() {
 }
 
 #[test]
+fn zero_inode_mtime_is_present_at_the_unix_epoch() {
+    let ino = mk_inode_with_extents(&[(0, 1, 100)]);
+    let timestamps = ino.timestamps();
+    let modified = timestamps.modified.unwrap();
+    assert_eq!(modified.value, Some(0));
+    assert_eq!(modified.raw_value, 0);
+    assert_eq!(timestamps.deleted.unwrap().value, None);
+}
+
+#[test]
 fn dirent_and_slack_carve() {
     let mut blk = [0u8; 1024];
     // Live entry "a" ino 5, min rec 12, but rec_len covers the whole
