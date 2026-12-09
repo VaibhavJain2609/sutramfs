@@ -8,8 +8,9 @@ provides signature verdicts.
 
 ## 1. Crate layout
 
-Each filesystem parser is an independent repo/crate named `sutram-<fs>`
-(never a cargo workspace member — these become separate public crates):
+Each filesystem parser is an independent crate named `sutram-<fs>`
+(never a Cargo workspace member — these become separate public crates).
+CI discovers their manifests from the repository root (§7):
 
 ```
 sutram-<fs>/
@@ -17,7 +18,6 @@ sutram-<fs>/
 ├── LICENSE-MIT / LICENSE-APACHE      # both files, verbatim
 ├── README.md
 ├── .gitignore                        # /target, Cargo.lock, *.rs.bk
-├── .github/workflows/ci.yml          # matrix CI (§7)
 ├── src/
 │   ├── lib.rs                        # #![forbid(unsafe_code)], docs, re-exports
 │   ├── boot.rs / superblock.rs       # on-disk structure parsing + detect
@@ -231,11 +231,15 @@ files, no network, no external corpora. `sutram-fat`'s
 
 ## 7. CI & repo hygiene
 
-- `.github/workflows/ci.yml` — copy the matrix from `sutram-io`: native
-  `cargo test` on `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`,
-  `x86_64-pc-windows-msvc`; cross test on `aarch64-unknown-linux-gnu` via
-  `cross`; cross *build* for `x86_64-apple-darwin` and
-  `aarch64-pc-windows-msvc`. `RUSTFLAGS: -D warnings`.
+- The [root CI workflow](.github/workflows/ci.yml) is the single source of
+  truth for the Rust matrix. It runs on pushes to `main` and pull requests,
+  discovering every top-level `sutram-*/Cargo.toml` and invoking Cargo with
+  `--manifest-path` for each crate. No crate-local workflow is needed.
+- CI builds and tests on `x86_64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-gnu` (via `cross`), `aarch64-apple-darwin`,
+  `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`.
+  `aarch64-pc-windows-msvc` is build-only. All targets use
+  `RUSTFLAGS=-D warnings`.
 - License: `LICENSE-MIT` + `LICENSE-APACHE` verbatim copies; `license =
   "MIT OR Apache-2.0"` in Cargo.toml.
 - `.gitignore`: `/target`, `Cargo.lock`, `*.rs.bk`.
