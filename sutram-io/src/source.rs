@@ -242,18 +242,19 @@ impl FileSource {
     /// Wrap an already-open `File`.
     pub fn new(file: File) -> io::Result<Self> {
         let meta = file.metadata()?;
-        let mut len = meta.len();
+        let len = meta.len();
         #[cfg(unix)]
-        let sector_bounce = {
+        let (len, sector_bounce) = {
             use std::os::unix::fs::FileTypeExt;
-            meta.file_type().is_char_device()
+            let len = if len == 0 {
+                Self::probe_len(&file)
+            } else {
+                len
+            };
+            (len, meta.file_type().is_char_device())
         };
         #[cfg(not(unix))]
         let sector_bounce = false;
-        #[cfg(unix)]
-        if len == 0 {
-            len = Self::probe_len(&file);
-        }
         Ok(Self {
             file: Mutex::new(file),
             len,
