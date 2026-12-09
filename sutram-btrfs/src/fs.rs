@@ -1336,7 +1336,9 @@ impl FileSystem for BtrfsFs {
                 let rend = roff + rlen;
                 let mut next = Vec::new();
                 for (s, l) in segs {
-                    let e = s + l;
+                    // Hostile stripe offsets can put s + l past u64::MAX; clamp the end
+                    // rather than overflow (panic in debug, wrapped garbage in release).
+                    let e = s.saturating_add(l);
                     if roff >= e || rend <= s {
                         next.push((s, l));
                         continue;
