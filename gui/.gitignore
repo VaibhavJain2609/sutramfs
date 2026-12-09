@@ -3,3 +3,6 @@ node_modules/
 out/
 *.tsbuildinfo
 next-env.d.ts
+.e2e-target/
+playwright-report/
+test-results/

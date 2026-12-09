@@ -1,0 +1,48 @@
+name: GUI browser tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/gui-e2e.yml'
+      - 'gui/**'
+      - 'sutram-*/**'
+  pull_request:
+    paths:
+      - '.github/workflows/gui-e2e.yml'
+      - 'gui/**'
+      - 'sutram-*/**'
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: gui
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install protoc
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: gui-playwright-results
+          path: gui/test-results/
+          if-no-files-found: ignore
