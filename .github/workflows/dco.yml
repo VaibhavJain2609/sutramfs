@@ -1,11 +1,14 @@
 name: DCO
 
-# pull_request_target runs this file from the base branch, so a PR cannot
-# edit the check that gates it. That is safe here only because the job never
-# checks out or executes PR content and runs with no token permissions: it
-# reads commit objects into a bare repository and compares trailers.
+# Triggered on pull_request. pull_request_target fails at startup on this
+# repository (FSS-439), while the same job runs under pull_request. The cost:
+# the workflow file is read from the PR head, so a PR could weaken its own
+# check. Reviewers must treat any change to this file as a change to the merge
+# gate. The job still never checks out or executes PR content and runs with no
+# token permissions: it reads commit objects into a bare repository and
+# compares trailers.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, edited, ready_for_review]
 
 permissions: {}
