@@ -11,8 +11,9 @@ Use `git commit -s` to add your sign-off when committing.
 To sign off commits already on your branch:
 `git rebase --signoff origin/main && git push --force-with-lease`.
 
-The `DCO sign-off` check runs from the base branch, so editing the workflow in
-a pull request does not change the check applied to it. There is no exemption
+The `DCO sign-off` check runs on `pull_request`, so the workflow file comes
+from the pull request itself. Any change to `.github/workflows/dco.yml` is a
+change to the merge gate and needs explicit review. There is no exemption
 for bots: commits made in the GitHub web editor or by a bot need the same
 trailer (enable "Require contributors to sign off on web-based commits" in the
 repository settings for web commits).
