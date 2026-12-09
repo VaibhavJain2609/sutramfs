@@ -1,0 +1,3 @@
+# The crate-list validator runs in Bash on Windows as well as Unix.
+/ci/check-crates.sh text eol=lf
+/ci/crates.txt text eol=lf

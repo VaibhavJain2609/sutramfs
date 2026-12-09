@@ -49,17 +49,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Discover and validate the standalone crates
+      - name: Read and validate the canonical crate list
         id: crates
         run: |
-          if [[ -f ci/crates.txt ]]; then
-            bash ci/check-crates.sh
-            crates=$(awk '{ sub(/\r$/, "") } NF && $1 !~ /^#/ { print $1 }' ci/crates.txt)
-          else
-            # Keep CI working until the canonical list lands on main.
-            manifests=(sutram-*/Cargo.toml)
-            test -f "${manifests[0]}"
-            crates=$(printf '%s\n' "${manifests[@]%/Cargo.toml}")
+          bash ci/check-crates.sh
+          if ! crates=$(awk '{ sub(/\r$/, "") } !NF || $1 ~ /^#/ { next } NF != 1 { exit 1 } { print $1 }' ci/crates.txt); then
+            printf '::error::Expected one crate directory per line in ci/crates.txt\n'
+            exit 1
           fi
           test -n "$crates"
           {
