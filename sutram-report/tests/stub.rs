@@ -131,6 +131,7 @@ fn suspicious_meta_and_orphan_flags() {
         ("inode_cleared".into(), "true".into()),
         ("inode_reused".into(), "5->7".into()),
         ("inode_unallocated".into(), "true".into()),
+        ("carve_candidate".into(), "true".into()),
         // Non-trigger values must NOT flag.
         ("beyond_eod_dup".into(), "x".into()), // unknown key — harmless
     ]);
@@ -159,6 +160,7 @@ fn suspicious_meta_and_orphan_flags() {
         "inode_cleared",
         "inode_reused",
         "inode_unallocated",
+        "carve_candidate",
     ] {
         assert!(
             meta_anoms.iter().any(|a| a.detail.starts_with(key)),
@@ -166,7 +168,7 @@ fn suspicious_meta_and_orphan_flags() {
             r.anomalies
         );
     }
-    assert_eq!(meta_anoms.len(), 7);
+    assert_eq!(meta_anoms.len(), 8);
 
     let orphans: Vec<_> = r.anomalies.iter().filter(|a| a.kind == "orphan").collect();
     assert_eq!(orphans.len(), 3, "{:?}", orphans);
