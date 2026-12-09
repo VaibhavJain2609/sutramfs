@@ -1,6 +1,7 @@
 // Derivations from real walk data: entry state, disguised-file and
 // altered-timestamp findings, recoverability, carve groupings.
 
+import { dirname } from "./format";
 import type { FsEntry } from "./types";
 
 export type EntryState = "Live" | "Deleted" | "Orphan" | "Remnant";
@@ -20,6 +21,12 @@ export function isOrphan(e: FsEntry): boolean {
 /** Records with a generated recovery location rather than an on-disk folder. */
 export function hasSyntheticRecoveryPath(e: FsEntry): boolean {
   return e.meta.synthetic_path === "true";
+}
+
+/** Folder column for recovered rows: the on-disk folder, or why there is none. */
+export function recoveryLocation(e: FsEntry): string {
+  if (!hasSyntheticRecoveryPath(e)) return dirname(e.path);
+  return isOrphan(e) ? "$ORPHANED (parent lost)" : "(recovered — location unknown)";
 }
 
 /** Entries recovered from slack/INDX residue rather than a live record. */
@@ -95,7 +102,8 @@ export function recoverPct(e: FsEntry): number | null {
 
 export function recoverLabel(e: FsEntry): string {
   if (entryState(e) === "Live") return "allocated";
-  if (isOrphan(e)) return "parent folder lost";
+  // A named orphan can still sit in a known folder; only a generated location means the parent is lost.
+  if (isOrphan(e) && hasSyntheticRecoveryPath(e)) return "parent folder lost";
   switch (e.recovery) {
     case "intact":
       return "fully recoverable";

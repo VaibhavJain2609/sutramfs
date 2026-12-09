@@ -46,6 +46,10 @@ const SUSPICIOUS_KEYS: &[(&str, &str)] = &[
         "inode_unallocated",
         "dirent references an unallocated inode",
     ),
+    (
+        "carve_candidate",
+        "unreferenced bytes (e.g. archive slack) worth carving",
+    ),
 ];
 
 /// Knobs for [`generate`]. Defaults are examiner-friendly: hash every

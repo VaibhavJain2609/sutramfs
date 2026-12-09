@@ -355,7 +355,10 @@ fn dangling_dir_item_surfaces() {
     assert_eq!(e.kind, EntryKind::File);
     assert!(e.meta["note"].contains("dangling"));
     // The parent folder is not recovered, so the root location is generated.
-    assert_eq!(e.meta.get("synthetic_path").map(String::as_str), Some("true"));
+    assert_eq!(
+        e.meta.get("synthetic_path").map(String::as_str),
+        Some("true")
+    );
     assert!(!e.meta.contains_key("orphan"));
 }
 

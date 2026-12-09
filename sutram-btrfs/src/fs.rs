@@ -608,7 +608,9 @@ impl BtrfsFs {
             (
                 util::join_path(&tree.mount_prefix(), &util::sanitize_name(stub)),
                 util::sanitize_name(stub),
-                false,
+                // Name residue only: its real parent is not resolved, so the
+                // root location is generated, not on-disk.
+                true,
             )
         } else {
             let uniq = unique_inode(tree.objectid, loc.ino);
@@ -665,7 +667,11 @@ impl BtrfsFs {
         // ---- meta --------------------------------------------------------
         let mut meta: HashMap<String, String> = HashMap::new();
         if synthetic_path {
-            meta.insert("orphan".into(), "true".into());
+            // Name residue keeps its name but not its parent; only
+            // nameless inodes are orphans.
+            if loc.stub.is_none() {
+                meta.insert("orphan".into(), "true".into());
+            }
             meta.insert("synthetic_path".into(), "true".into());
         }
         meta.insert("inode".into(), loc.ino.to_string());
