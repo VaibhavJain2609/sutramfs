@@ -156,8 +156,22 @@ pub fn resolve_many(
     fs: &dyn FileSystem,
     queries: &[Query<'_>],
 ) -> (Vec<BatchResolution>, Vec<FsError>) {
+    resolve_many_cancellable(fs, queries, || false).expect("uncancellable batch")
+}
+
+/// Like [`resolve_many`], but returns `None` on cancellation instead of
+/// reporting partial results. Checks before opening the walk and before
+/// each iterator advance; an in-progress parser call cannot be interrupted.
+pub fn resolve_many_cancellable(
+    fs: &dyn FileSystem,
+    queries: &[Query<'_>],
+    cancelled: impl Fn() -> bool,
+) -> Option<(Vec<BatchResolution>, Vec<FsError>)> {
+    if cancelled() {
+        return None;
+    }
     if queries.is_empty() {
-        return (Vec::new(), Vec::new());
+        return Some((Vec::new(), Vec::new()));
     }
 
     let mut paths: HashMap<&str, Hits> = HashMap::new();
@@ -186,8 +200,16 @@ pub fn resolve_many(
         }
     }
 
+    if cancelled() {
+        return None;
+    }
     let mut walk_errors = Vec::new();
-    for item in fs.walk() {
+    let mut walk = fs.walk();
+    loop {
+        if cancelled() {
+            return None;
+        }
+        let Some(item) = walk.next() else { break };
         let entry = match item {
             Ok(entry) => entry,
             Err(err) => {
@@ -218,6 +240,10 @@ pub fn resolve_many(
         }
     }
 
+    drop(walk);
+    if cancelled() {
+        return None;
+    }
     let (paths, names, ids) = (finish_index(paths), finish_index(names), finish_index(ids));
     let (folded_paths, folded_names) = (finish_index(folded_paths), finish_index(folded_names));
     let results = queries
@@ -228,7 +254,7 @@ pub fn resolve_many(
             Query::EntryId(id) => ids[&id].clone(),
         })
         .collect();
-    (results, walk_errors)
+    (!cancelled()).then_some((results, walk_errors))
 }
 
 fn prefer_exact<'a>(

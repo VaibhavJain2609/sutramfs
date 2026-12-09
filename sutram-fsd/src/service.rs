@@ -503,7 +503,11 @@ impl SutramFs for SutramFsService {
             let queries: Vec<_> = parsed.iter().filter_map(|q| q.as_ref().ok().cloned()).collect();
             // A panic during the shared walk fails the whole batch through
             // `spawn_guarded`'s stream status, like Read.
-            let (entries, walk_errors) = resolve::resolve_many(mount.fs.as_ref(), &queries);
+            let Some((entries, walk_errors)) =
+                resolve::resolve_many_cancellable(mount.fs.as_ref(), &queries, || tx.is_closed())
+            else {
+                return;
+            };
             let incomplete = incomplete_walk(&walk_errors);
             let mut entries = entries.into_iter();
             let mut buf = vec![0; read_chunk_size(req.chunk_size)];

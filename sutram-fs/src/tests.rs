@@ -841,7 +841,7 @@ mod carve_probe_tests {
 }
 
 mod resolve_tests {
-    use crate::resolve::{resolve, resolve_many, BatchResolution, Query, ResolveError};
+    use crate::resolve::{resolve, resolve_many, resolve_many_cancellable, BatchResolution, Query, ResolveError};
     use crate::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -851,6 +851,7 @@ mod resolve_tests {
         items: Vec<(&'static str, u64, bool)>, // path, id, deleted
         err: bool,
         walks: AtomicUsize,
+        yielded: AtomicUsize,
     }
 
     impl FileSystem for ListFs {
@@ -893,7 +894,9 @@ mod resolve_tests {
             if self.err {
                 v.push(Err(FsError::corrupt(1, "x")));
             }
-            Box::new(v.into_iter())
+            Box::new(v.into_iter().inspect(|_| {
+                self.yielded.fetch_add(1, Ordering::Relaxed);
+            }))
         }
         fn read_file(&self, _e: &FsEntry) -> Result<Box<dyn std::io::Read + Send>> {
             Err(FsError::unsupported("n/a"))
@@ -906,7 +909,20 @@ mod resolve_tests {
             items,
             err: false,
             walks: AtomicUsize::new(0),
+            yielded: AtomicUsize::new(0),
         }
+    }
+
+    #[test]
+    fn cancelled_batch_does_not_return_partial_matches_or_advance_the_iterator() {
+        let f = fs("ext4", (0..100).map(|id| ("/x", id, id < 10)).collect());
+        let queries = [Query::Path("/x")];
+        assert!(resolve_many_cancellable(&f, &queries, || true).is_none());
+        assert_eq!(f.walks.load(Ordering::Relaxed), 0);
+        let cancelled = || f.yielded.load(Ordering::Relaxed) >= 5;
+        assert!(resolve_many_cancellable(&f, &queries, cancelled).is_none());
+        assert_eq!(f.walks.load(Ordering::Relaxed), 1);
+        assert_eq!(f.yielded.load(Ordering::Relaxed), 5);
     }
 
     #[test]
