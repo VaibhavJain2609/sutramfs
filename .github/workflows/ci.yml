@@ -1,0 +1,125 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04
+            target: aarch64-unknown-linux-gnu
+            cross: true
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-2025
+            target: aarch64-pc-windows-msvc
+            build-only: true
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: matrix.build-only
+        with:
+          arch: amd64_arm64
+
+      - name: Install protoc (native builds)
+        if: '!matrix.cross'
+        run: |
+          if ! command -v protoc >/dev/null; then
+            case "$RUNNER_OS" in
+              Linux)
+                sudo apt-get update
+                sudo apt-get install -y --no-install-recommends protobuf-compiler ;;
+              macOS) brew install protobuf ;;
+              Windows) choco install protoc --yes --no-progress ;;
+            esac
+          fi
+          protoc --version
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        if: matrix.cross
+        with:
+          tool: cross@0.2.5
+      - name: Set up the Cross image with protoc
+        if: matrix.cross
+        run: docker build --tag sutram-ci-cross --file .github/ci/cross.Dockerfile .github/ci
+
+      - name: Discover the standalone crates
+        id: crates
+        run: |
+          manifests=(sutram-*/Cargo.toml)
+          test -f "${manifests[0]}"
+          {
+            printf 'workspaces<<EOF\n'
+            printf '%s\n' "${manifests[@]%/Cargo.toml}"
+            printf 'EOF\n'
+          } >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+          workspaces: ${{ steps.crates.outputs.workspaces }}
+          # Cache the shared directory once, rather than pruning it separately for each crate.
+          cache-targets: false
+          cache-directories: target
+
+      - name: Build and test the crates
+        env:
+          USE_CROSS: ${{ matrix.cross }}
+          BUILD_ONLY: ${{ matrix.build-only }}
+          CROSS_TARGET_AARCH64_UNKNOWN_LINUX_GNU_IMAGE: sutram-ci-cross
+        run: |
+          tool=cargo
+          if [[ "$USE_CROSS" == true ]]; then tool=cross; fi
+          status=0
+          for manifest in sutram-*/Cargo.toml; do
+            crate=${manifest%/Cargo.toml}
+            printf '::group::%s\n' "$crate"
+            if [[ "$BUILD_ONLY" != true ]]; then
+              if ! "$tool" test --manifest-path "$manifest" --target "$TARGET" --no-fail-fast; then
+                printf '::error::Tests failed for %s (%s)\n' "$crate" "$TARGET"
+                status=1
+              fi
+            fi
+            if ! "$tool" build --manifest-path "$manifest" --target "$TARGET" --release; then
+              printf '::error::Release build failed for %s (%s)\n' "$crate" "$TARGET"
+              status=1
+            fi
+            printf '::endgroup::\n'
+          done
+          exit "$status"
+
+      - name: Test sutram-reputation with all features
+        if: success() && matrix.target == 'x86_64-unknown-linux-gnu'
+        run: cargo test --manifest-path sutram-reputation/Cargo.toml --target "$TARGET" --all-features --no-fail-fast
