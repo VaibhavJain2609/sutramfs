@@ -62,6 +62,10 @@ impl ByteSource for Patched {
     fn len(&self) -> u64 {
         self.inner.len()
     }
+    fn supports_read_ahead(&self) -> bool {
+        // Fixed absolute patches produce the same bytes in any containing read.
+        self.inner.supports_read_ahead()
+    }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.inner.read_at(offset, buf)?;
         for &(p, v) in &self.patches {
