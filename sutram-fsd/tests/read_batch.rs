@@ -4,7 +4,8 @@ mod common;
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use sutram_fs::{
@@ -121,6 +122,99 @@ async fn read_batch_orders_files_and_continues_after_per_file_errors() {
         panic!("oversized batch was accepted");
     };
     assert_eq!(status.code(), Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn incomplete_walk_never_serves_a_shadowed_remnant_as_the_file() {
+    let service = SutramFsService::new(Duration::from_secs(60));
+    let path = "/TESTDIR/_X.TXT";
+    let missing = "/missing";
+    for truncated in [false, true] {
+        let handle = service
+            .mount(Request::new(pb::MountRequest {
+                image: Some(pb::ImageRef {
+                    source: Some(Source::Inline(common::fat12_shadowed_file(truncated))),
+                    ..Default::default()
+                }),
+                options: Some(pb::MountOptionsProto { strict: true, ..Default::default() }),
+                parser: "fat".into(),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .id;
+        let pinned = format!("entry:3:{}:deleted:{path}", common::clus_off(4) + 96);
+        let wrong_path = format!("entry:3:{}:deleted:{path}:wrong", common::clus_off(4) + 96);
+        let signed = format!("entry:+3:{}:deleted:{path}", common::clus_off(4) + 96);
+        let paths = [
+            path,
+            missing,
+            "/HELLO.TXT",
+            "entry:3",
+            "/hello.txt",
+            &pinned,
+            &wrong_path,
+            "entry:3:500:deleted",
+            &signed,
+        ];
+        let batch = collect_batch(&service, &handle, paths.map(String::from).to_vec()).await;
+        for (path, outcome) in paths.into_iter().zip(&batch) {
+            let mut single = service
+                .read(Request::new(pb::ReadRequest {
+                    handle_id: handle.clone(),
+                    path: path.into(),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+            match outcome {
+                Ok(expected) => {
+                    let mut bytes = Vec::new();
+                    while let Some(chunk) = single.next().await {
+                        bytes.extend(chunk.unwrap().data);
+                    }
+                    assert_eq!(&bytes, expected);
+                }
+                Err((code, message)) => {
+                    let status = single.next().await.unwrap().unwrap_err();
+                    assert_eq!((status.code() as i32, status.message()), (*code, message.as_str()));
+                    assert!(single.next().await.is_none());
+                }
+            }
+        }
+
+        if truncated {
+            let (code, msg) = batch[0].as_ref().expect_err("must not return the deleted remnant");
+            assert_eq!(*code, Code::FailedPrecondition as i32);
+            assert!(msg.contains("only a deleted entry") && msg.contains(path), "{msg}");
+            assert!(msg.contains(&pinned), "candidate entry reference missing: {msg}");
+            let (folded_code, folded_msg) = batch[4].as_ref().expect_err("folded-only live match");
+            assert_eq!(*folded_code, Code::FailedPrecondition as i32);
+            assert!(folded_msg.contains("case folding") && folded_msg.contains("/hello.txt"), "{folded_msg}");
+            let (id_code, id_msg) = batch[3].as_ref().expect_err("bare ID may hide a live entry");
+            assert_eq!(*id_code, Code::FailedPrecondition as i32);
+            assert!(id_msg.contains(&pinned), "{id_msg}");
+            let (missing_code, missing_msg) = batch[1].as_ref().unwrap_err();
+            assert_eq!(*missing_code, Code::NotFound as i32);
+            let first = format!("truncated at {:#x}", common::clus_off(8));
+            for msg in [msg, missing_msg, folded_msg] {
+                assert!(msg.contains("namespace walk was incomplete (1 error(s); first: "), "{msg}");
+                assert!(msg.contains(&first), "{msg}");
+            }
+        } else {
+            assert_eq!(batch[0], Ok(b"live".to_vec()));
+            assert_eq!(batch[4], Ok(b"hello forensic world".to_vec()));
+            assert_eq!(batch[3], Ok(b"deleted data".to_vec()), "clean walks retain bare IDs");
+            assert_eq!(batch[1], Err((Code::NotFound as i32, "no entry at path '/missing'".into())));
+        }
+        assert_eq!(batch[2], Ok(b"hello forensic world".to_vec()));
+        let (signed_code, _) = batch[8].as_ref().expect_err("signed numbers are not canonical");
+        assert_eq!(*signed_code, Code::InvalidArgument as i32);
+        assert_eq!(batch[5], Ok(b"deleted data".to_vec()), "a pinned deleted record stays usable");
+        assert_eq!(batch[6].as_ref().unwrap_err().0, Code::NotFound as i32);
+        assert_eq!(batch[7].as_ref().unwrap_err().0, Code::InvalidArgument as i32);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -314,6 +408,82 @@ async fn read_batch_walk_panic_fails_the_whole_batch() {
         .unwrap()
         .into_inner();
     assert_eq!(single.next().await.unwrap().unwrap_err().message(), status.message());
+}
+
+/// Block the first iterator read until the test drops the client response.
+struct CountingFs {
+    yielded: Arc<AtomicUsize>,
+    started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    resume: Mutex<mpsc::Receiver<()>>,
+    released: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl Drop for CountingFs {
+    fn drop(&mut self) {
+        let _ = self.released.take().unwrap().send(());
+    }
+}
+
+impl FileSystem for CountingFs {
+    fn info(&self) -> FsInfo {
+        FsInfo { fs_type: "counting".into(), ..Default::default() }
+    }
+
+    fn source(&self) -> Arc<dyn sutram_io::ByteSource> {
+        Arc::new(Vec::<u8>::new())
+    }
+
+    fn walk(&self) -> Box<dyn Iterator<Item = FsResult<FsEntry>> + Send + '_> {
+        Box::new((0..10_000).map(|i| {
+            self.yielded.fetch_add(1, Ordering::Relaxed);
+            if i == 0 {
+                self.started.lock().unwrap().take().unwrap().send(()).unwrap();
+                self.resume.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+            Ok(mock_entry("/file", i))
+        }))
+    }
+
+    fn read_file(&self, _: &FsEntry) -> FsResult<Box<dyn Read + Send>> {
+        panic!("a cancelled request must not read a file")
+    }
+}
+
+#[tokio::test]
+async fn dropping_read_batch_response_stops_the_walk_and_releases_the_worker() {
+    let service = SutramFsService::new(Duration::from_secs(60));
+    let handles = service.handles();
+    let (started, walking) = tokio::sync::oneshot::channel();
+    let (resume, blocked) = mpsc::channel();
+    let (released, stopped) = tokio::sync::oneshot::channel();
+    let yielded = Arc::new(AtomicUsize::new(0));
+    let handle = handles.insert(sutram_fsd::handles::new_mount(
+        Box::new(CountingFs {
+            yielded: Arc::clone(&yielded),
+            started: Mutex::new(Some(started)),
+            resume: Mutex::new(blocked),
+            released: Some(released),
+        }),
+        "counting",
+        "in-memory".into(),
+        None,
+        None,
+    ));
+    let response = service
+        .read_batch(Request::new(pb::ReadBatchRequest {
+            handle_id: handle.clone(),
+            paths: vec!["/file".into()],
+            chunk_size: 0,
+        }))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), walking).await.unwrap().unwrap();
+    // The worker has the only remaining mount reference when the walker resumes.
+    drop(handles.remove(&handle).unwrap());
+    drop(response);
+    resume.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), stopped).await.unwrap().unwrap();
+    assert_eq!(yielded.load(Ordering::Relaxed), 1, "advanced the walk after disconnect");
 }
 
 #[tokio::test]

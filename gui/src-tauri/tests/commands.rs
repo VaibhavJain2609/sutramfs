@@ -20,7 +20,7 @@ use sutramfs_desktop_lib::commands::carve::{carve_op, CarveArgs};
 use sutramfs_desktop_lib::commands::core::{
     detect_op, health_op, journal_op, mount_op, unmount_op, walk_op, MountArgs, WalkArgs,
 };
-use sutramfs_desktop_lib::commands::data::{export_to_dir, hash_op, read_entry_op, ExportArgs, ReadArgs};
+use sutramfs_desktop_lib::commands::data::{export_to_dir, hash_op, read_entry_op, ExportArgs, ExportSource, ReadArgs};
 use sutramfs_desktop_lib::commands::local::{copy_range, fs_list_op, fs_read_op};
 use sutramfs_desktop_lib::commands::stream::{Cancel, Sink};
 use sutramfs_desktop_lib::daemon::Daemon;
@@ -208,7 +208,7 @@ async fn commands_end_to_end() {
         &d,
         &ExportArgs {
             handle: handle.clone(),
-            paths: paths.clone(),
+            paths: paths.iter().cloned().map(ExportSource::Path).collect(),
             manifest: true,
         },
         &out,
@@ -230,7 +230,7 @@ async fn commands_end_to_end() {
         &d,
         &ExportArgs {
             handle: handle.clone(),
-            paths: paths.clone(),
+            paths: paths.iter().cloned().map(ExportSource::Path).collect(),
             manifest: false,
         },
         &out,

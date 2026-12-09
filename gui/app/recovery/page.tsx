@@ -7,7 +7,7 @@ import { useToast } from "@/lib/toast";
 import { useWalk, useWorkspace } from "@/lib/workspace";
 import { materializeWalk } from "@/lib/walk-snapshot";
 import { useActivity } from "@/lib/activity";
-import { csvCell, saveBlob } from "@/lib/download";
+import { csvCell, escapeLine, saveBlob } from "@/lib/download";
 import { basename, dirname, errMsg, fmtBytes, fmtCount } from "@/lib/format";
 import { entryState, isGone, recoverPct, recoveryBucket } from "@/lib/findings";
 import type { FsEntry } from "@/lib/types";
@@ -22,7 +22,7 @@ const PAGE = 300;
 const TONE = { Intact: "var(--color-success-dot)", Partial: "var(--color-partial)", Lost: "var(--color-dot)", Unknown: "var(--color-line-strong)" };
 
 function key(e: FsEntry) {
-  return `${e.entry_id}|${e.path}`;
+  return `${e.entry_ref ?? e.entry_id}|${e.path}`;
 }
 
 function DeletedFiles() {
@@ -64,12 +64,15 @@ function DeletedFiles() {
     setErr(null);
     setProgress({ done: 0, total: chosen.length, current: "" });
     try {
-      const res = await api.exportEntries(volume, chosen.map((e) => e.path), { manifest, onProgress: setProgress });
+      const res = await api.recoverEntries(volume, chosen, { manifest, onProgress: setProgress });
       if (!res) return;
       const failed = res.files.filter((f) => f.error);
-      for (const f of res.files) {
+      const protocolErrors = res.protocol_errors ?? [];
+      const errors = [...failed.map((f) => `${f.source}: ${f.error}`), ...protocolErrors.map(escapeLine)];
+      for (const [index, f] of res.files.entries()) {
         if (f.error) continue;
-        const e = chosen.find((c) => c.path === f.source);
+        // Result rows preserve request order, even for identical source paths.
+        const e = chosen[index];
         addExport({
           t: Date.now(), mount: volume, path: f.source, name: basename(f.source), bytes: f.bytes || e?.size || 0,
           sha256: f.sha256 ?? undefined,
@@ -88,9 +91,10 @@ function DeletedFiles() {
           .join("\n");
         saveBlob("original-timestamps.csv", head + body, "text/csv");
       }
-      addLog(`Recovered ${res.files.length - failed.length} files${manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}`);
-      if (failed.length) setErr(failed.map((f) => `${f.source}: ${f.error}`).join("\n"));
-      toast.push(`Recovered ${res.files.length - failed.length} of ${res.files.length} files`, failed.length ? "error" : "success");
+      const protocolNote = protocolErrors.length ? " (batch protocol error)" : "";
+      addLog(`Recovered ${res.files.length - failed.length} files${manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}${protocolNote}`);
+      if (errors.length) setErr(errors.join("\n"));
+      toast.push(`Recovered ${res.files.length - failed.length} of ${res.files.length} files${protocolNote}`, errors.length ? "error" : "success");
       setSel(new Set());
     } catch (e) {
       setErr(errMsg(e));

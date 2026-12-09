@@ -31,6 +31,22 @@ const CHUNK: u32 = 256 * 1024;
 /// Upper bound on files per export call.
 const MAX_EXPORT: usize = 100_000;
 
+fn record_path(reference: &str) -> Option<&str> {
+    reference.strip_prefix("entry:")?.splitn(4, ':').nth(3)
+}
+
+fn check_read_reference(reference: &str) -> Result<(), String> {
+    if let Some(path) = record_path(reference) {
+        // `entry:` plus two decimal u64s, state, and separators fit in 64 bytes.
+        if reference.len() - path.len() > 64 || reference.contains('\0') {
+            return Err("invalid entry reference".into());
+        }
+        check_fs_path(path)
+    } else {
+        check_fs_path(reference)
+    }
+}
+
 /// Stream a file's recoverable bytes through `f`. Returns bytes delivered.
 pub async fn read_stream(
     daemon: &Daemon,
@@ -41,7 +57,7 @@ pub async fn read_stream(
     mut f: impl FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<u64, String> {
     check_handle(handle)?;
-    check_fs_path(path)?;
+    check_read_reference(path)?;
     let mut c = daemon.client().await?;
     let mut stream = c
         .read(pb::ReadRequest {
@@ -373,9 +389,34 @@ pub async fn save_entry(
 #[derive(Debug, Deserialize)]
 pub struct ExportArgs {
     pub handle: String,
-    pub paths: Vec<String>,
+    pub paths: Vec<ExportSource>,
     #[serde(default)]
     pub manifest: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum ExportSource {
+    Path(String),
+    Record { path: String, reference: String },
+}
+
+impl ExportSource {
+    fn paths(&self) -> (&str, &str) {
+        match self {
+            Self::Path(path) => (path, path),
+            Self::Record { path, reference } => (path, reference),
+        }
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let (path, reference) = self.paths();
+        check_fs_path(path)?;
+        if matches!(self, Self::Record { .. }) && record_path(reference) != Some(path) {
+            return Err("entry reference does not match the selected path".into());
+        }
+        check_read_reference(reference)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -388,11 +429,34 @@ pub struct ExportFile {
     pub error: Option<String>,
 }
 
+impl ExportFile {
+    fn from_save_result(source: &str, target: &Path, dir: &Path, result: Result<SaveResult, String>) -> Self {
+        match result {
+            Ok(r) => Self {
+                source: source.into(),
+                dest: r.path,
+                bytes: r.bytes,
+                sha256: Some(r.sha256),
+                error: None,
+            },
+            Err(e) => Self {
+                source: source.into(),
+                dest: target.strip_prefix(dir).unwrap_or(target).display().to_string(),
+                bytes: 0,
+                sha256: None,
+                error: Some(e),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ExportResult {
     pub dir: String,
     pub files: Vec<ExportFile>,
     pub manifest: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub protocol_errors: Vec<String>,
 }
 
 /// UTC "YYYYMMDDTHHMMSSZ" and ISO-8601 forms of now, without a date crate.
@@ -420,12 +484,15 @@ fn utc_now() -> (String, String) {
 }
 
 const MAX_BATCH_PATHS: usize = 1000;
+// The daemon has no more work after the terminal. Do not hang on a stream
+// that never closes and never yields another message.
+const BATCH_END_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 // Leave ample headroom below tonic's default 4 MiB message limit.
 const MAX_BATCH_BYTES: usize = 1024 * 1024;
 
 /// Build the next bounded request. Invalid local paths still have a place in
 /// the export results but do not take up an index in the daemon's stream.
-fn export_batch_request(handle: &str, remaining: &[String]) -> (usize, pb::ReadBatchRequest) {
+fn export_batch_request(handle: &str, remaining: &[ExportSource]) -> (usize, pb::ReadBatchRequest) {
     let mut request = pb::ReadBatchRequest {
         handle_id: handle.into(),
         paths: Vec::new(),
@@ -434,13 +501,14 @@ fn export_batch_request(handle: &str, remaining: &[String]) -> (usize, pb::ReadB
     // Field tags + worst-case length/varint overhead for handle, chunk and paths.
     let mut bytes = handle.len() + 16;
     let mut count = 0;
-    for path in remaining.iter().take(MAX_BATCH_PATHS) {
-        if check_fs_path(path).is_ok() {
-            bytes += path.len() + 6;
+    for source in remaining.iter().take(MAX_BATCH_PATHS) {
+        if source.validate().is_ok() {
+            let (_, reference) = source.paths();
+            bytes += reference.len() + 6;
             if bytes > MAX_BATCH_BYTES {
                 break;
             }
-            request.paths.push(path.clone());
+            request.paths.push(reference.into());
         }
         count += 1;
     }
@@ -489,6 +557,36 @@ impl BatchStream for tonic::Streaming<pb::ReadBatchChunk> {
 }
 
 impl<S: BatchStream> ExportBatch<S> {
+    async fn next_chunk(&mut self) -> NextBatchChunk {
+        match self.pending.take() {
+            Some(msg) => Ok(Some(msg)),
+            None => self.stream.next_chunk().await,
+        }
+    }
+
+    /// Once every expected file has been handled, only a clean end of stream
+    /// is valid. Keep this error separate from already-verified files.
+    async fn finish(&mut self, expected_files: u32) -> Result<(), String> {
+        if let Some(failure) = &self.failure {
+            return Err(format!("ReadBatch protocol error: stream did not finish: {failure}"));
+        }
+        let next = tokio::time::timeout(BATCH_END_TIMEOUT, self.next_chunk())
+            .await
+            .map_err(|_| "ReadBatch protocol error: timed out waiting for end of stream".to_owned())?;
+        match next {
+            Ok(None) => Ok(()),
+            Ok(Some(msg)) if msg.index >= expected_files => Err(format!(
+                "ReadBatch protocol error: file index {} out of range for {expected_files} requested files",
+                msg.index
+            )),
+            Ok(Some(msg)) => Err(format!(
+                "ReadBatch protocol error: trailing message for file {} after the final terminal",
+                msg.index
+            )),
+            Err(status) => Err(format!("ReadBatch protocol error: expected end of stream: {}", status_msg(status))),
+        }
+    }
+
     /// Stream file `index` of the batch into `output`. Chunks must carry
     /// this index and contiguous offsets from 0; a violation fails only this
     /// file. Its remaining messages are still drained, and a message for a
@@ -506,11 +604,7 @@ impl<S: BatchStream> ExportBatch<S> {
         let mut received = 0u64;
         let mut violation: Option<String> = None;
         let failure = loop {
-            let next = match self.pending.take() {
-                Some(msg) => Ok(Some(msg)),
-                None => self.stream.next_chunk().await,
-            };
-            let msg = match next {
+            let msg = match self.next_chunk().await {
                 Ok(Some(msg)) => msg,
                 Ok(None) => break "incomplete ReadBatch response".into(),
                 Err(status) => break status_msg(status),
@@ -555,7 +649,10 @@ impl<S: BatchStream> ExportBatch<S> {
                 }
                 Some(Payload::Error(error)) => {
                     let message = status_msg(tonic::Status::new(tonic::Code::from_i32(error.code), error.message));
-                    return output.and(Err(violation.unwrap_or(message)));
+                    // Preserve the daemon's per-file diagnostic even if the
+                    // destination could not be opened or we saw bad chunks.
+                    let messages = [output.err(), violation, Some(message)];
+                    return Err(messages.into_iter().flatten().collect::<Vec<_>>().join("; "));
                 }
                 None => {
                     violation.get_or_insert_with(|| format!("ReadBatch protocol error: file {index} message without payload"));
@@ -593,6 +690,7 @@ pub async fn export_to_dir(
     }
     let total = args.paths.len();
     let mut files = Vec::with_capacity(total);
+    let mut protocol_errors = Vec::new();
     let mut supports_batch = true;
     while files.len() < total {
         let start = files.len();
@@ -612,12 +710,13 @@ pub async fn export_to_dir(
             (total - start, Ok(None))
         };
         let mut index = 0;
-        for src in &args.paths[start..start + count] {
+        for source in &args.paths[start..start + count] {
+            let (src, reference) = source.paths();
             progress(files.len(), total, src);
             // Choose the destination only after the previous file has either
             // been completed or had its partial file removed.
             let target = unique_path(&dir.join(safe_relative(src)));
-            let res = match check_fs_path(src) {
+            let res = match source.validate() {
                 Err(e) => Err(e),
                 Ok(()) => {
                     let parent = create_parent(&target);
@@ -627,7 +726,7 @@ pub async fn export_to_dir(
                             batch.write_file(index, output).await
                         }
                         Ok(None) => match parent {
-                            Ok(()) => write_entry_to(daemon, &args.handle, src, &target, false).await,
+                            Ok(()) => write_entry_to(daemon, &args.handle, reference, &target, false).await,
                             Err(e) => Err(e),
                         },
                         Err(e) => parent.and_then(|()| EntryOutput::open(&target, false, daemon)).and(Err(e.clone())),
@@ -636,22 +735,12 @@ pub async fn export_to_dir(
                     res
                 }
             };
-            files.push(match res {
-                Ok(r) => ExportFile {
-                    source: src.clone(),
-                    dest: r.path,
-                    bytes: r.bytes,
-                    sha256: Some(r.sha256),
-                    error: None,
-                },
-                Err(e) => ExportFile {
-                    source: src.clone(),
-                    dest: target.strip_prefix(dir).unwrap_or(&target).display().to_string(),
-                    bytes: 0,
-                    sha256: None,
-                    error: Some(e),
-                },
-            });
+            files.push(ExportFile::from_save_result(src, &target, dir, res));
+        }
+        if let Ok(Some(batch)) = &mut batch {
+            if let Err(error) = batch.finish(index).await {
+                protocol_errors.push(error);
+            }
         }
     }
     progress(total, total, "");
@@ -667,6 +756,9 @@ pub async fn export_to_dir(
             files.iter().filter(|f| f.error.is_none()).count(),
             files.iter().filter(|f| f.error.is_some()).count()
         ));
+        for error in &protocol_errors {
+            s.push_str(&format!("# {}\n", escape_line(error)));
+        }
         s.push_str("# columns: sha256  destination (relative to this file); source path and byte count follow as comments\n");
         for f in &files {
             let rel = Path::new(&f.dest)
@@ -686,14 +778,24 @@ pub async fn export_to_dir(
                 _ => {}
             }
         }
-        let mut fh = OpenOptions::new()
+        OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&mpath)
-            .map_err(|e| format!("{}: {e}", mpath.display()))?;
-        fh.write_all(s.as_bytes())
-            .and_then(|_| fh.sync_all())
-            .map_err(|e| format!("{}: {e}", mpath.display()))?;
+            .and_then(|mut fh| {
+                fh.write_all(s.as_bytes())?;
+                fh.sync_all()
+            })
+            .map_err(|e| {
+                let manifest_error = format!("{}: {e}", mpath.display());
+                std::iter::once(manifest_error)
+                    .chain(protocol_errors.iter().map(|error| escape_line(error)))
+                    .chain(files.iter().filter_map(|f| {
+                        f.error.as_ref().map(|error| format!("{}: {}", escape_line(&f.source), escape_line(error)))
+                    }))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })?;
         Some(mpath.display().to_string())
     } else {
         None
@@ -703,6 +805,7 @@ pub async fn export_to_dir(
         dir: dir.display().to_string(),
         files,
         manifest,
+        protocol_errors,
     })
 }
 
@@ -736,19 +839,37 @@ mod tests {
     fn export_requests_bound_path_count_and_encoded_size() {
         use prost::Message as _;
 
-        let mut paths = vec!["/a".to_owned(); MAX_BATCH_PATHS + 1];
-        paths[1] = "/invalid\0".into();
+        let mut paths: Vec<_> = (0..=MAX_BATCH_PATHS).map(|_| ExportSource::Path("/a".into())).collect();
+        paths[1] = ExportSource::Path("/invalid\0".into());
         let (count, request) = export_batch_request("mh-test", &paths);
         assert_eq!(count, MAX_BATCH_PATHS);
         assert_eq!(request.paths.len(), count - 1);
         assert!(request.paths.iter().all(|path| path == "/a"));
 
         let long = "/".to_owned() + &"é".repeat((super::super::MAX_PATH_LEN - 1) / 2);
-        let paths = vec![long; MAX_BATCH_PATHS];
+        let paths: Vec<_> = (0..MAX_BATCH_PATHS).map(|_| ExportSource::Path(long.clone())).collect();
         let (count, request) = export_batch_request(&"h".repeat(256), &paths);
         assert!(count > 0 && count < paths.len());
         assert_eq!(request.paths.len(), count);
         assert!(request.encoded_len() <= MAX_BATCH_BYTES);
+    }
+
+    #[test]
+    fn recovery_record_reference_is_separate_from_output_and_manifest_path() {
+        let args: ExportArgs = serde_json::from_value(serde_json::json!({
+            "handle": "mh-test",
+            "paths": [{ "path": "/docs/old.txt", "reference": "entry:9223372036854775809:512:deleted:/docs/old.txt" }],
+            "manifest": true,
+        })).unwrap();
+        let (count, request) = export_batch_request(&args.handle, &args.paths);
+        assert_eq!(count, 1);
+        assert_eq!(request.paths, ["entry:9223372036854775809:512:deleted:/docs/old.txt"]);
+        let (source, _) = args.paths[0].paths();
+        let dir = Path::new("/export");
+        let target = dir.join(safe_relative(source));
+        let row = ExportFile::from_save_result(source, &target, dir, Err("incomplete walk".into()));
+        assert_eq!(row.source, "/docs/old.txt");
+        assert_eq!(Path::new(&row.dest), Path::new("docs/old.txt"));
     }
 
     impl BatchStream for std::collections::VecDeque<pb::ReadBatchChunk> {
@@ -771,6 +892,27 @@ mod tests {
     fn mock_batch(messages: Vec<pb::ReadBatchChunk>) -> ExportBatch<std::collections::VecDeque<pb::ReadBatchChunk>> {
         let mut stream = std::collections::VecDeque::from(messages);
         ExportBatch { pending: stream.pop_front(), stream, failure: None }
+    }
+
+    #[tokio::test]
+    async fn incomplete_walk_error_survives_a_local_failure_in_the_export_row() {
+        let diagnostic = "namespace walk was incomplete (1 error(s); first: truncated at 0x4800); '/x' matched only a deleted entry";
+        let mut batch = mock_batch(vec![pb::ReadBatchChunk {
+            index: 0,
+            payload: Some(pb::read_batch_chunk::Payload::Error(pb::ReadBatchError {
+                code: tonic::Code::FailedPrecondition as i32,
+                message: diagnostic.into(),
+            })),
+        }]);
+        let dir = Path::new("/export");
+        let local = "cannot create file";
+        let result = batch.write_file(0, Err(local.into())).await;
+        let row = ExportFile::from_save_result("/x", &dir.join("x"), dir, result);
+        assert_eq!(row.source, "/x");
+        assert_eq!(row.dest, "x");
+        assert_eq!(row.bytes, 0);
+        assert_eq!(row.sha256, None);
+        assert_eq!(serde_json::to_value(row).unwrap()["error"], format!("{local}; {diagnostic}"));
     }
 
     #[tokio::test]
@@ -871,6 +1013,55 @@ mod tests {
         .await;
         assert!(out[0].0.is_err() && !out[0].1);
         assert_eq!(out[1], (Ok(b"b".to_vec()), true));
+    }
+
+    #[tokio::test]
+    async fn batch_rejects_trailing_message_after_a_verified_file() {
+        let dir = std::env::temp_dir().join(format!("sutram-export-trailing-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("x");
+        let daemon = Daemon::default();
+        let mut batch = mock_batch(vec![
+            batch_chunk(0, 0, b"ok", false),
+            batch_chunk(0, 2, b"", true),
+            batch_chunk(0, 2, b"extra", false),
+        ]);
+        let saved = batch.write_file(0, EntryOutput::open(&target, false, &daemon)).await.unwrap();
+        assert_eq!(saved.sha256, hex::encode(Sha256::digest(b"ok")));
+        assert_eq!(batch.finish(1).await.unwrap_err(), "ReadBatch protocol error: trailing message for file 0 after the final terminal");
+        assert_eq!(fs::read(&target).unwrap(), b"ok");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn batch_rejects_out_of_range_indexes_from_pending_or_stream() {
+        for after_terminal in [false, true] {
+            let mut messages = vec![batch_chunk(1, 0, b"extra", true)];
+            if after_terminal {
+                messages.insert(0, batch_chunk(0, 0, b"", true));
+            }
+            let mut batch = mock_batch(messages);
+            assert_eq!(batch.write_file(0, Err("no local output".into())).await.unwrap_err(), "no local output");
+            assert_eq!(batch.finish(1).await.unwrap_err(), "ReadBatch protocol error: file index 1 out of range for 1 requested files");
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_requires_clean_end_of_stream_after_the_last_terminal() {
+        struct FailedStream;
+        impl BatchStream for FailedStream {
+            async fn next_chunk(&mut self) -> NextBatchChunk {
+                Err(tonic::Status::unavailable("lost connection"))
+            }
+        }
+        let mut batch = ExportBatch {
+            stream: FailedStream,
+            pending: Some(batch_chunk(0, 0, b"", true)),
+            failure: None,
+        };
+        let _ = batch.write_file(0, Err("no local output".into())).await;
+        assert_eq!(batch.finish(1).await.unwrap_err(), "ReadBatch protocol error: expected end of stream: lost connection");
+        assert_eq!(mock_batch(vec![]).finish(0).await, Ok(()));
     }
 
     #[test]

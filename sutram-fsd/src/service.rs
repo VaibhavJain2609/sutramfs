@@ -20,7 +20,7 @@ use tonic::metadata::{Ascii, MetadataMap, MetadataValue};
 use tonic::{Request, Response, Status};
 
 use sutram_fs::resolve::{self, BatchResolution, Query, ResolveError};
-use sutram_fs::{FileSystem, FsEntry, FsParser};
+use sutram_fs::{FileSystem, FsEntry, FsError, FsParser};
 
 use crate::convert;
 use crate::handles::{new_mount, HandleTable, Mount};
@@ -197,26 +197,73 @@ fn read_chunk_size(hint: u32) -> usize {
     }
 }
 
-/// `entry:<id>` addresses an entry by the id Walk reported.
+/// `entry:<id>` addresses an entry by ID. `entry:<id>:<offset>:<state>:<path>`
+/// pins a particular walk record even when IDs or metadata are shared.
 fn read_query(path: &str) -> Result<Query<'_>, Status> {
-    match path.strip_prefix("entry:").map(str::parse::<u64>) {
-        Some(Ok(id)) => Ok(Query::EntryId(id)),
-        Some(Err(_)) => Err(Status::invalid_argument(format!("bad entry reference '{path}'"))),
-        None => Ok(Query::Path(path)),
+    let Some(reference) = path.strip_prefix("entry:") else {
+        return Ok(Query::Path(path));
+    };
+    let mut parts = reference.splitn(4, ':');
+    let invalid = || Status::invalid_argument(format!("bad entry reference '{path}'"));
+    // ASCII digits only: `u64::from_str` also takes a leading '+', and a
+    // selector should have exactly one spelling.
+    let number = |s: &str| -> Option<u64> {
+        let digits = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| s.parse().ok()).flatten()
+    };
+    let id = parts.next().and_then(number).ok_or_else(invalid)?;
+    match (parts.next(), parts.next(), parts.next()) {
+        (None, None, None) => Ok(Query::EntryId(id)),
+        (Some(offset), Some(state @ ("live" | "deleted")), Some(path)) => Ok(Query::EntryRecord {
+            id,
+            disk_offset: number(offset).ok_or_else(invalid)?,
+            deleted: state == "deleted",
+            path,
+        }),
+        _ => Err(invalid()),
     }
 }
 
-fn read_resolve_status(path: &str, err: ResolveError) -> Status {
+fn read_resolve_status(path: &str, err: ResolveError, incomplete: Option<&str>) -> Status {
     match err {
-        ResolveError::NotFound => not_found_status(path),
+        ResolveError::NotFound => not_found_status(path, incomplete),
         ResolveError::Ambiguous(entries) => {
             ambiguous_status(path, entries.len(), entries.iter().map(|e| e.entry_id))
         }
     }
 }
 
-fn not_found_status(path: &str) -> Status {
-    Status::not_found(format!("no entry at path '{path}'"))
+fn incomplete_walk(errors: &[FsError]) -> Option<String> {
+    errors.first().map(|first| {
+        format!("namespace walk was incomplete ({} error(s); first: {first})", errors.len())
+    })
+}
+
+fn not_found_status(path: &str, incomplete: Option<&str>) -> Status {
+    match incomplete {
+        // Keep the diagnostic before the untrusted path: batch messages are capped.
+        Some(detail) => Status::not_found(format!("{detail}; could not locate '{path}'")),
+        None => Status::not_found(format!("no entry at path '{path}'")),
+    }
+}
+
+fn unsafe_read_match(path: &str, query: &Query<'_>, entry: &FsEntry, incomplete: Option<&str>) -> Option<Status> {
+    let detail = incomplete?;
+    let reason = match query {
+        // Both resolvers prefer exact paths. A different spelling could
+        // only have come from case folding, and the exact path may be hidden.
+        Query::Path(path) if *path != entry.path => "matched only through case folding",
+        // Even a bare ID can be shared with a live entry that we didn't reach.
+        Query::Path(_) | Query::EntryId(_) if entry.is_deleted() => "matched only a deleted entry",
+        // Deliberately allow a live exact match: it needs neither fallback.
+        // Pinned records already match ID, offset, exact path and state.
+        _ => return None,
+    };
+    let state = if entry.is_deleted() { "deleted" } else { "live" };
+    Some(Status::failed_precondition(format!(
+        "{detail}; {reason}; use 'entry:{}:{}:{state}:{}' to read the candidate for '{path}' explicitly",
+        entry.entry_id, entry.disk_offset, entry.path
+    )))
 }
 
 /// Single reads list every candidate. Batch reads pass a bounded sample and
@@ -438,9 +485,13 @@ impl SutramFs for SutramFsService {
         spawn_guarded(tx.clone(), move || {
             let result = (|| {
                 let q = read_query(&req.path)?;
-                let entry = resolve::resolve(mount.fs.as_ref(), &q)
-                    .map_err(|(err, _)| read_resolve_status(&req.path, err))?
-                    .entry;
+                let resolve::Resolved { entry, walk_errors } = resolve::resolve(mount.fs.as_ref(), &q)
+                    .map_err(|(err, errors)| {
+                        read_resolve_status(&req.path, err, incomplete_walk(&errors).as_deref())
+                    })?;
+                if let Some(status) = unsafe_read_match(&req.path, &q, &entry, incomplete_walk(&walk_errors).as_deref()) {
+                    return Err(status);
+                }
                 let mut buf = vec![0; read_chunk_size(req.chunk_size)];
                 stream_file(mount.fs.as_ref(), &entry, req.offset, req.len, &mut buf, |chunk| {
                     tx.blocking_send(Ok(chunk)).is_ok()
@@ -478,7 +529,12 @@ impl SutramFs for SutramFsService {
             let queries: Vec<_> = parsed.iter().filter_map(|q| q.as_ref().ok().cloned()).collect();
             // A panic during the shared walk fails the whole batch through
             // `spawn_guarded`'s stream status, like Read.
-            let (entries, _walk_errors) = resolve::resolve_many(mount.fs.as_ref(), &queries);
+            let Some((entries, walk_errors)) =
+                resolve::resolve_many_cancellable(mount.fs.as_ref(), &queries, || tx.is_closed())
+            else {
+                return;
+            };
+            let incomplete = incomplete_walk(&walk_errors);
             let mut entries = entries.into_iter();
             let mut buf = vec![0; read_chunk_size(req.chunk_size)];
             for (index, (path, query)) in req.paths.iter().zip(parsed).enumerate() {
@@ -494,18 +550,24 @@ impl SutramFs for SutramFsService {
                     }))
                     .is_ok()
                 };
-                let resolution = query.map(|_| entries.next().expect("one result per valid query"));
                 // A parser panic while reading one file is that file's error;
                 // the remaining files still follow.
-                let result = resolution.and_then(|resolution| match resolution {
-                    BatchResolution::Found(entry) => catch_parser_panic(|| {
-                        stream_file(mount.fs.as_ref(), &entry, 0, 0, &mut buf, |chunk| {
-                            send(Payload::Chunk(chunk))
-                        })
-                    }),
-                    BatchResolution::NotFound => Err(not_found_status(path)),
-                    BatchResolution::Ambiguous { count, sample } => {
-                        Err(ambiguous_status(path, count, sample.iter().map(|e| e.entry_id)))
+                let result = query.and_then(|query| {
+                    match entries.next().expect("one result per valid query") {
+                        BatchResolution::Found(entry) => {
+                            if let Some(status) = unsafe_read_match(path, &query, &entry, incomplete.as_deref()) {
+                                return Err(status);
+                            }
+                            catch_parser_panic(|| {
+                                stream_file(mount.fs.as_ref(), &entry, 0, 0, &mut buf, |chunk| {
+                                    send(Payload::Chunk(chunk))
+                                })
+                            })
+                        }
+                        BatchResolution::NotFound => Err(not_found_status(path, incomplete.as_deref())),
+                        BatchResolution::Ambiguous { count, sample } => {
+                            Err(ambiguous_status(path, count, sample.iter().map(|e| e.entry_id)))
+                        }
                     }
                 });
                 if let Err(status) = result {

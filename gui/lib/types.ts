@@ -68,6 +68,8 @@ export interface FsEntry {
   path: string;
   name: string;
   entry_id: number;
+  /** Lossless selector prefix, completed with the exact path for Recovery. */
+  entry_ref?: string;
   kind: string; // "file" | "directory" | "symlink" | "other"
   size: number;
   disk_offset: number;

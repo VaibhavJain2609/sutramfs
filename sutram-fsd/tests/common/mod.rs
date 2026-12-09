@@ -104,3 +104,24 @@ pub fn fat12_image() -> Vec<u8> {
     img[f + 0x40..f + 0x44].copy_from_slice(b"PE\0\0"); // real PE sig
     img
 }
+
+/// Two TESTDIR entries expose a remnant and a live file at the same path,
+/// with BROKEN between them in walk order. Truncation removes only BROKEN's
+/// data, so a strict walk stops before reading the live file's directory.
+#[allow(dead_code)] // This fixture is only used by the read_batch integration target.
+pub fn fat12_shadowed_file(truncate_directory: bool) -> Vec<u8> {
+    let mut img = fat12_image();
+    for c in [6, 7, 8] {
+        set_fat12(&mut img, c, 0xFFF);
+    }
+    dent(&mut img, clus_off(4) + 96, &[0xE5, b'X'], b"TXT", 0x20, 3, 12);
+    dent(&mut img, ROOT_OFF + 32, b"TESTDIR", b"", 0x10, 4, 0);
+    dent(&mut img, ROOT_OFF + 64, b"BROKEN", b"", 0x10, 8, 0);
+    dent(&mut img, ROOT_OFF + 96, b"TESTDIR", b"", 0x10, 6, 0);
+    dent(&mut img, clus_off(6), b"_X", b"TXT", 0x20, 7, 4);
+    img[clus_off(7)..clus_off(7) + 4].copy_from_slice(b"live");
+    if truncate_directory {
+        img.truncate(clus_off(8));
+    }
+    img
+}
