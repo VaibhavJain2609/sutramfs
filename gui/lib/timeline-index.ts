@@ -182,10 +182,10 @@ export function timelineWindow(a: TimelineIndex, b: TimelineIndex, day: number |
       const ai = epochFirst(x), bi = epochFirst(y);
       let nextA = ai.next(), nextB = bi.next();
       while (limit-- > 0 && (!nextA.done || !nextB.done)) {
-        if (nextB.done || (!nextA.done && compareDisplay(nextA.value, nextB.value) < 0)) {
+        if (!nextA.done && (nextB.done || compareDisplay(nextA.value, nextB.value) < 0)) {
           yield nextA.value;
           nextA = ai.next();
-        } else {
+        } else if (!nextB.done) {
           yield nextB.value;
           nextB = bi.next();
         }

@@ -180,8 +180,14 @@ impl Inode {
     /// Without the extension fields (ext2/rev0 or small inodes) the
     /// granularity is whole seconds.
     pub(crate) fn timestamps(&self) -> Timestamps {
+        let mut modified = ext4_ts(self.mtime, self.mtime_extra, "ext4-mtime");
+        // The inode's mtime field is present even when its stored bits are
+        // zero. Preserve that forensic signal, rather than reporting it unset.
+        if modified.raw_value == 0 {
+            modified.value = Some(0);
+        }
         Timestamps {
-            modified: Some(ext4_ts(self.mtime, self.mtime_extra, "ext4-mtime")),
+            modified: Some(modified),
             accessed: Some(ext4_ts(self.atime, self.atime_extra, "ext4-atime")),
             changed: Some(ext4_ts(self.ctime, self.ctime_extra, "ext4-ctime")),
             created: self
