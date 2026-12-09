@@ -72,6 +72,14 @@ jobs:
         if: matrix.cross
         with:
           tool: cross@0.2.5
+      # Tests such as sutram-fsd's CLI tests also spawn ARM64 child processes.
+      - name: Register QEMU for ARM64 subprocesses
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: matrix.cross
+        with:
+          platforms: arm64
+          image: docker.io/tonistiigi/binfmt@sha256:d3b963f787999e6c0219a48dba02978769286ff61a5f4d26245cb6a6e5567ea3
+          cache-image: false
       - name: Set up the Cross image with protoc
         if: matrix.cross
         run: docker build --tag sutram-ci-cross --file .github/ci/cross.Dockerfile .github/ci
