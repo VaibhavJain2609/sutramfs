@@ -54,6 +54,14 @@ jobs:
         if: matrix.build-only
         with:
           arch: amd64_arm64
+      - name: Select the ARM64 MSVC linker
+        if: matrix.build-only
+        shell: pwsh
+        run: |
+          # Git Bash adds its unrelated link.exe to PATH.
+          $linker = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\arm64\link.exe'
+          if (!(Test-Path -LiteralPath $linker -PathType Leaf)) { throw "MSVC linker not found: $linker" }
+          "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=$linker" >> $env:GITHUB_ENV
 
       - name: Install protoc (native builds)
         if: '!matrix.cross'
