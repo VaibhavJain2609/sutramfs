@@ -200,6 +200,8 @@ export interface ExportResult {
   /** Destination directory (desktop); null in browser mode. */
   dir: string | null;
   files: ExportFileResult[];
+  /** Batch stream errors not attributable to an individual file. */
+  protocol_errors?: string[];
   /** Path (desktop) or download name (browser) of the manifest, if written. */
   manifest: string | null;
 }

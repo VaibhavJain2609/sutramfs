@@ -414,6 +414,8 @@ pub struct ExportResult {
     pub dir: String,
     pub files: Vec<ExportFile>,
     pub manifest: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub protocol_errors: Vec<String>,
 }
 
 /// UTC "YYYYMMDDTHHMMSSZ" and ISO-8601 forms of now, without a date crate.
@@ -441,6 +443,9 @@ fn utc_now() -> (String, String) {
 }
 
 const MAX_BATCH_PATHS: usize = 1000;
+// The daemon has no more work after the terminal. Do not hang on a stream
+// that never closes and never yields another message.
+const BATCH_END_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 // Leave ample headroom below tonic's default 4 MiB message limit.
 const MAX_BATCH_BYTES: usize = 1024 * 1024;
 
@@ -510,6 +515,36 @@ impl BatchStream for tonic::Streaming<pb::ReadBatchChunk> {
 }
 
 impl<S: BatchStream> ExportBatch<S> {
+    async fn next_chunk(&mut self) -> NextBatchChunk {
+        match self.pending.take() {
+            Some(msg) => Ok(Some(msg)),
+            None => self.stream.next_chunk().await,
+        }
+    }
+
+    /// Once every expected file has been handled, only a clean end of stream
+    /// is valid. Keep this error separate from already-verified files.
+    async fn finish(&mut self, expected_files: u32) -> Result<(), String> {
+        if let Some(failure) = &self.failure {
+            return Err(format!("ReadBatch protocol error: stream did not finish: {failure}"));
+        }
+        let next = tokio::time::timeout(BATCH_END_TIMEOUT, self.next_chunk())
+            .await
+            .map_err(|_| "ReadBatch protocol error: timed out waiting for end of stream".to_owned())?;
+        match next {
+            Ok(None) => Ok(()),
+            Ok(Some(msg)) if msg.index >= expected_files => Err(format!(
+                "ReadBatch protocol error: file index {} out of range for {expected_files} requested files",
+                msg.index
+            )),
+            Ok(Some(msg)) => Err(format!(
+                "ReadBatch protocol error: trailing message for file {} after the final terminal",
+                msg.index
+            )),
+            Err(status) => Err(format!("ReadBatch protocol error: expected end of stream: {}", status_msg(status))),
+        }
+    }
+
     /// Stream file `index` of the batch into `output`. Chunks must carry
     /// this index and contiguous offsets from 0; a violation fails only this
     /// file. Its remaining messages are still drained, and a message for a
@@ -527,11 +562,7 @@ impl<S: BatchStream> ExportBatch<S> {
         let mut received = 0u64;
         let mut violation: Option<String> = None;
         let failure = loop {
-            let next = match self.pending.take() {
-                Some(msg) => Ok(Some(msg)),
-                None => self.stream.next_chunk().await,
-            };
-            let msg = match next {
+            let msg = match self.next_chunk().await {
                 Ok(Some(msg)) => msg,
                 Ok(None) => break "incomplete ReadBatch response".into(),
                 Err(status) => break status_msg(status),
@@ -617,6 +648,7 @@ pub async fn export_to_dir(
     }
     let total = args.paths.len();
     let mut files = Vec::with_capacity(total);
+    let mut protocol_errors = Vec::new();
     let mut supports_batch = true;
     while files.len() < total {
         let start = files.len();
@@ -662,6 +694,11 @@ pub async fn export_to_dir(
             };
             files.push(ExportFile::from_save_result(src, &target, dir, res));
         }
+        if let Ok(Some(batch)) = &mut batch {
+            if let Err(error) = batch.finish(index).await {
+                protocol_errors.push(error);
+            }
+        }
     }
     progress(total, total, "");
 
@@ -676,6 +713,9 @@ pub async fn export_to_dir(
             files.iter().filter(|f| f.error.is_none()).count(),
             files.iter().filter(|f| f.error.is_some()).count()
         ));
+        for error in &protocol_errors {
+            s.push_str(&format!("# {}\n", escape_line(error)));
+        }
         s.push_str("# columns: sha256  destination (relative to this file); source path and byte count follow as comments\n");
         for f in &files {
             let rel = Path::new(&f.dest)
@@ -695,14 +735,24 @@ pub async fn export_to_dir(
                 _ => {}
             }
         }
-        let mut fh = OpenOptions::new()
+        OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&mpath)
-            .map_err(|e| format!("{}: {e}", mpath.display()))?;
-        fh.write_all(s.as_bytes())
-            .and_then(|_| fh.sync_all())
-            .map_err(|e| format!("{}: {e}", mpath.display()))?;
+            .and_then(|mut fh| {
+                fh.write_all(s.as_bytes())?;
+                fh.sync_all()
+            })
+            .map_err(|e| {
+                let manifest_error = format!("{}: {e}", mpath.display());
+                std::iter::once(manifest_error)
+                    .chain(protocol_errors.iter().map(|error| escape_line(error)))
+                    .chain(files.iter().filter_map(|f| {
+                        f.error.as_ref().map(|error| format!("{}: {}", escape_line(&f.source), escape_line(error)))
+                    }))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })?;
         Some(mpath.display().to_string())
     } else {
         None
@@ -712,6 +762,7 @@ pub async fn export_to_dir(
         dir: dir.display().to_string(),
         files,
         manifest,
+        protocol_errors,
     })
 }
 
@@ -901,6 +952,55 @@ mod tests {
         .await;
         assert!(out[0].0.is_err() && !out[0].1);
         assert_eq!(out[1], (Ok(b"b".to_vec()), true));
+    }
+
+    #[tokio::test]
+    async fn batch_rejects_trailing_message_after_a_verified_file() {
+        let dir = std::env::temp_dir().join(format!("sutram-export-trailing-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("x");
+        let daemon = Daemon::default();
+        let mut batch = mock_batch(vec![
+            batch_chunk(0, 0, b"ok", false),
+            batch_chunk(0, 2, b"", true),
+            batch_chunk(0, 2, b"extra", false),
+        ]);
+        let saved = batch.write_file(0, EntryOutput::open(&target, false, &daemon)).await.unwrap();
+        assert_eq!(saved.sha256, hex::encode(Sha256::digest(b"ok")));
+        assert_eq!(batch.finish(1).await.unwrap_err(), "ReadBatch protocol error: trailing message for file 0 after the final terminal");
+        assert_eq!(fs::read(&target).unwrap(), b"ok");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn batch_rejects_out_of_range_indexes_from_pending_or_stream() {
+        for after_terminal in [false, true] {
+            let mut messages = vec![batch_chunk(1, 0, b"extra", true)];
+            if after_terminal {
+                messages.insert(0, batch_chunk(0, 0, b"", true));
+            }
+            let mut batch = mock_batch(messages);
+            assert_eq!(batch.write_file(0, Err("no local output".into())).await.unwrap_err(), "no local output");
+            assert_eq!(batch.finish(1).await.unwrap_err(), "ReadBatch protocol error: file index 1 out of range for 1 requested files");
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_requires_clean_end_of_stream_after_the_last_terminal() {
+        struct FailedStream;
+        impl BatchStream for FailedStream {
+            async fn next_chunk(&mut self) -> NextBatchChunk {
+                Err(tonic::Status::unavailable("lost connection"))
+            }
+        }
+        let mut batch = ExportBatch {
+            stream: FailedStream,
+            pending: Some(batch_chunk(0, 0, b"", true)),
+            failure: None,
+        };
+        let _ = batch.write_file(0, Err("no local output".into())).await;
+        assert_eq!(batch.finish(1).await.unwrap_err(), "ReadBatch protocol error: expected end of stream: lost connection");
+        assert_eq!(mock_batch(vec![]).finish(0).await, Ok(()));
     }
 
     #[test]
