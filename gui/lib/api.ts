@@ -466,7 +466,11 @@ export const api = {
       if (!reference) {
         // Older saved rows did not store a lossless selector. Never guess a
         // rounded ID/offset or fall back to reading by path.
-        if (!Number.isSafeInteger(entry.entry_id) || !Number.isSafeInteger(entry.disk_offset)) {
+        if (
+          !Number.isSafeInteger(entry.entry_id) ||
+          !Number.isSafeInteger(entry.disk_offset) ||
+          (entry.status !== "live" && entry.status !== "deleted")
+        ) {
           throw new Error(`Rescan the volume to recover ${entry.path}: exact entry identity is missing`);
         }
         reference = `entry:${entry.entry_id}:${entry.disk_offset}:${entry.status}`;

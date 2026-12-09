@@ -50,4 +50,9 @@ describe("Recovery export", () => {
     const old = { ...entry("/old"), entry_id: Number.MAX_SAFE_INTEGER + 1, status: "deleted" };
     expect(() => api.recoverEntries("mh-test", [old])).toThrow("Rescan the volume");
   });
+
+  it("does not build a selector from an unknown entry state", () => {
+    const odd = { ...entry("/odd"), entry_id: 7, disk_offset: 512, status: "orphan" };
+    expect(() => api.recoverEntries("mh-test", [odd])).toThrow("Rescan the volume");
+  });
 });

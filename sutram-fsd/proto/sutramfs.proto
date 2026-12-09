@@ -218,7 +218,12 @@ message FsEntryProto {
 message ReadRequest {
   string handle_id = 1;
   // Path as reported by Walk, "entry:<id>", or a pinned walk record
-  // "entry:<id>:<disk_offset>:<live|deleted>:<exact_path>" (ID and offset in decimal).
+  // "entry:<id>:<disk_offset>:<live|deleted>:<exact_path>" (ID and offset as
+  // plain decimal digits). When the namespace walk reported errors, a path or
+  // bare "entry:<id>" that resolves only to a deleted entry, or a path matched
+  // only through case folding, fails with FAILED_PRECONDITION and names the
+  // pinned selector to use instead. Bare "entry:<id>" reads of deleted entries
+  // therefore stop working on damaged images; use the pinned form.
   string path = 2;
   // Logical file offset to start at.
   uint64 offset = 3;

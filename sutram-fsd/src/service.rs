@@ -205,12 +205,18 @@ fn read_query(path: &str) -> Result<Query<'_>, Status> {
     };
     let mut parts = reference.splitn(4, ':');
     let invalid = || Status::invalid_argument(format!("bad entry reference '{path}'"));
-    let id = parts.next().and_then(|s| s.parse().ok()).ok_or_else(invalid)?;
+    // ASCII digits only: `u64::from_str` also takes a leading '+', and a
+    // selector should have exactly one spelling.
+    let number = |s: &str| -> Option<u64> {
+        let digits = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| s.parse().ok()).flatten()
+    };
+    let id = parts.next().and_then(number).ok_or_else(invalid)?;
     match (parts.next(), parts.next(), parts.next()) {
         (None, None, None) => Ok(Query::EntryId(id)),
         (Some(offset), Some(state @ ("live" | "deleted")), Some(path)) => Ok(Query::EntryRecord {
             id,
-            disk_offset: offset.parse().map_err(|_| invalid())?,
+            disk_offset: number(offset).ok_or_else(invalid)?,
             deleted: state == "deleted",
             path,
         }),

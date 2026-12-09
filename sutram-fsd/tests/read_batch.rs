@@ -145,7 +145,18 @@ async fn incomplete_walk_never_serves_a_shadowed_remnant_as_the_file() {
             .id;
         let pinned = format!("entry:3:{}:deleted:{path}", common::clus_off(4) + 96);
         let wrong_path = format!("entry:3:{}:deleted:{path}:wrong", common::clus_off(4) + 96);
-        let paths = [path, missing, "/HELLO.TXT", "entry:3", "/hello.txt", &pinned, &wrong_path, "entry:3:500:deleted"];
+        let signed = format!("entry:+3:{}:deleted:{path}", common::clus_off(4) + 96);
+        let paths = [
+            path,
+            missing,
+            "/HELLO.TXT",
+            "entry:3",
+            "/hello.txt",
+            &pinned,
+            &wrong_path,
+            "entry:3:500:deleted",
+            &signed,
+        ];
         let batch = collect_batch(&service, &handle, paths.map(String::from).to_vec()).await;
         for (path, outcome) in paths.into_iter().zip(&batch) {
             let mut single = service
@@ -198,6 +209,8 @@ async fn incomplete_walk_never_serves_a_shadowed_remnant_as_the_file() {
             assert_eq!(batch[1], Err((Code::NotFound as i32, "no entry at path '/missing'".into())));
         }
         assert_eq!(batch[2], Ok(b"hello forensic world".to_vec()));
+        let (signed_code, _) = batch[8].as_ref().expect_err("signed numbers are not canonical");
+        assert_eq!(*signed_code, Code::InvalidArgument as i32);
         assert_eq!(batch[5], Ok(b"deleted data".to_vec()), "a pinned deleted record stays usable");
         assert_eq!(batch[6].as_ref().unwrap_err().0, Code::NotFound as i32);
         assert_eq!(batch[7].as_ref().unwrap_err().0, Code::InvalidArgument as i32);
