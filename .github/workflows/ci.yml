@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request supersedes its older runs; main keeps every run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: '0'
@@ -20,6 +25,9 @@ jobs:
   rust:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
+    # Warm runs take under 15 minutes; this stops a hung test (e.g. under
+    # QEMU) from holding a runner for the 6-hour default.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -132,7 +140,7 @@ jobs:
             manifest="$crate/Cargo.toml"
             printf '::group::%s\n' "$crate"
             if [[ "$BUILD_ONLY" != true ]]; then
-              if ! "$tool" test --manifest-path "$manifest" --target "$TARGET" --no-fail-fast; then
+              if ! "$tool" test --manifest-path "$manifest" --target "$TARGET" --all-targets --no-fail-fast; then
                 printf '::error::Tests failed for %s (%s)\n' "$crate" "$TARGET"
                 status=1
               fi
