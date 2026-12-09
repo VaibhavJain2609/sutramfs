@@ -75,6 +75,7 @@ fn dump_fuzz_seeds() {
     let Ok(dir) = std::env::var("F2FS_SEED_DIR") else {
         return;
     };
+    std::fs::create_dir_all(&dir).unwrap();
     let img = minimal_image();
     std::fs::write(format!("{dir}/f2fs_min.img"), img.as_slice()).unwrap();
     // Prefix-truncated variant: reads past the cut hit the lenient path.
