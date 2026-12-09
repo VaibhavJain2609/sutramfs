@@ -11,6 +11,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: '0'
+  # The full parser sweeps are CPU-heavy. Optimize tests without disabling
+  # the test profile's debug assertions or overflow checks.
+  CARGO_PROFILE_TEST_OPT_LEVEL: '2'
   RUSTFLAGS: -D warnings
 
 jobs:
