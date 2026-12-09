@@ -437,6 +437,7 @@ impl CpioFs {
 
             if path.is_empty() {
                 // Degenerate nameless record — keep as an Other artefact.
+                meta.insert("synthetic_path".into(), "true".into());
                 self.members.push(Member {
                     path: format!("/$UNNAMED/{pos:#x}"),
                     name: format!("unnamed_{pos:#x}"),
@@ -507,6 +508,8 @@ impl CpioFs {
         meta.insert("slack_offset".into(), format!("{off:#x}"));
         meta.insert("slack_len".into(), len.to_string());
         meta.insert("carve_candidate".into(), "true".into());
+        meta.insert("source".into(), "archive-slack".into());
+        meta.insert("synthetic_path".into(), "true".into());
         meta.insert(
             "note".into(),
             "archive slack after TRAILER!!! / stream end — carve with carve_region".into(),
@@ -613,7 +616,7 @@ impl Iterator for CpioWalk<'_> {
         let idx = self.next;
         self.next += 1;
         let m = &self.fs.members[idx];
-        if !m.path.starts_with("/$") {
+        if !m.meta.contains_key("synthetic_path") {
             let comps: Vec<&str> = m.path.split('/').collect();
             let mut acc = String::new();
             for c in &comps[..comps.len().saturating_sub(1)] {

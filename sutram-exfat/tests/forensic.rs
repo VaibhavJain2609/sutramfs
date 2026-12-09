@@ -251,6 +251,7 @@ fn stray_secondaries_salvaged() {
     assert!(e.is_deleted());
     assert_eq!(e.meta["orphan"], "true");
     assert!(e.meta["note"].contains("without a primary"));
+    assert!(!e.meta.contains_key("synthetic_path"));
 }
 
 #[test]
@@ -273,6 +274,7 @@ fn orphans_emitted() {
         vec![(common::clus_off(18) as u64, 1024)]
     );
     assert_eq!(o.meta["orphan"], "true");
+    assert_eq!(o.meta["synthetic_path"], "true");
     assert!(matches!(
         o.status,
         FsEntryStatus::Deleted {

@@ -454,14 +454,6 @@ impl<'m> Walk<'m> {
             match blk {
                 Some(b) => {
                     if let Some(item) = self.emit_deleted_inode(nid, b, "checkpoint-orphan") {
-                        if let Ok(e) = &item {
-                            let _ = e; // orphan flag merged below if needed
-                        }
-                        // tag orphan
-                        if let Ok(mut e) = item {
-                            e.meta.insert("orphan".into(), "true".into());
-                            return Some(Ok(e));
-                        }
                         return Some(item);
                     }
                 }
@@ -469,6 +461,7 @@ impl<'m> Walk<'m> {
                     self.emitted_deleted.insert(nid);
                     let mut meta = std::collections::HashMap::new();
                     meta.insert("orphan".into(), "true".into());
+                    meta.insert("synthetic_path".into(), "true".into());
                     meta.insert(
                         "note".into(),
                         "orphan inode; no node block in either NAT copy".into(),
@@ -536,6 +529,8 @@ impl<'m> Walk<'m> {
                             // deleted nid.
                             if self.emitted_deleted.insert(nid) {
                                 let mut meta = std::collections::HashMap::new();
+                                meta.insert("orphan".into(), "true".into());
+                                meta.insert("synthetic_path".into(), "true".into());
                                 meta.insert("recovery_source".into(), "stale-nat".into());
                                 meta.insert(
                                     "note".into(),
@@ -745,6 +740,8 @@ impl<'m> Walk<'m> {
                         // Metadata-only residue.
                         if self.emitted_deleted.insert(nid) {
                             let mut meta = std::collections::HashMap::new();
+                            meta.insert("orphan".into(), "true".into());
+                            meta.insert("synthetic_path".into(), "true".into());
                             meta.insert("dentry_residue".into(), "true".into());
                             meta.insert("stale_dentry_block".into(), blk.to_string());
                             meta.insert("note".into(), "name residue in stale dentry block".into());
@@ -776,19 +773,6 @@ impl Iterator for Walk<'_> {
     type Item = Result<FsEntry>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let mut item = self.next_inner();
-        // Everything placed under /$ORPHANED/ is an orphan (BUG-017).
-        if let Some(Ok(e)) = item.as_mut() {
-            if e.path.starts_with("/$ORPHANED/") {
-                e.meta.insert("orphan".into(), "true".into());
-            }
-        }
-        item
-    }
-}
-
-impl Walk<'_> {
-    fn next_inner(&mut self) -> Option<Result<FsEntry>> {
         loop {
             if self.finished {
                 return None;

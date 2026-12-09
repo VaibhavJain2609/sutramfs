@@ -399,8 +399,10 @@ fn real_orphaned_dir_does_not_collide() {
     assert_ne!(child.entry_id, orphan.entry_id);
     assert_eq!(child.status, FsEntryStatus::Live);
     assert!(!child.meta.contains_key("orphan"));
+    assert!(!child.meta.contains_key("synthetic_path"));
     assert!(orphan.is_deleted());
     assert_eq!(orphan.meta["orphan"], "true");
+    assert_eq!(orphan.meta["synthetic_path"], "true");
 }
 
 #[test]

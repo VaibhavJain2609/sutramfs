@@ -13,6 +13,7 @@ import {
   browseKeys, browseOrder, browseRank, browseRows, denseSelection, exportBrowseSelection, focusProjection,
   inspectBrowseSelection, pickedRow, type BrowsePick, type BrowseRow, type Filter, type SortKey,
 } from "@/lib/browse-index";
+import { SYNTHETIC_RECOVERY, SYNTHETIC_RECOVERY_LABEL, type DirectorySelection } from "@/lib/directory-index";
 import { indexAt, indexRange } from "@/lib/ordered-index";
 import {
   Button, Card, Empty, FindingCard, IconButton, inputCls, LinkButton, PageHeader, Pill,
@@ -29,6 +30,7 @@ const noKeys = () => null;
 function FilesInner() {
   const params = useSearchParams();
   const focus = params.get("focus");
+  const focusKey = params.get("record");
   const q = params.get("q");
   const { mounts } = useMounts();
   const { volume, startWalk, stopWalk, ensureWalk } = useWorkspace();
@@ -37,7 +39,7 @@ function FilesInner() {
 
   const [filter, setFilter] = useState<Filter>("All");
   const [kind, setKind] = useState("all");
-  const [dir, setDir] = useState("");
+  const [dir, setDir] = useState<DirectorySelection>("");
   const [search, setSearch] = useState("");
   const [regex, setRegex] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("name");
@@ -64,7 +66,7 @@ function FilesInner() {
   // The detail pane only shows a row picked from the current run.
   const selected = pickedRow(pick, entries);
   const setSelected = (row: BrowseRow | null) => setPick(row && { generation: entries.generation, row });
-  const focusQuery = useMemo(() => focusProjection(focus), [focus]);
+  const focusQuery = useMemo(() => focusProjection(focus, focusKey), [focus, focusKey]);
   const focused = useWalkProjection(entries, focusQuery);
   useEffect(() => {
     if (focus && focused) {
@@ -169,7 +171,8 @@ function FilesInner() {
     );
   }
 
-  const title = dir ? basename(dir) : mount.info?.label ? `${mount.info.label}` : "All files";
+  const title = dir === SYNTHETIC_RECOVERY ? SYNTHETIC_RECOVERY_LABEL :
+    dir ? basename(dir) : mount.info?.label || "All files";
   const elapsed = walk.running ? Math.round((Date.now() - walk.startedAt) / 1000) : 0;
 
   return (
@@ -181,7 +184,7 @@ function FilesInner() {
             <>
               {mount.fs_type.toUpperCase()} · {mountTitle(mount)} · parsed by sutram-{mount.parser}
               {mount.options ? ` in ${mount.options.strict ? "strict" : "lenient"} mode` : ""}
-              {dir && <span className="mono"> · {dir}</span>}
+              {typeof dir === "string" && dir && <span className="mono"> · {dir}</span>}
             </>
           }
           right={

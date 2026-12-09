@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use common::cpio::{CpioBuilder, MODE_DIR, MODE_FILE, MODE_SYMLINK, MTIME};
 use sutram_archive::CpioParser;
-use sutram_fs::{DetectConfidence, FsEntry, FsEntryStatus, FsParser, MountOptions, RecoveryState};
+use sutram_fs::{
+    DetectConfidence, EntryKind, FsEntry, FsEntryStatus, FsParser, MountOptions, RecoveryState,
+};
 use sutram_io::ByteSource;
 use sutram_magic::MagicType;
 
@@ -145,7 +147,7 @@ fn binary_dialect_both_endians() {
 #[test]
 fn slack_after_trailer_is_carve_candidate() {
     let mut b = CpioBuilder::new();
-    b.add_newc("a.txt", b"live", MODE_FILE, MTIME, 1, None, 0);
+    b.add_newc("$ORPHANED/a.txt", b"live", MODE_FILE, MTIME, 1, None, 0);
     b.trailer_newc();
     // Slack hiding an embedded PNG signature.
     let mut slack = vec![0u8; 40];
@@ -154,7 +156,11 @@ fn slack_after_trailer_is_carve_candidate() {
     let fs = CpioParser.mount(src(img)).unwrap();
     assert_eq!(fs.info().meta["trailer_found"], "true");
     let es: Vec<FsEntry> = fs.walk().filter_map(|r| r.ok()).collect();
+    let dir = find(&es, "/$ORPHANED");
+    assert_eq!(dir.kind, EntryKind::Directory);
+    assert!(!dir.meta.contains_key("synthetic_path"));
     let e = find(&es, "/$ORPHANED/archive_slack");
+    assert_eq!(e.meta["synthetic_path"], "true");
     assert_eq!(
         e.status,
         FsEntryStatus::Deleted {
@@ -162,7 +168,10 @@ fn slack_after_trailer_is_carve_candidate() {
         }
     );
     assert_eq!(e.meta["carve_candidate"], "true");
-    assert_eq!(e.meta.get("source").map(String::as_str), Some("archive-slack"));
+    assert_eq!(
+        e.meta.get("source").map(String::as_str),
+        Some("archive-slack")
+    );
     assert!(!e.meta.contains_key("orphan"));
     assert_eq!(e.meta["slack_len"], "40");
     // The slack is real, readable, carvable bytes.

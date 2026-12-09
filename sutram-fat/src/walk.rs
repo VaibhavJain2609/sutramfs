@@ -344,13 +344,19 @@ impl<'m> Walk<'m> {
             }
             let ranges = self.fs.chain_ranges(&chain);
             let size = chain.len() as u64 * self.fs.bs.cluster_size;
-            let fat_off = self.fs.bs.fat_offset
-                + (c as u64 * self.fs.bs.fat_type.entry_bits() as u64) / 8;
+            let fat_off =
+                self.fs.bs.fat_offset + (c as u64 * self.fs.bs.fat_type.entry_bits() as u64) / 8;
             let mut meta = std::collections::HashMap::new();
             meta.insert("orphan".into(), "true".into());
-            meta.insert("note".into(),
-                "allocated cluster chain referenced by no directory entry".into());
-            meta.insert("size_note".into(), "allocation size; logical size unknown".into());
+            meta.insert("synthetic_path".into(), "true".into());
+            meta.insert(
+                "note".into(),
+                "allocated cluster chain referenced by no directory entry".into(),
+            );
+            meta.insert(
+                "size_note".into(),
+                "allocation size; logical size unknown".into(),
+            );
             let entry = FsEntry {
                 path: util::orphan_path(c as u64),
                 name: format!("chain_{c}"),

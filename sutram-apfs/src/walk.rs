@@ -403,6 +403,7 @@ impl<'m> Walk<'m> {
                 None => break,
             }
         }
+        let orphan = path.is_none();
         let path = path.unwrap_or_else(|| util::orphan_path(d.oid));
 
         let kind = match iv.mode & jrec::S_IFMT {
@@ -428,6 +429,10 @@ impl<'m> Walk<'m> {
             ("parent_id".into(), format!("{:#x}", iv.parent_id)),
             ("mode".into(), format!("0{:o}", iv.mode)),
         ]);
+        if orphan {
+            meta.insert("orphan".into(), "true".into());
+            meta.insert("synthetic_path".into(), "true".into());
+        }
         if !notes.is_empty() {
             meta.insert("note".into(), notes.join("; "));
         }
@@ -503,7 +508,11 @@ impl Iterator for Walk<'_> {
                     Some(b) => (util::join_path(&b, &name), Vec::new()),
                     None => (
                         util::orphan_path(file_id),
-                        vec![("note".into(), "parent directory chain broken".into())],
+                        vec![
+                            ("orphan".into(), "true".into()),
+                            ("synthetic_path".into(), "true".into()),
+                            ("note".into(), "parent directory chain broken".into()),
+                        ],
                     ),
                 };
                 extra.push((
@@ -533,7 +542,11 @@ impl Iterator for Walk<'_> {
                     Some(b) => (util::join_path(&b, &name), Vec::new()),
                     None => (
                         util::orphan_path(oid),
-                        vec![("note".into(), "hardlink parent chain broken".into())],
+                        vec![
+                            ("orphan".into(), "true".into()),
+                            ("synthetic_path".into(), "true".into()),
+                            ("note".into(), "hardlink parent chain broken".into()),
+                        ],
                     ),
                 };
                 extra.push(("hardlink".into(), "true".into()));
@@ -561,7 +574,10 @@ impl Iterator for Walk<'_> {
                     util::orphan_path(oid),
                     name,
                     record_off,
-                    vec![("orphan".into(), "true".into())],
+                    vec![
+                        ("orphan".into(), "true".into()),
+                        ("synthetic_path".into(), "true".into()),
+                    ],
                 )
             }
         };

@@ -364,8 +364,44 @@ fn orphan_item_recovered() {
     let e = find_path(&entries, "/pending.txt");
     assert!(e.is_deleted());
     assert_eq!(e.meta["orphan"], "true");
+    assert!(!e.meta.contains_key("synthetic_path"));
     // Its extent is still allocated (backref intact) → data recoverable.
     assert_eq!(read_all(&*fs, e), b"orphan-data");
+}
+
+#[test]
+fn extent_without_inode_or_name_has_synthetic_provenance() {
+    let mut img = common::build_image();
+    let gen = common::GEN_CUR;
+    common::leaf(
+        &mut img,
+        common::FS_LEAF1,
+        common::OBJID_FS_TREE,
+        gen,
+        &[
+            (
+                256,
+                common::T_INODE_ITEM,
+                0,
+                common::inode_item(1, gen, 0, 0o40755, 1, 0, 0),
+            ),
+            (
+                260,
+                common::T_EXTENT_DATA,
+                0,
+                common::extent_regular(gen, 4096, 0, common::D_ORPHAN, 4096, 0, 11),
+            ),
+        ],
+    );
+    let fs = BtrfsParser.mount(Arc::new(img)).unwrap();
+    let entry = fs
+        .walk()
+        .filter_map(Result::ok)
+        .find(|e| e.meta.get("inode").is_some_and(|v| v == "260") && !e.is_deleted())
+        .unwrap();
+    assert!(entry.path.starts_with("/$ORPHANED/"));
+    assert_eq!(entry.meta["orphan"], "true");
+    assert_eq!(entry.meta["synthetic_path"], "true");
 }
 
 // ---------- free space / carving ----------

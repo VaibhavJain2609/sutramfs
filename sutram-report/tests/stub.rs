@@ -185,6 +185,7 @@ fn orphan_report_uses_metadata_even_for_identical_paths() {
 
     let mut orphan = stub_entry(4, "/$ORPHANED/0x4", EntryKind::File, 4);
     orphan.status = deleted(RecoveryState::Intact);
+    orphan.disk_offset = 0x1000;
     orphan.meta.insert("orphan".into(), "true".into());
     fs.push(orphan);
 
@@ -196,7 +197,12 @@ fn orphan_report_uses_metadata_even_for_identical_paths() {
         .collect();
     assert_eq!(orphans.len(), 1, "{orphans:?}");
     assert_eq!(orphans[0].path, "/$ORPHANED/0x4");
-    assert_eq!(orphans[0].detail, "meta flag: orphan");
+    let provenance = "meta flag: orphan; entry ID 4, record offset 0x1000";
+    assert_eq!(orphans[0].detail, provenance);
+    for rendered in [report.to_json(), report.to_markdown(), report.to_html()] {
+        assert!(rendered.contains(provenance));
+        assert!(!rendered.contains("unreferenced artefact placed under"));
+    }
 }
 
 #[test]

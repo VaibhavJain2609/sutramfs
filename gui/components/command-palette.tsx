@@ -8,6 +8,7 @@ import { useWorkspace } from "@/lib/workspace";
 import { walkEntries } from "@/lib/walk-snapshot";
 import { basename } from "@/lib/format";
 import { entryState } from "@/lib/findings";
+import { rowKey } from "@/lib/selection";
 import { Icon } from "@/lib/icons";
 import { StatePill } from "./ui";
 
@@ -73,7 +74,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
             right: <StatePill state={entryState(e)} />,
             go: () => {
               if (e.mount) setVolume(e.mount);
-              router.push(`/browse?focus=${encodeURIComponent(e.path)}`);
+              router.push(`/browse?${new URLSearchParams({ focus: e.path, record: rowKey(e) })}`);
             },
           });
           if (n === 40) return out;

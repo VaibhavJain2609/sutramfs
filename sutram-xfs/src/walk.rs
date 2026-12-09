@@ -334,6 +334,8 @@ impl<'m> Walk<'m> {
             }
             let mut extra = HashMap::new();
             extra.insert("inode_source".into(), self.inode_source(ag, r.startino));
+            extra.insert("orphan".into(), "true".into());
+            extra.insert("synthetic_path".into(), "true".into());
             let e = match Inode::parse(raw, off, ino, &self.fs.sb) {
                 Ok(inode) if inode.has_residue() => self.fs.make_entry(
                     &inode,
@@ -442,6 +444,8 @@ impl<'m> Walk<'m> {
                     }
                     let mut extra = HashMap::new();
                     extra.insert("inode_source".into(), "agi_unlinked".into());
+                    extra.insert("orphan".into(), "true".into());
+                    extra.insert("synthetic_path".into(), "true".into());
                     extra.insert(
                         "note".into(),
                         "unlinked but still allocated — deleted while open".into(),
@@ -515,6 +519,7 @@ impl<'m> Walk<'m> {
             }
             let mut extra = HashMap::new();
             extra.insert("orphan".into(), "true".into());
+            extra.insert("synthetic_path".into(), "true".into());
             extra.insert(
                 "note".into(),
                 "allocated inode not reachable from the directory tree".into(),

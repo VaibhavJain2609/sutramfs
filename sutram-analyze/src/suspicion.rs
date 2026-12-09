@@ -16,7 +16,7 @@
 //! | executable content/name in a user-writable path      |   +15  |
 //! | deleted-but-recoverable with a suspicious name       |   +15  |
 //! | `hidden`/`system` meta flag                          |   +10  |
-//! | orphan artefact (`$ORPHANED/` or `meta["orphan"]`)   |   +10  |
+//! | orphan artefact (`meta["orphan"] == "true"`)        |   +10  |
 //! | reputation [`RepVerdict::Malicious`]                 |   +60  |
 //! | reputation [`RepVerdict::Suspicious`]                |   +30  |
 //!
@@ -226,14 +226,8 @@ pub fn score_entry(entry: &FsEntry, signals: &Signals) -> Suspicion {
     {
         add(10, "hidden/system attribute flag set".to_string());
     }
-    if entry.path.starts_with("/$ORPHANED/")
-        || entry.path.starts_with("/$LOST/")
-        || entry.meta.get("orphan").is_some_and(|v| v == "true")
-    {
-        add(
-            10,
-            "orphan artefact — unreferenced by any live directory".to_string(),
-        );
+    if entry.meta.get("orphan").is_some_and(|v| v == "true") {
+        add(10, "orphan artefact — flagged by the parser".to_string());
     }
 
     // -- reputation -------------------------------------------------------

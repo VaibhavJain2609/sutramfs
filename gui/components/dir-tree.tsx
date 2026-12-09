@@ -2,21 +2,21 @@
 
 import { useState } from "react";
 import { Icon } from "@/lib/icons";
-import { directoryProjection, type DirNode } from "@/lib/directory-index";
+import { directoryProjection, SYNTHETIC_RECOVERY, SYNTHETIC_RECOVERY_LABEL, type DirectorySelection, type DirNode } from "@/lib/directory-index";
 import { indexRange } from "@/lib/ordered-index";
 import type { WalkSnapshot } from "@/lib/walk-snapshot";
 import { useWalkProjection } from "@/lib/workspace";
 
-// Directory tree built client-side from walked entry paths. Clicking a node
-// scopes the table (and re-walk prefix) to that subtree.
+// The folder tree uses walked entry paths, but synthetic recovery records
+// are selected as a separate metadata-based group.
 export default function DirTree({
   entries,
   selected,
   onSelect,
 }: {
   entries: WalkSnapshot;
-  selected: string;
-  onSelect: (prefix: string) => void;
+  selected: DirectorySelection;
+  onSelect: (selection: DirectorySelection) => void;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set(["/"]));
 
@@ -71,5 +71,24 @@ export default function DirTree({
   };
 
   if (entries.length === 0) return null;
-  return <ul role="tree" aria-label="Folders" className="m-0 list-none p-0 py-1">{render(root, 0)}</ul>;
+  const syntheticSelected = selected === SYNTHETIC_RECOVERY;
+  return (
+    <ul role="tree" aria-label="Folders" className="m-0 list-none p-0 py-1">
+      {render(root, 0)}
+      {root.synthetic > 0 && (
+        <li role="treeitem" aria-selected={syntheticSelected}>
+          <button
+            type="button"
+            onClick={() => onSelect(SYNTHETIC_RECOVERY)}
+            className="flex w-full cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent py-1 pl-[29px] pr-1.5 text-left text-[13px]"
+            style={{ background: syntheticSelected ? "var(--color-sel)" : undefined, color: "var(--color-orphan)" }}
+          >
+            <Icon name="folder" size={13} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{SYNTHETIC_RECOVERY_LABEL}</span>
+            <span className="text-[11.5px]" title={`${root.synthetic} synthetic recovery records`}>{root.synthetic}</span>
+          </button>
+        </li>
+      )}
+    </ul>
+  );
 }

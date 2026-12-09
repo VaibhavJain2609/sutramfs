@@ -412,6 +412,7 @@ fn deleted_fixture_variants() {
         .find(|e| e.entry_id == 500 && e.is_deleted())
         .expect("lost.txt deleted entry");
     assert!(lost.path.contains("$ORPHANED"));
+    assert_eq!(lost.meta.get("orphan").map(String::as_str), Some("true"));
     // empty.bin: size but no extents → Unrecoverable.
     let empty = es
         .iter()
@@ -519,6 +520,7 @@ fn hardlink_broken_parent_orphaned() {
         .find(|e| e.name == "alias4.png")
         .expect("alias4 entry");
     assert!(a4.path.contains("$ORPHANED"));
+    assert_eq!(a4.meta.get("orphan").map(String::as_str), Some("true"));
     assert!(a4.meta["note"].contains("hardlink parent chain"));
 }
 

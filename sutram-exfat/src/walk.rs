@@ -489,6 +489,7 @@ impl<'m> Walk<'m> {
             let fat_off = self.fs.bs.fat_offset + c as u64 * 4;
             let mut meta = std::collections::HashMap::new();
             meta.insert("orphan".into(), "true".into());
+            meta.insert("synthetic_path".into(), "true".into());
             meta.insert(
                 "note".into(),
                 "allocated cluster chain referenced by no directory entry".into(),

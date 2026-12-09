@@ -12,18 +12,14 @@ export const STATE_STYLE: Record<EntryState, { color: string; bg: string }> = {
   Remnant: { color: "var(--color-carved)", bg: "var(--color-carved-bg)" },
 };
 
-/**
- * Orphan classification comes from parser metadata (`meta.orphan`, set by
- * the NTFS/exFAT/btrfs walkers), never from path text alone: a hostile image
- * can simply contain a live directory named `$ORPHANED`. Path naming is only a
- * fallback for parsers that emit no orphan flag (e.g. cpio slack), and then
- * only for a *deleted* entry directly under the volume-root `/$ORPHANED/`
- * pseudo-directory the parsers synthesize.
- */
+/** An image can contain any display name; only the parser can attest orphan provenance. */
 export function isOrphan(e: FsEntry): boolean {
-  const flag = e.meta?.orphan;
-  if (flag !== undefined) return flag === "true";
-  return e.status === "deleted" && /^\/\$ORPHANED\/[^/]+$/.test(e.path);
+  return e.meta.orphan === "true";
+}
+
+/** Records with a generated recovery location rather than an on-disk folder. */
+export function hasSyntheticRecoveryPath(e: FsEntry): boolean {
+  return e.meta.synthetic_path === "true";
 }
 
 /** Entries recovered from slack/INDX residue rather than a live record. */

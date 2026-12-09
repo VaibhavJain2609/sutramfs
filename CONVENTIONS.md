@@ -94,7 +94,12 @@ Rules:
    - `Unrecoverable` — metadata only;
    - `Unknown` — cannot determine.
    Emit orphans/lost artefacts under `/$ORPHANED/<id>`
-   (`util::orphan_path`) where the format permits.
+   (`util::orphan_path`) where the format permits. Set `meta["orphan"]`
+   to `"true"` at the recovery branch that identifies an orphan. Set
+   `meta["synthetic_path"]` to `"true"` when assigning a synthetic recovery
+   location; a named orphan can still belong to a known on-disk directory.
+   Never infer either flag from a path: on-disk names can match synthetic
+   display paths.
 7. **Timestamps.** Populate every MACB slot the format stores via
    `FsTimestamp{value:Option<i64> /*ns since epoch*/, raw_value,
    raw_encoding, granularity}`. Never fabricate: unset fields →

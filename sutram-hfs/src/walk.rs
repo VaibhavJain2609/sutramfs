@@ -478,6 +478,7 @@ impl<'m> Walk<'m> {
             _ => return Err(FsError::corrupt(r.disk_off, "orphan: bad record type")),
         };
         entry.meta.insert("orphan".into(), "true".into());
+        entry.meta.insert("synthetic_path".into(), "true".into());
         entry.meta.insert(
             "note".into(),
             "catalog record present but parent chain unreachable".into(),
@@ -578,11 +579,11 @@ impl<'m> Walk<'m> {
             }
             CatRecord::Folder(f) => {
                 self.residue_seen.insert((key.parent, r.name.clone()));
-                let parent_path = self
-                    .fs
-                    .path_of(key.parent)
-                    .unwrap_or_else(|| "/$DELETED".into());
                 let mut meta = std::collections::HashMap::new();
+                let parent_path = self.fs.path_of(key.parent).unwrap_or_else(|| {
+                    meta.insert("synthetic_path".into(), "true".into());
+                    "/$DELETED".into()
+                });
                 folder_meta(&mut meta, &f, &r);
                 meta.insert("residue".into(), kind.into());
                 Ok(FsEntry {
@@ -617,11 +618,11 @@ impl<'m> Walk<'m> {
             .fs
             .fork_extents(&f.data_fork, f.cnid, extents::FORK_DATA);
         let (state, surviving, notes) = self.fs.recovery_for(&extents, f.data_fork.logical_size);
-        let parent_path = self
-            .fs
-            .path_of(r.parent)
-            .unwrap_or_else(|| "/$DELETED".into());
         let mut meta = std::collections::HashMap::new();
+        let parent_path = self.fs.path_of(r.parent).unwrap_or_else(|| {
+            meta.insert("synthetic_path".into(), "true".into());
+            "/$DELETED".into()
+        });
         file_meta(&mut meta, f, r);
         meta.insert("residue".into(), residue_kind.into());
         for (i, n) in notes.iter().enumerate() {
@@ -755,6 +756,7 @@ impl<'m> Walk<'m> {
             let size = ranges.iter().map(|(_, l)| *l).sum::<u64>();
             let mut meta = std::collections::HashMap::new();
             meta.insert("orphan".into(), "true".into());
+            meta.insert("synthetic_path".into(), "true".into());
             meta.insert("cnid".into(), cnid.to_string());
             meta.insert(
                 "fork".into(),

@@ -582,31 +582,37 @@ impl BtrfsFs {
         let is_root = loc.ino == objid::FIRST_FREE && tree.is_live;
 
         // ---- path / name ------------------------------------------------
-        let (path, name) = if is_root {
+        let (path, name, synthetic_path) = if is_root {
             let p = tree.mount_prefix();
             (
                 if p.is_empty() { "/".into() } else { p },
                 tree.display_root_name(),
+                false,
             )
         } else if rec.filter(|r| r.item.is_some() || !r.names.is_empty()).is_some() {
             let (p, n) = tree.build_path(loc.ino);
             if tree.is_live {
-                (p, n)
+                (p, n, false)
             } else {
                 // Old-generation artefact: distinguish deleted-vs-prior.
                 match self.live_rec(tree.objectid, loc.ino) {
-                    Some(_) => (format!("{p}@v{}", tree.generation), format!("{n}@v{}", tree.generation)),
-                    None => (p, n),
+                    Some(_) => (
+                        format!("{p}@v{}", tree.generation),
+                        format!("{n}@v{}", tree.generation),
+                        false,
+                    ),
+                    None => (p, n, false),
                 }
             }
         } else if let Some((stub, _)) = &loc.stub {
             (
                 util::join_path(&tree.mount_prefix(), &util::sanitize_name(stub)),
                 util::sanitize_name(stub),
+                false,
             )
         } else {
             let uniq = unique_inode(tree.objectid, loc.ino);
-            (util::orphan_path(uniq), format!("ino_{:#x}", uniq))
+            (util::orphan_path(uniq), format!("ino_{uniq:#x}"), true)
         };
 
         // ---- status / recovery ------------------------------------------
@@ -658,6 +664,10 @@ impl BtrfsFs {
 
         // ---- meta --------------------------------------------------------
         let mut meta: HashMap<String, String> = HashMap::new();
+        if synthetic_path {
+            meta.insert("orphan".into(), "true".into());
+            meta.insert("synthetic_path".into(), "true".into());
+        }
         meta.insert("inode".into(), loc.ino.to_string());
         meta.insert("subvolume_id".into(), tree.objectid.to_string());
         meta.insert(
