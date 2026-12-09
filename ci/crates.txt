@@ -1,0 +1,44 @@
+# Canonical ordered list of the open (independently publishable) crates.
+#
+# One crate directory per line, relative to the repo root. Blank lines and
+# lines starting with '#' are ignored. Order is layer order: every crate is
+# listed after all crates it names in a `path = "../sutram-*"` dependency
+# (normal, dev or build). Root CI iterates this file; publishing follows it.
+# Decision record: docs/adr/0001-build-topology.md.
+# Verify with: ci/check-crates.sh
+#
+# Deliberately NOT listed (see the ADR): gui/src-tauri, differential/tools/*,
+# and the sutram-*/fuzz crates.
+
+# Layer 0: no sutram-* dependencies
+sutram-io
+sutram-magic
+sutram-compress
+sutram-artifacts
+
+# Layer 1: core traits and types (io, magic)
+sutram-fs
+
+# Layer 2: parsers and services over io + fs + magic (hfs, ntfs also use compress)
+sutram-part
+sutram-fat
+sutram-exfat
+sutram-ntfs
+sutram-ext4
+sutram-xfs
+sutram-btrfs
+sutram-f2fs
+sutram-hfs
+sutram-apfs
+sutram-archive
+sutram-reputation
+
+# Layer 3: consumers of layer-2 crates
+sutram-aff4
+sutram-analyze
+sutram-capi
+sutram-cli
+sutram-fsd
+
+# Layer 4
+sutram-report
