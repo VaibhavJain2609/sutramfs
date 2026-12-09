@@ -1,5 +1,8 @@
 # Build output (any crate, tool or fuzz dir)
 target/
+**/fuzz/target/
+**/fuzz/corpus/
+**/fuzz/artifacts/
 gui/node_modules/
 gui/.next/
 gui/tsconfig.tsbuildinfo
