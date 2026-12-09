@@ -926,6 +926,29 @@ mod resolve_tests {
     }
 
     #[test]
+    fn pinned_records_distinguish_states_offsets_and_aliases_with_the_same_id() {
+        let f = fs("NTFS", vec![("/old", 5, true), ("/alias:old", 5, true), ("/old", 5, false)]);
+        let record = |disk_offset, deleted, path| Query::EntryRecord { id: 5, disk_offset, deleted, path };
+        let queries = [record(0, true, "/alias:old"), record(0, false, "/old"), record(1, true, "/old"), record(0, true, "/OLD")];
+        let (batch, _) = resolve_many(&f, &queries);
+        for (i, q) in queries.iter().enumerate() {
+            match (i, resolve(&f, q), &batch[i]) {
+                (0, Ok(single), BatchResolution::Found(e)) => {
+                    assert_eq!(e.path, "/alias:old");
+                    assert!(e.is_deleted());
+                    assert_eq!(single.entry.path, e.path);
+                }
+                (1, Ok(single), BatchResolution::Found(e)) => {
+                    assert_eq!(e.path, "/old");
+                    assert!(!e.is_deleted() && !single.entry.is_deleted());
+                }
+                (2 | 3, Err((ResolveError::NotFound, _)), BatchResolution::NotFound) => {}
+                actual => panic!("unexpected resolution: {actual:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn batch_resolution_matches_single_resolution() {
         fn outcome(r: std::result::Result<FsEntry, ResolveError>) -> Option<Vec<u64>> {
             match r {

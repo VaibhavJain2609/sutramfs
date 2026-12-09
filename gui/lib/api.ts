@@ -7,6 +7,7 @@
 // route under app/api/*. Pages and components should only call these
 // functions; no raw fetch('/api/...') elsewhere.
 
+import { cleanName } from "./content-disposition";
 import { invokeBytes, invokeCmd, invokeStream, isTauri } from "./desktop";
 import { escapeLine } from "./download";
 import type {
@@ -458,6 +459,23 @@ export const api = {
     return { path: null, bytes: null, sha256: null };
   },
 
+  /** Export the selected records, not whichever entries resolve at their paths. */
+  recoverEntries: (handle: string, entries: FsEntry[], opts: ExportOptions = {}): Promise<ExportResult | null> => {
+    const sources = entries.map((entry) => {
+      let reference = entry.entry_ref;
+      if (!reference) {
+        // Older saved rows did not store a lossless selector. Never guess a
+        // rounded ID/offset or fall back to reading by path.
+        if (!Number.isSafeInteger(entry.entry_id) || !Number.isSafeInteger(entry.disk_offset)) {
+          throw new Error(`Rescan the volume to recover ${entry.path}: exact entry identity is missing`);
+        }
+        reference = `entry:${entry.entry_id}:${entry.disk_offset}:${entry.status}`;
+      }
+      return { reference: `${reference}:${entry.path}`, path: entry.path };
+    });
+    return api.exportEntries(handle, sources, opts);
+  },
+
   /**
    * Export several files from a mount. Desktop: pick a destination folder,
    * Rust writes each file (directory structure preserved, never overwrites)
@@ -467,38 +485,56 @@ export const api = {
    */
   exportEntries: async (
     handle: string,
-    paths: string[],
+    inputs: (string | { reference: string; path: string })[],
     opts: ExportOptions = {},
   ): Promise<ExportResult | null> => {
+    const sources = inputs.map((input) => typeof input === "string" ? { reference: input, path: input } : input);
     if (isTauri()) {
       const { Channel } = await import("@tauri-apps/api/core");
       const ch = new Channel<ExportProgress>();
       ch.onmessage = (p) => opts.onProgress?.(p);
       return invokeCmd<ExportResult | null>("export_entries", {
-        args: { handle, paths, manifest: !!opts.manifest },
+        args: { handle, paths: inputs, manifest: !!opts.manifest },
         onProgress: ch,
       });
     }
     const files: ExportFileResult[] = [];
-    for (let i = 0; i < paths.length; i++) {
-      const p = paths[i];
-      opts.onProgress?.({ done: i, total: paths.length, current: p });
-      const name = baseName(p);
+    const usedNames = new Set<string>();
+    const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
+    for (let i = 0; i < sources.length; i++) {
+      const { reference, path } = sources[i];
+      opts.onProgress?.({ done: i, total: sources.length, current: path });
+      const basename = baseName(path);
+      let name = basename;
+      if (reference !== path) {
+        // Keep the manifest and browser download name aligned, including
+        // collisions caused by the header's filename sanitization.
+        const clean = cleanName(basename);
+        const dot = clean.lastIndexOf(".");
+        const stem = dot > 0 ? clean.slice(0, dot) : clean;
+        const extension = dot > 0 ? clean.slice(dot) : "";
+        name = clean;
+        for (let suffix = 1; usedNames.has(nameKey(name)); suffix++) {
+          name = `${stem} (${suffix})${extension}`;
+        }
+      }
       try {
         let sha256: string | null = null;
         let bytes = 0;
         if (opts.manifest) {
-          const h = await api.hash(handle, p);
+          const h = await api.hash(handle, reference);
           sha256 = typeof h.sha256 === "string" ? h.sha256 : null;
           bytes = h.bytes;
         }
-        browserDownload(readUrl(handle, p, "&download=1"), name);
-        files.push({ source: p, dest: name, bytes, sha256 });
+        const filename = reference === path ? "" : `&filename=${encodeURIComponent(name)}`;
+        browserDownload(readUrl(handle, reference, `&download=1${filename}`), name);
+        usedNames.add(nameKey(name));
+        files.push({ source: path, dest: name, bytes, sha256 });
       } catch (e: any) {
-        files.push({ source: p, dest: name, bytes: 0, sha256: null, error: e.message });
+        files.push({ source: path, dest: name, bytes: 0, sha256: null, error: e.message });
       }
     }
-    opts.onProgress?.({ done: paths.length, total: paths.length, current: "" });
+    opts.onProgress?.({ done: sources.length, total: sources.length, current: "" });
     let manifest: string | null = null;
     if (opts.manifest) {
       const lines = [

@@ -7,7 +7,7 @@
 // travels percent-encoded as UTF-8 in `filename*`.
 
 /** Last path component with separators and control characters neutralised. */
-function cleanName(name: string): string {
+export function cleanName(name: string): string {
   // Lone surrogates cannot be UTF-8 encoded; toWellFormed replaces them.
   const wf = typeof name.toWellFormed === "function" ? name.toWellFormed() : name;
   // eslint-disable-next-line no-control-regex

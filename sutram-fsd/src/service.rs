@@ -197,12 +197,24 @@ fn read_chunk_size(hint: u32) -> usize {
     }
 }
 
-/// `entry:<id>` addresses an entry by the id Walk reported.
+/// `entry:<id>` addresses an entry by ID. `entry:<id>:<offset>:<state>:<path>`
+/// pins a particular walk record even when IDs or metadata are shared.
 fn read_query(path: &str) -> Result<Query<'_>, Status> {
-    match path.strip_prefix("entry:").map(str::parse::<u64>) {
-        Some(Ok(id)) => Ok(Query::EntryId(id)),
-        Some(Err(_)) => Err(Status::invalid_argument(format!("bad entry reference '{path}'"))),
-        None => Ok(Query::Path(path)),
+    let Some(reference) = path.strip_prefix("entry:") else {
+        return Ok(Query::Path(path));
+    };
+    let mut parts = reference.splitn(4, ':');
+    let invalid = || Status::invalid_argument(format!("bad entry reference '{path}'"));
+    let id = parts.next().and_then(|s| s.parse().ok()).ok_or_else(invalid)?;
+    match (parts.next(), parts.next(), parts.next()) {
+        (None, None, None) => Ok(Query::EntryId(id)),
+        (Some(offset), Some(state @ ("live" | "deleted")), Some(path)) => Ok(Query::EntryRecord {
+            id,
+            disk_offset: offset.parse().map_err(|_| invalid())?,
+            deleted: state == "deleted",
+            path,
+        }),
+        _ => Err(invalid()),
     }
 }
 
@@ -229,15 +241,23 @@ fn not_found_status(path: &str, incomplete: Option<&str>) -> Status {
     }
 }
 
-fn unsafe_deleted_match(query: &Query<'_>, entry: &FsEntry, incomplete: Option<&str>) -> Option<Status> {
-    // An explicit entry ID does not depend on the live-over-deleted path fallback.
-    if let (Query::Path(path), true, Some(detail)) = (query, entry.is_deleted(), incomplete) {
-        Some(Status::failed_precondition(format!(
-            "{detail}; '{path}' matched only a deleted entry; use entry:<id> to read it explicitly"
-        )))
-    } else {
-        None
-    }
+fn unsafe_read_match(path: &str, query: &Query<'_>, entry: &FsEntry, incomplete: Option<&str>) -> Option<Status> {
+    let detail = incomplete?;
+    let reason = match query {
+        // Both resolvers prefer exact paths. A different spelling could
+        // only have come from case folding, and the exact path may be hidden.
+        Query::Path(path) if *path != entry.path => "matched only through case folding",
+        // Even a bare ID can be shared with a live entry that we didn't reach.
+        Query::Path(_) | Query::EntryId(_) if entry.is_deleted() => "matched only a deleted entry",
+        // Deliberately allow a live exact match: it needs neither fallback.
+        // Pinned records already match ID, offset, exact path and state.
+        _ => return None,
+    };
+    let state = if entry.is_deleted() { "deleted" } else { "live" };
+    Some(Status::failed_precondition(format!(
+        "{detail}; {reason}; use 'entry:{}:{}:{state}:{}' to read the candidate for '{path}' explicitly",
+        entry.entry_id, entry.disk_offset, entry.path
+    )))
 }
 
 /// Single reads list every candidate. Batch reads pass a bounded sample and
@@ -463,7 +483,7 @@ impl SutramFs for SutramFsService {
                     .map_err(|(err, errors)| {
                         read_resolve_status(&req.path, err, incomplete_walk(&errors).as_deref())
                     })?;
-                if let Some(status) = unsafe_deleted_match(&q, &entry, incomplete_walk(&walk_errors).as_deref()) {
+                if let Some(status) = unsafe_read_match(&req.path, &q, &entry, incomplete_walk(&walk_errors).as_deref()) {
                     return Err(status);
                 }
                 let mut buf = vec![0; read_chunk_size(req.chunk_size)];
@@ -529,7 +549,7 @@ impl SutramFs for SutramFsService {
                 let result = query.and_then(|query| {
                     match entries.next().expect("one result per valid query") {
                         BatchResolution::Found(entry) => {
-                            if let Some(status) = unsafe_deleted_match(&query, &entry, incomplete.as_deref()) {
+                            if let Some(status) = unsafe_read_match(path, &query, &entry, incomplete.as_deref()) {
                                 return Err(status);
                             }
                             catch_parser_panic(|| {

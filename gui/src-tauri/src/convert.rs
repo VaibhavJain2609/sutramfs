@@ -37,6 +37,8 @@ pub fn entry(e: &pb::FsEntryProto) -> Value {
         "path": e.path,
         "name": e.name,
         "entry_id": e.entry_id,
+        // Build the selector before JSON crosses into JavaScript (u64 may round).
+        "entry_ref": format!("entry:{}:{}:{}", e.entry_id, e.disk_offset, e.status),
         "kind": if e.kind.is_empty() { "other" } else { e.kind.as_str() },
         "size": e.size,
         "disk_offset": e.disk_offset,

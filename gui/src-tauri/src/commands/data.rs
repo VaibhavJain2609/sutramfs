@@ -31,6 +31,22 @@ const CHUNK: u32 = 256 * 1024;
 /// Upper bound on files per export call.
 const MAX_EXPORT: usize = 100_000;
 
+fn record_path(reference: &str) -> Option<&str> {
+    reference.strip_prefix("entry:")?.splitn(4, ':').nth(3)
+}
+
+fn check_read_reference(reference: &str) -> Result<(), String> {
+    if let Some(path) = record_path(reference) {
+        // `entry:` plus two decimal u64s, state, and separators fit in 64 bytes.
+        if reference.len() - path.len() > 64 || reference.contains('\0') {
+            return Err("invalid entry reference".into());
+        }
+        check_fs_path(path)
+    } else {
+        check_fs_path(reference)
+    }
+}
+
 /// Stream a file's recoverable bytes through `f`. Returns bytes delivered.
 pub async fn read_stream(
     daemon: &Daemon,
@@ -41,7 +57,7 @@ pub async fn read_stream(
     mut f: impl FnMut(&[u8]) -> Result<(), String>,
 ) -> Result<u64, String> {
     check_handle(handle)?;
-    check_fs_path(path)?;
+    check_read_reference(path)?;
     let mut c = daemon.client().await?;
     let mut stream = c
         .read(pb::ReadRequest {
@@ -373,9 +389,34 @@ pub async fn save_entry(
 #[derive(Debug, Deserialize)]
 pub struct ExportArgs {
     pub handle: String,
-    pub paths: Vec<String>,
+    pub paths: Vec<ExportSource>,
     #[serde(default)]
     pub manifest: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum ExportSource {
+    Path(String),
+    Record { path: String, reference: String },
+}
+
+impl ExportSource {
+    fn paths(&self) -> (&str, &str) {
+        match self {
+            Self::Path(path) => (path, path),
+            Self::Record { path, reference } => (path, reference),
+        }
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let (path, reference) = self.paths();
+        check_fs_path(path)?;
+        if matches!(self, Self::Record { .. }) && record_path(reference) != Some(path) {
+            return Err("entry reference does not match the selected path".into());
+        }
+        check_read_reference(reference)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -451,7 +492,7 @@ const MAX_BATCH_BYTES: usize = 1024 * 1024;
 
 /// Build the next bounded request. Invalid local paths still have a place in
 /// the export results but do not take up an index in the daemon's stream.
-fn export_batch_request(handle: &str, remaining: &[String]) -> (usize, pb::ReadBatchRequest) {
+fn export_batch_request(handle: &str, remaining: &[ExportSource]) -> (usize, pb::ReadBatchRequest) {
     let mut request = pb::ReadBatchRequest {
         handle_id: handle.into(),
         paths: Vec::new(),
@@ -460,13 +501,14 @@ fn export_batch_request(handle: &str, remaining: &[String]) -> (usize, pb::ReadB
     // Field tags + worst-case length/varint overhead for handle, chunk and paths.
     let mut bytes = handle.len() + 16;
     let mut count = 0;
-    for path in remaining.iter().take(MAX_BATCH_PATHS) {
-        if check_fs_path(path).is_ok() {
-            bytes += path.len() + 6;
+    for source in remaining.iter().take(MAX_BATCH_PATHS) {
+        if source.validate().is_ok() {
+            let (_, reference) = source.paths();
+            bytes += reference.len() + 6;
             if bytes > MAX_BATCH_BYTES {
                 break;
             }
-            request.paths.push(path.clone());
+            request.paths.push(reference.into());
         }
         count += 1;
     }
@@ -668,12 +710,13 @@ pub async fn export_to_dir(
             (total - start, Ok(None))
         };
         let mut index = 0;
-        for src in &args.paths[start..start + count] {
+        for source in &args.paths[start..start + count] {
+            let (src, reference) = source.paths();
             progress(files.len(), total, src);
             // Choose the destination only after the previous file has either
             // been completed or had its partial file removed.
             let target = unique_path(&dir.join(safe_relative(src)));
-            let res = match check_fs_path(src) {
+            let res = match source.validate() {
                 Err(e) => Err(e),
                 Ok(()) => {
                     let parent = create_parent(&target);
@@ -683,7 +726,7 @@ pub async fn export_to_dir(
                             batch.write_file(index, output).await
                         }
                         Ok(None) => match parent {
-                            Ok(()) => write_entry_to(daemon, &args.handle, src, &target, false).await,
+                            Ok(()) => write_entry_to(daemon, &args.handle, reference, &target, false).await,
                             Err(e) => Err(e),
                         },
                         Err(e) => parent.and_then(|()| EntryOutput::open(&target, false, daemon)).and(Err(e.clone())),
@@ -796,19 +839,37 @@ mod tests {
     fn export_requests_bound_path_count_and_encoded_size() {
         use prost::Message as _;
 
-        let mut paths = vec!["/a".to_owned(); MAX_BATCH_PATHS + 1];
-        paths[1] = "/invalid\0".into();
+        let mut paths: Vec<_> = (0..=MAX_BATCH_PATHS).map(|_| ExportSource::Path("/a".into())).collect();
+        paths[1] = ExportSource::Path("/invalid\0".into());
         let (count, request) = export_batch_request("mh-test", &paths);
         assert_eq!(count, MAX_BATCH_PATHS);
         assert_eq!(request.paths.len(), count - 1);
         assert!(request.paths.iter().all(|path| path == "/a"));
 
         let long = "/".to_owned() + &"é".repeat((super::super::MAX_PATH_LEN - 1) / 2);
-        let paths = vec![long; MAX_BATCH_PATHS];
+        let paths: Vec<_> = (0..MAX_BATCH_PATHS).map(|_| ExportSource::Path(long.clone())).collect();
         let (count, request) = export_batch_request(&"h".repeat(256), &paths);
         assert!(count > 0 && count < paths.len());
         assert_eq!(request.paths.len(), count);
         assert!(request.encoded_len() <= MAX_BATCH_BYTES);
+    }
+
+    #[test]
+    fn recovery_record_reference_is_separate_from_output_and_manifest_path() {
+        let args: ExportArgs = serde_json::from_value(serde_json::json!({
+            "handle": "mh-test",
+            "paths": [{ "path": "/docs/old.txt", "reference": "entry:9223372036854775809:512:deleted:/docs/old.txt" }],
+            "manifest": true,
+        })).unwrap();
+        let (count, request) = export_batch_request(&args.handle, &args.paths);
+        assert_eq!(count, 1);
+        assert_eq!(request.paths, ["entry:9223372036854775809:512:deleted:/docs/old.txt"]);
+        let (source, _) = args.paths[0].paths();
+        let dir = Path::new("/export");
+        let target = dir.join(safe_relative(source));
+        let row = ExportFile::from_save_result(source, &target, dir, Err("incomplete walk".into()));
+        assert_eq!(row.source, "/docs/old.txt");
+        assert_eq!(Path::new(&row.dest), Path::new("docs/old.txt"));
     }
 
     impl BatchStream for std::collections::VecDeque<pb::ReadBatchChunk> {

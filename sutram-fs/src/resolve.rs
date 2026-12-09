@@ -19,6 +19,9 @@ pub enum Query<'a> {
     Name(&'a str),
     /// `FsEntry::entry_id`.
     EntryId(u64),
+    /// An explicitly selected record. IDs can be reused, and hard links can
+    /// share metadata, so match the offset, state and exact path as well.
+    EntryRecord { id: u64, disk_offset: u64, deleted: bool, path: &'a str },
 }
 
 /// Why resolution failed.
@@ -62,6 +65,9 @@ pub fn resolve(
         Query::Path(p) => e.path == *p,
         Query::Name(n) => e.name == *n,
         Query::EntryId(id) => e.entry_id == *id,
+        Query::EntryRecord { id, disk_offset, deleted, path } => {
+            e.entry_id == *id && e.disk_offset == *disk_offset && e.is_deleted() == *deleted && e.path == *path
+        }
     };
     let mut hits: Vec<FsEntry> = all.iter().filter(|e| exact(e)).cloned().collect();
     if hits.is_empty() && case_insensitive(fs) {
@@ -75,7 +81,7 @@ pub fn resolve(
                 let n = fold(n);
                 all.iter().filter(|e| fold(&e.name) == n).cloned().collect()
             }
-            Query::EntryId(_) => Vec::new(),
+            Query::EntryId(_) | Query::EntryRecord { .. } => Vec::new(),
         };
     }
     let (live, dead): (Vec<_>, Vec<_>) = hits.into_iter().partition(|e| !e.is_deleted());
@@ -177,9 +183,10 @@ pub fn resolve_many_cancellable(
     let mut paths: HashMap<&str, Hits> = HashMap::new();
     let mut names: HashMap<&str, Hits> = HashMap::new();
     let mut ids: HashMap<u64, Hits> = HashMap::new();
+    let mut records: HashMap<&str, HashMap<(u64, u64, bool), Hits>> = HashMap::new();
     let mut folded_paths: HashMap<String, Hits> = HashMap::new();
     let mut folded_names: HashMap<String, Hits> = HashMap::new();
-    let fold = queries.iter().any(|q| !matches!(q, Query::EntryId(_))) && case_insensitive(fs);
+    let fold = queries.iter().any(|q| matches!(q, Query::Path(_) | Query::Name(_))) && case_insensitive(fs);
     for q in queries {
         match *q {
             Query::Path(path) => {
@@ -196,6 +203,9 @@ pub fn resolve_many_cancellable(
             }
             Query::EntryId(id) => {
                 ids.entry(id).or_default();
+            }
+            Query::EntryRecord { id, disk_offset, deleted, path } => {
+                records.entry(path).or_default().entry((id, disk_offset, deleted)).or_default();
             }
         }
     }
@@ -221,6 +231,9 @@ pub fn resolve_many_cancellable(
             paths.get_mut(entry.path.as_str()),
             names.get_mut(entry.name.as_str()),
             ids.get_mut(&entry.entry_id),
+            records.get_mut(entry.path.as_str()).and_then(|hits| {
+                hits.get_mut(&(entry.entry_id, entry.disk_offset, entry.is_deleted()))
+            }),
             if folded_paths.is_empty() {
                 None
             } else {
@@ -245,6 +258,7 @@ pub fn resolve_many_cancellable(
         return None;
     }
     let (paths, names, ids) = (finish_index(paths), finish_index(names), finish_index(ids));
+    let records: HashMap<_, _> = records.into_iter().map(|(path, hits)| (path, finish_index(hits))).collect();
     let (folded_paths, folded_names) = (finish_index(folded_paths), finish_index(folded_names));
     let results = queries
         .iter()
@@ -252,6 +266,7 @@ pub fn resolve_many_cancellable(
             Query::Path(path) => prefer_exact(&paths, &folded_paths, path).clone(),
             Query::Name(name) => prefer_exact(&names, &folded_names, name).clone(),
             Query::EntryId(id) => ids[&id].clone(),
+            Query::EntryRecord { id, disk_offset, deleted, path } => records[path][&(id, disk_offset, deleted)].clone(),
         })
         .collect();
     (!cancelled()).then_some((results, walk_errors))

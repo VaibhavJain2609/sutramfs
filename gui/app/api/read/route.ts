@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 
 // GET /api/read?handle=..&path=..&offset=..&len=..[&preview=1][&download=1]
 // Streams recoverable file bytes. preview=1 caps at 64 KiB for hex/text panes.
+// For entry selectors, filename names the download without affecting lookup.
 export async function GET(req: NextRequest) {
   const p = req.nextUrl.searchParams;
   const handle = p.get("handle");
@@ -56,7 +57,8 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    const name = fpath.split("/").pop() || "file";
+    const filename = fpath.startsWith("entry:") ? p.get("filename") : null;
+    const name = filename || fpath.split("/").pop() || "file";
     const headers: Record<string, string> = {
       "content-type": "application/octet-stream",
       "x-content-type-options": "nosniff",

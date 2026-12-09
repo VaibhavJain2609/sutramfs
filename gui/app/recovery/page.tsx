@@ -22,7 +22,7 @@ const PAGE = 300;
 const TONE = { Intact: "var(--color-success-dot)", Partial: "var(--color-partial)", Lost: "var(--color-dot)", Unknown: "var(--color-line-strong)" };
 
 function key(e: FsEntry) {
-  return `${e.entry_id}|${e.path}`;
+  return `${e.entry_ref ?? e.entry_id}|${e.path}`;
 }
 
 function DeletedFiles() {
@@ -64,14 +64,15 @@ function DeletedFiles() {
     setErr(null);
     setProgress({ done: 0, total: chosen.length, current: "" });
     try {
-      const res = await api.exportEntries(volume, chosen.map((e) => e.path), { manifest, onProgress: setProgress });
+      const res = await api.recoverEntries(volume, chosen, { manifest, onProgress: setProgress });
       if (!res) return;
       const failed = res.files.filter((f) => f.error);
       const protocolErrors = res.protocol_errors ?? [];
       const errors = [...failed.map((f) => `${f.source}: ${f.error}`), ...protocolErrors.map(escapeLine)];
-      for (const f of res.files) {
+      for (const [index, f] of res.files.entries()) {
         if (f.error) continue;
-        const e = chosen.find((c) => c.path === f.source);
+        // Result rows preserve request order, even for identical source paths.
+        const e = chosen[index];
         addExport({
           t: Date.now(), mount: volume, path: f.source, name: basename(f.source), bytes: f.bytes || e?.size || 0,
           sha256: f.sha256 ?? undefined,

@@ -5,9 +5,11 @@ import { contentDisposition } from "@/lib/content-disposition";
 
 const BYTES = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x00, 0x0a]);
 
+const { readRequest } = vi.hoisted(() => ({ readRequest: vi.fn() }));
 vi.mock("@/lib/grpc", () => ({
   getClient: async () => ({
-    read: () => {
+    read: (request: { path: string }) => {
+      readRequest(request);
       const call = Object.assign(new EventEmitter(), { cancel: () => {} });
       setTimeout(() => {
         call.emit("data", { data: Buffer.from(BYTES) });
@@ -43,6 +45,17 @@ describe("/api/read Content-Disposition (BUG-020)", () => {
       expect(ascii).not.toMatch(/["\\]/);
     },
   );
+
+  it("uses the requested download name without changing the entry selector", async () => {
+    const url = new URL("http://localhost/api/read?handle=h1&download=1");
+    const selector = "entry:9223372036854775809:512:deleted:/docs/日本語.txt";
+    url.searchParams.set("path", selector);
+    url.searchParams.set("filename", "日本語.txt");
+    const res = await GET(new NextRequest(url));
+    expect(readRequest).toHaveBeenLastCalledWith(expect.objectContaining({ path: selector }));
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(BYTES);
+    expect(res.headers.get("content-disposition")).toBe(contentDisposition("日本語.txt"));
+  });
 
   it("round-trips the exact UTF-8 name in filename*", () => {
     const cd = contentDisposition("日本語.txt");

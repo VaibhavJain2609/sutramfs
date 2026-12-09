@@ -29,6 +29,8 @@ export function convertEntry(e: any): FsEntry {
     path: e.path ?? "",
     name: e.name ?? "",
     entry_id: u64(e.entry_id),
+    // proto-loader supplies decimal strings; don't round these through Number.
+    entry_ref: `entry:${e.entry_id}:${e.disk_offset}:${e.status}`,
     kind: e.kind ?? "other",
     size: u64(e.size),
     disk_offset: u64(e.disk_offset),

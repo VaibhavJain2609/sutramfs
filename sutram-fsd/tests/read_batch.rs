@@ -143,7 +143,9 @@ async fn incomplete_walk_never_serves_a_shadowed_remnant_as_the_file() {
             .unwrap()
             .into_inner()
             .id;
-        let paths = [path, missing, "/HELLO.TXT", "entry:3"];
+        let pinned = format!("entry:3:{}:deleted:{path}", common::clus_off(4) + 96);
+        let wrong_path = format!("entry:3:{}:deleted:{path}:wrong", common::clus_off(4) + 96);
+        let paths = [path, missing, "/HELLO.TXT", "entry:3", "/hello.txt", &pinned, &wrong_path, "entry:3:500:deleted"];
         let batch = collect_batch(&service, &handle, paths.map(String::from).to_vec()).await;
         for (path, outcome) in paths.into_iter().zip(&batch) {
             let mut single = service
@@ -175,19 +177,30 @@ async fn incomplete_walk_never_serves_a_shadowed_remnant_as_the_file() {
             let (code, msg) = batch[0].as_ref().expect_err("must not return the deleted remnant");
             assert_eq!(*code, Code::FailedPrecondition as i32);
             assert!(msg.contains("only a deleted entry") && msg.contains(path), "{msg}");
+            assert!(msg.contains(&pinned), "candidate entry reference missing: {msg}");
+            let (folded_code, folded_msg) = batch[4].as_ref().expect_err("folded-only live match");
+            assert_eq!(*folded_code, Code::FailedPrecondition as i32);
+            assert!(folded_msg.contains("case folding") && folded_msg.contains("/hello.txt"), "{folded_msg}");
+            let (id_code, id_msg) = batch[3].as_ref().expect_err("bare ID may hide a live entry");
+            assert_eq!(*id_code, Code::FailedPrecondition as i32);
+            assert!(id_msg.contains(&pinned), "{id_msg}");
             let (missing_code, missing_msg) = batch[1].as_ref().unwrap_err();
             assert_eq!(*missing_code, Code::NotFound as i32);
             let first = format!("truncated at {:#x}", common::clus_off(8));
-            for msg in [msg, missing_msg] {
+            for msg in [msg, missing_msg, folded_msg] {
                 assert!(msg.contains("namespace walk was incomplete (1 error(s); first: "), "{msg}");
                 assert!(msg.contains(&first), "{msg}");
             }
         } else {
             assert_eq!(batch[0], Ok(b"live".to_vec()));
+            assert_eq!(batch[4], Ok(b"hello forensic world".to_vec()));
+            assert_eq!(batch[3], Ok(b"deleted data".to_vec()), "clean walks retain bare IDs");
             assert_eq!(batch[1], Err((Code::NotFound as i32, "no entry at path '/missing'".into())));
         }
         assert_eq!(batch[2], Ok(b"hello forensic world".to_vec()));
-        assert_eq!(batch[3], Ok(b"deleted data".to_vec()), "an explicit entry ID stays usable");
+        assert_eq!(batch[5], Ok(b"deleted data".to_vec()), "a pinned deleted record stays usable");
+        assert_eq!(batch[6].as_ref().unwrap_err().0, Code::NotFound as i32);
+        assert_eq!(batch[7].as_ref().unwrap_err().0, Code::InvalidArgument as i32);
     }
 }
 
