@@ -49,6 +49,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Discover and validate the standalone crates
+        id: crates
+        run: |
+          if [[ -f ci/crates.txt ]]; then
+            bash ci/check-crates.sh
+            crates=$(awk '{ sub(/\r$/, "") } NF && $1 !~ /^#/ { print $1 }' ci/crates.txt)
+          else
+            # Keep CI working until the canonical list lands on main.
+            manifests=(sutram-*/Cargo.toml)
+            test -f "${manifests[0]}"
+            crates=$(printf '%s\n' "${manifests[@]%/Cargo.toml}")
+          fi
+          test -n "$crates"
+          {
+            printf 'workspaces<<EOF\n'
+            printf '%s\n' "$crates"
+            printf 'EOF\n'
+          } >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -95,16 +113,6 @@ jobs:
         if: matrix.cross
         run: docker build --tag sutram-ci-cross --file .github/ci/cross.Dockerfile .github/ci
 
-      - name: Discover the standalone crates
-        id: crates
-        run: |
-          manifests=(sutram-*/Cargo.toml)
-          test -f "${manifests[0]}"
-          {
-            printf 'workspaces<<EOF\n'
-            printf '%s\n' "${manifests[@]%/Cargo.toml}"
-            printf 'EOF\n'
-          } >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
@@ -117,13 +125,14 @@ jobs:
         env:
           USE_CROSS: ${{ matrix.cross }}
           BUILD_ONLY: ${{ matrix.build-only }}
+          CRATES: ${{ steps.crates.outputs.workspaces }}
           CROSS_TARGET_AARCH64_UNKNOWN_LINUX_GNU_IMAGE: sutram-ci-cross
         run: |
           tool=cargo
           if [[ "$USE_CROSS" == true ]]; then tool=cross; fi
           status=0
-          for manifest in sutram-*/Cargo.toml; do
-            crate=${manifest%/Cargo.toml}
+          while IFS= read -r crate; do
+            manifest="$crate/Cargo.toml"
             printf '::group::%s\n' "$crate"
             if [[ "$BUILD_ONLY" != true ]]; then
               if ! "$tool" test --manifest-path "$manifest" --target "$TARGET" --no-fail-fast; then
@@ -136,7 +145,7 @@ jobs:
               status=1
             fi
             printf '::endgroup::\n'
-          done
+          done <<< "$CRATES"
           exit "$status"
 
       - name: Test sutram-reputation with all features
