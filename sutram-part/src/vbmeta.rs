@@ -114,8 +114,12 @@ pub enum VbmetaDescriptor {
         hash_algorithm: String,
         /// Salt length in bytes.
         salt_len: u32,
+        /// Raw salt prepended to each dm-verity v1 block before hashing.
+        salt: Vec<u8>,
         /// Root digest length in bytes.
         root_digest_len: u32,
+        /// Root digest from the descriptor; empty for a persistent digest.
+        root_digest: Vec<u8>,
         /// Descriptor flags.
         flags: u32,
     },
@@ -405,7 +409,18 @@ fn parse_descriptors(
             break;
         }
         let d = &blob[desc_off..desc_off + nbytes as usize];
-        out.push(parse_one_descriptor(tag, d, warnings));
+        let descriptor = if tag == 1 {
+            parse_hashtree_descriptor(d).unwrap_or_else(|| {
+                warnings.push(format!(
+                    "vbmeta hashtree descriptor at {:#x}: malformed payload",
+                    base_off.saturating_add(pos as u64)
+                ));
+                VbmetaDescriptor::Unknown { tag, len: nbytes }
+            })
+        } else {
+            parse_one_descriptor(tag, d)
+        };
+        out.push(descriptor);
         // Descriptors are 8-byte aligned; num_bytes_following excludes the
         // 16-byte tag/size header and is already padded to 8.
         pos = desc_off + nbytes as usize;
@@ -423,7 +438,56 @@ fn parse_descriptors(
     out
 }
 
-fn parse_one_descriptor(tag: u64, d: &[u8], _warnings: &mut Vec<String>) -> VbmetaDescriptor {
+fn parse_hashtree_descriptor(d: &[u8]) -> Option<VbmetaDescriptor> {
+    // 104 bytes of fields plus reserved[60], then name, salt, root digest,
+    // and padding to the next 8-byte boundary (excluding the tag/size header).
+    const FIXED: usize = 164;
+    let prefix = d.get(..FIXED)?;
+    let name_len = le::u32_be(prefix, 88)? as usize;
+    let salt_len = le::u32_be(prefix, 92)?;
+    let root_digest_len = le::u32_be(prefix, 96)?;
+    let name_end = FIXED.checked_add(name_len)?;
+    let salt_end = name_end.checked_add(salt_len as usize)?;
+    let digest_end = salt_end.checked_add(root_digest_len as usize)?;
+    if digest_end.checked_add(7)? & !7 != d.len() {
+        return None;
+    }
+    let name = std::str::from_utf8(d.get(FIXED..name_end)?).ok()?;
+    let algorithm = prefix.get(56..88)?;
+    let algorithm_end = algorithm
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(algorithm.len());
+    let (algorithm, padding) = algorithm.split_at(algorithm_end);
+    if name.as_bytes().contains(&0)
+        || algorithm.is_empty()
+        || !algorithm.iter().all(u8::is_ascii_graphic)
+        || padding.iter().any(|&b| b != 0)
+        || (algorithm == b"sha256" && !matches!(root_digest_len, 0 | 32))
+    {
+        return None;
+    }
+    Some(VbmetaDescriptor::Hashtree {
+        partition_name: name.to_owned(),
+        dm_verity_version: le::u32_be(prefix, 0)?,
+        image_size: le::u64_be(prefix, 4)?,
+        tree_offset: le::u64_be(prefix, 12)?,
+        tree_size: le::u64_be(prefix, 20)?,
+        data_block_size: le::u32_be(prefix, 28)?,
+        hash_block_size: le::u32_be(prefix, 32)?,
+        fec_num_roots: le::u32_be(prefix, 36)?,
+        fec_offset: le::u64_be(prefix, 40)?,
+        fec_size: le::u64_be(prefix, 48)?,
+        hash_algorithm: std::str::from_utf8(algorithm).ok()?.to_owned(),
+        salt_len,
+        salt: d.get(name_end..salt_end)?.to_vec(),
+        root_digest_len,
+        root_digest: d.get(salt_end..digest_end)?.to_vec(),
+        flags: le::u32_be(prefix, 100)?,
+    })
+}
+
+fn parse_one_descriptor(tag: u64, d: &[u8]) -> VbmetaDescriptor {
     match tag {
         // PROPERTY: key_num_bytes u64, value_num_bytes u64, then key bytes +
         // NUL, then value bytes + NUL (lengths exclude the terminators).
@@ -440,31 +504,6 @@ fn parse_one_descriptor(tag: u64, d: &[u8], _warnings: &mut Vec<String>) -> Vbme
                 .map(|v| v.to_vec())
                 .unwrap_or_default();
             VbmetaDescriptor::Property { key, value }
-        }
-        // HASHTREE — fixed part 104 bytes + reserved[60], then
-        // name/salt/digest at offset 164.
-        1 => {
-            let name_len = le::u32_be(d, 88).unwrap_or(0) as usize;
-            let partition_name = d
-                .get(164..164usize.saturating_add(name_len))
-                .map(cstr)
-                .unwrap_or_default();
-            VbmetaDescriptor::Hashtree {
-                partition_name,
-                dm_verity_version: le::u32_be(d, 0).unwrap_or(0),
-                image_size: le::u64_be(d, 4).unwrap_or(0),
-                tree_offset: le::u64_be(d, 12).unwrap_or(0),
-                tree_size: le::u64_be(d, 20).unwrap_or(0),
-                data_block_size: le::u32_be(d, 28).unwrap_or(0),
-                hash_block_size: le::u32_be(d, 32).unwrap_or(0),
-                fec_num_roots: le::u32_be(d, 36).unwrap_or(0),
-                fec_offset: le::u64_be(d, 40).unwrap_or(0),
-                fec_size: le::u64_be(d, 48).unwrap_or(0),
-                hash_algorithm: cstr(d.get(56..88).unwrap_or(&[])),
-                salt_len: le::u32_be(d, 92).unwrap_or(0),
-                root_digest_len: le::u32_be(d, 96).unwrap_or(0),
-                flags: le::u32_be(d, 100).unwrap_or(0),
-            }
         }
         // HASH — fixed part 116 bytes, then name/salt/digest.
         2 => {

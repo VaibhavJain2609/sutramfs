@@ -422,7 +422,7 @@ fn vbmeta_hashtree_descriptor_fields() {
     // HASHTREE (tag 1): fixed part 104 B + reserved[60] = 164 B, then
     // partition name / salt / root digest.
     let name = b"system";
-    let mut f = vec![0u8; 164 + name.len()];
+    let mut f = vec![0u8; (164 + name.len() + 32 + 32).next_multiple_of(8)];
     common::w32be(&mut f, 0, 1); // dm_verity_version
     common::w64be(&mut f, 4, 0x4000_0000); // image_size
     common::w64be(&mut f, 12, 0x4000_0000); // tree_offset
