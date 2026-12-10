@@ -13,6 +13,7 @@ const workspace = {
   isBookmarked: () => false,
   addLog: vi.fn(),
   addExport: vi.fn(),
+  startWalk: vi.fn(),
   caseId: "case-a",
 };
 let walk: WalkState;
@@ -26,7 +27,7 @@ vi.mock("@/lib/workspace", async (importOriginal) => ({
 const live = entry("/evidence/report.pdf", { entry_id: 1, mount: "m1" });
 const shadowed = entry("/evidence/report.pdf", { entry_id: 2, mount: "m1", status: "deleted", recovery: "intact" });
 
-function renderPanel(selected: FsEntry, entries: FsEntry[]) {
+function renderPanel(selected: FsEntry, entries: FsEntry[], state: Partial<WalkState> = {}) {
   walk = {
     entries: appendWalk(newWalkSnapshot(), entries),
     running: false,
@@ -35,6 +36,7 @@ function renderPanel(selected: FsEntry, entries: FsEntry[]) {
     err: null,
     startedAt: 1,
     finishedAt: 2,
+    ...state,
   };
   render(<DetailPanel entry={selected} onClose={() => {}} />);
 }
@@ -58,5 +60,22 @@ describe("single-file export of a deleted row reads by path (FSS-665)", () => {
     const unique = entry("/evidence/gone.pdf", { entry_id: 3, mount: "m1", status: "deleted", recovery: "intact" });
     renderPanel(unique, [live, unique]);
     expect(screen.getByRole("button", { name: "Recover & export" })).toHaveProperty("disabled", false);
+  });
+
+  it("refuses a deleted row while the walk is incomplete but still exports live rows", () => {
+    const hash = vi.spyOn(api, "hash").mockReturnValue(new Promise(() => {}));
+    const stopped = { done: false, stopped: true, err: "Stopped before the walk finished." };
+    const unique = entry("/evidence/gone.pdf", { entry_id: 3, mount: "m1", status: "deleted", recovery: "intact" });
+    renderPanel(unique, [unique], stopped);
+    expect(screen.getByRole("button", { name: "Recover & export" })).toHaveProperty("disabled", true);
+    expect(screen.getAllByText(/walk incomplete — path uniqueness not proven/).length).toBeGreaterThan(0);
+    expect(hash).not.toHaveBeenCalled();
+    screen.getByRole("button", { name: "Finish the walk" }).click();
+    expect(workspace.startWalk).toHaveBeenCalledWith("m1");
+    cleanup();
+
+    renderPanel(live, [live], stopped);
+    expect(screen.getByRole("button", { name: "Export" })).toHaveProperty("disabled", false);
+    expect(hash).toHaveBeenCalledTimes(1);
   });
 });

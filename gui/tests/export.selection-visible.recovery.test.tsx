@@ -15,6 +15,8 @@ const workspace = {
   ensureWalk: vi.fn(),
   addLog: vi.fn(),
   addExport: vi.fn(),
+  startWalk: vi.fn(),
+  caseId: "case-a",
 };
 let walk: WalkState;
 
@@ -32,7 +34,7 @@ const pdf = entry("/evidence/report.pdf", { status: "deleted", recovery: "intact
 const txt = entry("/evidence/notes.txt", { status: "deleted", recovery: "partially_overwritten" });
 const otherPdf = entry("/evidence/summary.pdf", { status: "deleted", recovery: "intact" });
 
-function renderRecovery(entries: FsEntry[] = [pdf, txt, otherPdf]) {
+function renderRecovery(entries: FsEntry[] = [pdf, txt, otherPdf], state: Partial<WalkState> = {}) {
   walk = {
     entries: appendWalk(newWalkSnapshot(), entries),
     running: false,
@@ -41,6 +43,7 @@ function renderRecovery(entries: FsEntry[] = [pdf, txt, otherPdf]) {
     err: null,
     startedAt: 1,
     finishedAt: 2,
+    ...state,
   };
   render(<RecoveryPage />);
   return within(screen.getByRole("region", { name: "Deleted files" }));
@@ -192,6 +195,28 @@ describe("Recovery bulk export (FSS-665)", () => {
     expect(log).toMatch(/Skipped \/evidence\/report\.pdf \(record #2\).*a live file has the same path/);
     expect(log).toMatch(/Skipped \/evidence\/twin\.pdf \(record #3\).*2 deleted files share this path/);
     expect(log).toMatch(/Skipped \/evidence\/twin\.pdf \(record #4\).*2 deleted files share this path/);
+  });
+
+  it.each<[string, Partial<WalkState>]>([
+    ["stopped", { done: false, stopped: true, err: "Stopped before the walk finished." }],
+    ["still running", { done: false, running: true }],
+    ["finished with errors", { done: true, err: "bad inode 99" }],
+  ])("skips deleted rows while the walk is %s, because a live twin may not be loaded yet", (_, state) => {
+    // A deleted /report.pdf whose live /report.pdf was not walked yet: by
+    // path it would export the live file's bytes.
+    const region = renderRecovery([pdf], state);
+    fireEvent.click(region.getByRole("button", { name: "Select all recoverable" }));
+    const skipped = within(screen.getByRole("list", { name: "Selected rows that will be skipped" }));
+    expect(skipped.getByRole("listitem").textContent).toMatch(
+      /\/evidence\/report\.pdf \(record #\d+\).*walk incomplete — path uniqueness not proven/,
+    );
+    expect(screen.getByRole("button", { name: "Select files to recover" })).toHaveProperty("disabled", true);
+    const finish = screen.getByRole("button", { name: "Finish the walk" });
+    expect(finish).toHaveProperty("disabled", !!state.running);
+    if (!state.running) {
+      fireEvent.click(finish);
+      expect(workspace.startWalk).toHaveBeenCalledWith(volume.id);
+    }
   });
 
   it("selects only recoverable rows displayed in the current page of results", () => {
