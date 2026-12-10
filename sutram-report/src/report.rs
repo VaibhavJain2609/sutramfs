@@ -564,7 +564,7 @@ pub fn generate(fs: &dyn FileSystem, opts: &ReportOptions) -> Report {
 }
 
 impl Report {
-    /// Compact JSON (hand-rolled — no serde dependency).
+    /// Compact JSON report with a top-level `schema_version` field.
     pub fn to_json(&self) -> String {
         crate::json_render::report_json(self).to_string()
     }

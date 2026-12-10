@@ -6,10 +6,9 @@ APFS, whatever `detect` found — and it walks the volume once, producing a
 structured `Report` renderable as JSON, Markdown, or self-contained HTML.
 `diff` compares two mounted images path-by-path.
 
-No third-party dependencies: only the SUTRAM-FS family crates
-(`sutram-io`/`sutram-fs`, plus `sutram-analyze` whose pure-Rust `Sha256`
-provides the content hashing — reports/diffs hash real bytes with no
-`*-sys` or digest-crate dependency).
+The library depends directly only on SUTRAM-FS crates. JSON rendering uses
+its own writer, schema validation is test-only, and content hashing uses
+`sutram-analyze`'s pure-Rust `Sha256`.
 
 ## What a report contains
 
@@ -56,6 +55,26 @@ println!("{}", d.to_text());
 status; size, MAC times, then content hash — catches same-size
 overwrites), `deleted_changes` (status/recovery transitions, e.g.
 `live → deleted(intact)`). Both JSON and plain-text renderings.
+
+## JSON report contract
+
+Both `Report::to_json()` and `Report::to_json_pretty()` emit
+`"schema_version": "1.0.0"`, independently of the crate version. Validate
+reports from `generate()` against [`report.v1.schema.json`](../docs/schemas/report.v1.schema.json)
+(JSON Schema Draft 2020-12). This contract does not apply to `ImageDiff`.
+
+All v1 fields are required where their containing objects occur. Unavailable
+values that allow `null` use it explicitly; disabled or empty sections are empty
+arrays, not omitted keys. Readers should tolerate new fields. Removing a stable
+field or changing its type requires a new major version; preserve the
+[stable-field baseline](../docs/schemas/report.v1.stable-fields.json) for v1.
+
+The schema integration tests run from a source checkout, where the published
+schema and fixtures are available. The report crate checks compatibility with
+its FAT corpus; `sutram-cli`'s smoke tests validate reports from all ten mounted
+fixtures. Keeping those tests in the CLI avoids raising the report crate's
+Rust 1.85 MSRV: the CLI already uses the BTRFS parser, which requires Rust 1.87
+for `ruzstd` 0.9.
 
 ## Deleted / recovery semantics
 

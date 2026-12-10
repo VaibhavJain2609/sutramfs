@@ -283,6 +283,108 @@ fn smoke_apfs() {
     smoke("apfs", &img, "apfs", "APFS", "/photo.png", "IHDRtest");
 }
 
+#[test]
+fn generated_reports_for_ten_fixtures_validate() {
+    use std::sync::Arc;
+    use sutram_fs::FsParser;
+    use sutram_io::ByteSource;
+    use sutram_report::{generate, ReportOptions};
+
+    const SCHEMA: &str = include_str!("../../docs/schemas/report.v1.schema.json");
+    let schema = serde_json::from_str(SCHEMA).expect("parse report v1 schema");
+    let validator = jsonschema::validator_for(&schema).expect("compile report v1 schema");
+    let validate =
+        |fs_type: &str, path: &str, parser: &dyn FsParser, image: Arc<dyn ByteSource>| {
+            let image_size = image.len();
+            let fs = parser
+                .mount(image)
+                .unwrap_or_else(|e| panic!("{fs_type} fixture must mount: {e}"));
+            let report = generate(fs.as_ref(), &ReportOptions::default());
+            assert_eq!(report.volume.fs_type, fs_type);
+            assert_eq!(report.volume.image_size, image_size);
+            assert!(
+                report.census.files > 0,
+                "{fs_type}: fixture must contain files"
+            );
+            let value: serde_json::Value =
+                serde_json::from_str(&report.to_json()).expect("parse report JSON");
+            if let Err(error) = validator.validate(&value) {
+                panic!(
+                    "{fs_type}: invalid v1 report at {}: {error}",
+                    error.instance_path
+                );
+            }
+            assert!(
+                value["files"]
+                    .as_array()
+                    .expect("file detail rows")
+                    .iter()
+                    .any(|file| file["path"] == path && file["status"] == "live"),
+                "{fs_type}: missing live file detail for {path}"
+            );
+        };
+    validate(
+        "FAT32",
+        "/HELLO.TXT",
+        &sutram_fat::FatParser,
+        Arc::new(fat_img::build_fat32()),
+    );
+    validate(
+        "FAT16",
+        "/FILE16.TXT",
+        &sutram_fat::FatParser,
+        Arc::new(fat_img::build_fat16()),
+    );
+    validate(
+        "exFAT",
+        "/HELLO.TXT",
+        &sutram_exfat::ExFatParser,
+        Arc::new(exfat_img::build_exfat()),
+    );
+    validate(
+        "EXT4",
+        "/hello.txt",
+        &sutram_ext4::Ext4Parser,
+        Arc::new(ext4_img::build_ext4()),
+    );
+    validate(
+        "BTRFS",
+        "/hello.txt",
+        &sutram_btrfs::BtrfsParser,
+        Arc::new(btrfs_img::build_image()),
+    );
+    validate(
+        "F2FS",
+        "/hello.txt",
+        &sutram_f2fs::F2fsParser,
+        f2fs_img::image(),
+    );
+    validate(
+        "XFS v5",
+        "/hello.txt",
+        &sutram_xfs::XfsParser,
+        Arc::new(xfs_image()),
+    );
+    validate(
+        "HFS+",
+        "/hello.txt",
+        &sutram_hfs::HfsParser,
+        Arc::new(hfs_img::build_hfsplus()),
+    );
+    validate(
+        "NTFS",
+        "/HELLO.TXT",
+        &sutram_ntfs::NtfsParser,
+        Arc::new(ntfs_img::build_ntfs()),
+    );
+    validate(
+        "APFS",
+        "/photo.png",
+        &sutram_apfs::ApfsParser,
+        Arc::new(apfs_img::build_image(false)),
+    );
+}
+
 // ---- partition tables -----------------------------------------------------
 
 #[test]

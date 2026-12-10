@@ -180,6 +180,7 @@ pub fn report_json(r: &Report) -> Json {
     );
 
     Json::Obj(vec![
+        ("schema_version".into(), Json::s("1.0.0")),
         ("title".into(), Json::s(r.title.clone())),
         ("tool".into(), Json::s(r.tool.clone())),
         (
