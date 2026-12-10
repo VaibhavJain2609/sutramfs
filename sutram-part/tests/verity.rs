@@ -331,13 +331,14 @@ fn refuses_malformed_hashtree_descriptor_without_trusting_default_fields() {
 #[test]
 fn refuses_unsupported_or_persistent_root_instead_of_mismatch() {
     let (source, descriptor) = synthetic(2);
-    for mode in 0..3 {
+    for mode in 0..4 {
         let mut invalid = descriptor.clone();
         let VbmetaDescriptor::Hashtree {
             dm_verity_version,
             hash_algorithm,
             root_digest,
             root_digest_len,
+            tree_size,
             ..
         } = &mut invalid
         else {
@@ -346,6 +347,7 @@ fn refuses_unsupported_or_persistent_root_instead_of_mismatch() {
         match mode {
             0 => *dm_verity_version = 0,
             1 => *hash_algorithm = "sha1".into(),
+            2 => *tree_size = 0, // avbtool --no_hashtree on a multi-block image
             _ => {
                 root_digest.clear();
                 *root_digest_len = 0;
@@ -390,7 +392,7 @@ fn rejects_malformed_or_overflowing_geometry() {
             1 => *image_size -= 1,
             2 => *tree_offset -= u64::from(*hash_block_size),
             3 => *tree_offset += 1,
-            4 => *tree_size = 0,
+            4 => *tree_size -= 1,
             5 => *tree_size *= 2,
             6 => *data_block_size = 0,
             7 => *hash_block_size = 96,
