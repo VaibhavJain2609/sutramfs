@@ -96,9 +96,17 @@ try {
   const daemon = launch(daemonBin, ["--listen", addr]);
   const webPort = await freePort();
   const baseURL = `http://127.0.0.1:${webPort}`;
-  const next = launch(process.execPath, [
-    "node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(webPort),
-  ], { SUTRAMFSD_ADDR: addr, SUTRAMFSD_BIN: daemonBin, SUTRAMFS_BIN: cliBin });
+  const nextEnv = {
+    SUTRAMFSD_ADDR: addr,
+    SUTRAMFSD_BIN: daemonBin,
+    SUTRAMFS_BIN: cliBin,
+    SUTRAM_STATIC_EXPORT: "0",
+    TAURI_ENV_PLATFORM: "",
+  };
+  const nextBin = "node_modules/next/dist/bin/next";
+  const buildCode = await launch(process.execPath, [nextBin, "build"], nextEnv).done;
+  if (buildCode !== 0) throw new Error(`Next.js build exited with code ${buildCode}`);
+  const next = launch(process.execPath, [nextBin, "start", "--hostname", "127.0.0.1", "--port", String(webPort)], nextEnv);
   await waitForHealth(baseURL, addr, [daemon, next]);
 
   const playwright = launch(process.execPath, ["node_modules/@playwright/test/cli.js", "test", ...process.argv.slice(2)], {

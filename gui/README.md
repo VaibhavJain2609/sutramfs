@@ -13,8 +13,8 @@ npm run test:e2e
 
 The runner builds `sutramfsd` and `sutramfs` into `gui/.e2e-target` (or an
 explicit `CARGO_TARGET_DIR`), creates synthetic disk images in a temporary
-directory, and starts the daemon and Next.js web server on free IPv4 loopback
-ports. Chromium uses the web API routes: gRPC handles mounting, walking and
+directory, builds the production web app, and starts the daemon and Next.js
+server on free IPv4 loopback ports. Chromium uses the web API routes: gRPC handles mounting, walking and
 reading; the CLI handles carving. No desktop install or user disk images are
 needed. The runner shuts down the servers and removes the images when it exits.
 

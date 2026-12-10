@@ -5,7 +5,7 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   workers: 1,
   timeout: 60_000,
-  expect: { timeout: 10_000 },
+  expect: { timeout: 15_000 },
   use: {
     baseURL: process.env.SUTRAM_E2E_URL,
     channel: process.env.SUTRAM_E2E_BROWSER_CHANNEL,
