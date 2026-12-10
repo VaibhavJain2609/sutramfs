@@ -345,6 +345,87 @@ pub struct SparseFile {
     len: u64,
 }
 
+/// Which stored CRC32 was compared to the expanded Android sparse image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SparseCrc32Scope {
+    /// A cumulative checksum covering all output before this CRC32 chunk.
+    Checkpoint {
+        /// Zero-based index in the on-disk chunk table (including CRC32 chunks).
+        chunk_index: u64,
+    },
+    /// The nonzero `image_checksum` field covering the entire expanded image.
+    ImageHeader,
+}
+
+/// Result of comparing one stored Android sparse IEEE CRC32 to the computed value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SparseCrc32Check {
+    /// Location and coverage of the stored checksum.
+    pub scope: SparseCrc32Scope,
+    /// Checksum recorded by the image writer.
+    pub expected: u32,
+    /// Checksum computed over the expanded bytes for this scope.
+    pub computed: u32,
+}
+
+impl SparseCrc32Check {
+    /// Whether the stored and computed values agree.
+    pub fn matches(&self) -> bool {
+        self.expected == self.computed
+    }
+}
+
+struct AndroidSparseCrc32<'a> {
+    hasher: crc32fast::Hasher,
+    buf: Box<[u8]>,
+    report: &'a mut dyn FnMut(SparseCrc32Check),
+}
+
+impl AndroidSparseCrc32<'_> {
+    fn raw(&mut self, src: &dyn ByteSource, mut offset: u64, mut len: u64) -> io::Result<()> {
+        while len > 0 {
+            let n = len.min(self.buf.len() as u64) as usize;
+            src.read_exact_at(offset, &mut self.buf[..n])?;
+            self.hasher.update(&self.buf[..n]);
+            offset += n as u64;
+            len -= n as u64;
+        }
+        Ok(())
+    }
+
+    fn repeat(&mut self, value: u32, len: u64) {
+        let pattern = value.to_le_bytes();
+        let word_len = pattern.len() as u64;
+        let mut words = len / word_len;
+        if words > 0 {
+            let mut span = crc32fast::Hasher::new();
+            span.update(&pattern);
+            while words != 0 {
+                if words & 1 != 0 {
+                    self.hasher.combine(&span);
+                }
+                words >>= 1;
+                // Only double if a larger span can be used. Its length is
+                // then at most `len`, even when the extent exceeds 2^63 bytes.
+                if words != 0 {
+                    span.combine(&span.clone());
+                }
+            }
+        }
+        let tail = (len % word_len) as usize;
+        self.hasher.update(&pattern[..tail]);
+    }
+
+    fn check(&mut self, scope: SparseCrc32Scope, expected: u32) {
+        // Finalize a snapshot; a stored checkpoint never changes the running CRC.
+        (self.report)(SparseCrc32Check {
+            scope,
+            expected,
+            computed: self.hasher.clone().finalize(),
+        });
+    }
+}
+
 impl SparseFile {
     /// Build from extents. Extents must be sorted by `out_offset` and
     /// non-overlapping; `len` is the logical size of the output image
@@ -413,7 +494,7 @@ impl SparseFile {
     }
 
     /// Decode an **Android sparse image** (`*.img` produced by `img2simg`,
-    /// AOSP `system.img` etc.) into a `SparseFile`.
+    /// AOSP `system.img` etc.) into a `SparseFile`, without verifying CRC32.
     ///
     /// Format (all little-endian):
     ///   header: magic `0xED26FF3A`, major/minor u16, file_hdr_sz u16,
@@ -423,6 +504,42 @@ impl SparseFile {
     ///           `0xCAC4` CRC32), reserved u16, chunk_sz u32 (blocks),
     ///           total_sz u32 (chunk bytes incl. header).
     pub fn from_android_sparse(src: Arc<dyn ByteSource>) -> Result<Self> {
+        Self::decode_android_sparse(src, None)
+    }
+
+    /// Decode an Android sparse v1 image and opt in to IEEE CRC32 verification.
+    ///
+    /// RAW bytes are streamed through a fixed-size buffer. Repeated little-endian
+    /// FILL words and zero DONT_CARE bytes are included with a logarithmic number
+    /// of CRC combines per extent. CRC32 chunks compare the cumulative checksum
+    /// without resetting it. A nonzero `image_checksum` is compared after the
+    /// complete expanded image.
+    ///
+    /// `report` receives matches and mismatches in order, not the location or
+    /// cause of any damaged bytes. If there are no stored checksums (no CRC32
+    /// chunks and a zero `image_checksum`), the callback is not called. An
+    /// unsupported major version, malformed chunk, inconsistent expanded size,
+    /// truncation or read error returns `Err` instead of a digest comparison for
+    /// the affected scope. Earlier checkpoints may already have been reported.
+    ///
+    /// Use immutable evidence: the results apply only to the bytes read at
+    /// verification time. The returned view still reads RAW data from the source.
+    pub fn from_android_sparse_with_crc32(
+        src: Arc<dyn ByteSource>,
+        mut report: impl FnMut(SparseCrc32Check),
+    ) -> Result<Self> {
+        let mut crc = AndroidSparseCrc32 {
+            hasher: crc32fast::Hasher::new(),
+            buf: vec![0; 16 * 1024].into_boxed_slice(),
+            report: &mut report,
+        };
+        Self::decode_android_sparse(src, Some(&mut crc))
+    }
+
+    fn decode_android_sparse(
+        src: Arc<dyn ByteSource>,
+        mut crc: Option<&mut AndroidSparseCrc32<'_>>,
+    ) -> Result<Self> {
         use crate::le;
         const MAGIC: u32 = 0xED26_FF3A;
         const CHUNK_RAW: u16 = 0xCAC1;
@@ -430,11 +547,24 @@ impl SparseFile {
         const CHUNK_DONT_CARE: u16 = 0xCAC3;
         const CHUNK_CRC32: u16 = 0xCAC4;
 
-        let hdr = src
-            .read_slice(0, 28)
-            .map_err(Error::Io)?;
+        let hdr = src.read_slice(0, 28)?;
+        if crc.is_some() && hdr.len() < 28 {
+            return Err(Error::Truncated {
+                offset: 0,
+                requested: 28,
+                available: hdr.len() as u64,
+            });
+        }
         if le::u32(&hdr, 0) != Some(MAGIC) {
             return Err(Error::corrupt(0, "not an Android sparse image (bad magic)"));
+        }
+        if crc.is_some() {
+            let major = le::u16(&hdr, 4).unwrap_or(0);
+            if major != 1 {
+                return Err(Error::unsupported(format!(
+                    "Android sparse major version {major} (CRC32 verification supports version 1)"
+                )));
+            }
         }
         let file_hdr_sz = le::u16(&hdr, 8).unwrap_or(0) as u64;
         let chunk_hdr_sz = le::u16(&hdr, 10).unwrap_or(0) as u64;
@@ -449,6 +579,20 @@ impl SparseFile {
                 "Android sparse image with {total_chunks} chunks"
             )));
         }
+
+        let declared_len = if crc.is_some() {
+            let available = src.len();
+            if file_hdr_sz > available {
+                return Err(Error::Truncated {
+                    offset: 0,
+                    requested: file_hdr_sz,
+                    available,
+                });
+            }
+            Some(u64::from(le::u32(&hdr, 16).unwrap_or(0)) * blk_sz)
+        } else {
+            None
+        };
 
         let mut extents = Vec::new();
         let mut cursor = file_hdr_sz; // offset inside `src`
@@ -474,19 +618,63 @@ impl SparseFile {
                 ));
             }
             let out_len = chunk_blocks.saturating_mul(blk_sz);
+            let payload_len = total_sz - chunk_hdr_sz;
+            let payload_offset = cursor + chunk_hdr_sz;
+            if let Some(declared_len) = declared_len {
+                let required_len = match ctype {
+                    CHUNK_RAW => out_len,
+                    CHUNK_FILL | CHUNK_CRC32 => 4,
+                    CHUNK_DONT_CARE => 0,
+                    other => {
+                        return Err(Error::unsupported(format!(
+                            "Android sparse chunk type {other:#06x} at index {i}"
+                        )));
+                    }
+                };
+                if payload_len != required_len {
+                    return Err(Error::corrupt(
+                        cursor + 8,
+                        format!("Android sparse chunk {i}: payload {payload_len} bytes, expected {required_len}"),
+                    ));
+                }
+                if ctype == CHUNK_CRC32 && chunk_blocks != 0 {
+                    return Err(Error::corrupt(
+                        cursor + 4,
+                        format!("Android sparse CRC32 chunk {i}: nonzero output block count"),
+                    ));
+                }
+                if out_len > declared_len - out {
+                    return Err(Error::corrupt(
+                        cursor + 4,
+                        format!("Android sparse chunk {i}: output exceeds declared image size"),
+                    ));
+                }
+                let available = src.len().saturating_sub(payload_offset);
+                if payload_len > available {
+                    return Err(Error::Truncated {
+                        offset: payload_offset,
+                        requested: payload_len,
+                        available,
+                    });
+                }
+            }
+            let crc = crc.as_deref_mut();
             match ctype {
                 CHUNK_RAW => {
+                    if let Some(crc) = crc {
+                        crc.raw(src.as_ref(), payload_offset, out_len)?;
+                    }
                     // Only `total_sz - header` bytes of payload follow the
                     // header; a corrupt short payload must not leak the next
                     // chunk's bytes into the output image.
-                    let data_len = (total_sz - chunk_hdr_sz).min(out_len);
+                    let data_len = payload_len.min(out_len);
                     if data_len > 0 {
                         extents.push(SparseExtent {
                             out_offset: out,
                             len: data_len,
                             kind: SparseKind::Data {
                                 source: src.clone(),
-                                src_offset: cursor + chunk_hdr_sz,
+                                src_offset: payload_offset,
                             },
                         });
                     }
@@ -499,25 +687,47 @@ impl SparseFile {
                     }
                 }
                 CHUNK_FILL => {
-                    let v = src
-                        .read_slice(cursor + chunk_hdr_sz, 4)
-                        .map_err(Error::Io)?;
-                    let v = le::u32(&v, 0).unwrap_or(0);
+                    let v = if let Some(crc) = crc {
+                        let mut word = [0; 4];
+                        src.read_exact_at(payload_offset, &mut word)?;
+                        let v = u32::from_le_bytes(word);
+                        crc.repeat(v, out_len);
+                        v
+                    } else {
+                        // The default decoder preserves its lenient short FILL handling.
+                        let v = src.read_slice(payload_offset, 4)?;
+                        le::u32(&v, 0).unwrap_or(0)
+                    };
                     extents.push(SparseExtent {
                         out_offset: out,
                         len: out_len,
-                        kind: if v == 0 { SparseKind::Zero } else { SparseKind::Fill(v) },
+                        kind: if v == 0 {
+                            SparseKind::Zero
+                        } else {
+                            SparseKind::Fill(v)
+                        },
                     });
                 }
-                CHUNK_DONT_CARE | CHUNK_CRC32 => {
-                    if ctype == CHUNK_DONT_CARE {
-                        extents.push(SparseExtent {
-                            out_offset: out,
-                            len: out_len,
-                            kind: SparseKind::Zero,
-                        });
+                CHUNK_DONT_CARE => {
+                    if let Some(crc) = crc {
+                        crc.repeat(0, out_len);
                     }
+                    extents.push(SparseExtent {
+                        out_offset: out,
+                        len: out_len,
+                        kind: SparseKind::Zero,
+                    });
+                }
+                CHUNK_CRC32 => {
                     // CRC32 chunks contribute no output bytes.
+                    if let Some(crc) = crc {
+                        let mut word = [0; 4];
+                        src.read_exact_at(payload_offset, &mut word)?;
+                        crc.check(
+                            SparseCrc32Scope::Checkpoint { chunk_index: i },
+                            u32::from_le_bytes(word),
+                        );
+                    }
                 }
                 other => {
                     return Err(Error::unsupported(format!(
@@ -530,7 +740,24 @@ impl SparseFile {
             }
             cursor = cursor.saturating_add(total_sz);
         }
-        Self::new(out, extents)
+        if let Some(declared_len) = declared_len {
+            if out != declared_len {
+                return Err(Error::corrupt(
+                    16,
+                    format!(
+                        "Android sparse: decoded size {out:#x} != declared size {declared_len:#x}"
+                    ),
+                ));
+            }
+        }
+        let decoded = Self::new(out, extents)?;
+        if let Some(crc) = crc {
+            let expected = le::u32(&hdr, 24).unwrap_or(0);
+            if expected != 0 {
+                crc.check(SparseCrc32Scope::ImageHeader, expected);
+            }
+        }
+        Ok(decoded)
     }
 }
 

@@ -63,6 +63,27 @@ for part in open_partitions(disk)? {
 # Ok::<(), sutram_io::Error>(())
 ```
 
+## Android sparse CRC32 verification
+
+`SparseFile::from_android_sparse` opens the extent view without verifying
+checksums. Use `SparseFile::from_android_sparse_with_crc32(source, report)`
+to verify IEEE CRC32 during decode. The callback receives a `SparseCrc32Check`
+with the stored and computed values and either the zero-based checkpoint
+chunk index or the header scope. Use `check.matches()` to compare the values.
+
+Each checkpoint covers all expanded bytes before it (RAW bytes, repeated
+little-endian FILL words, and zeroes for DONT_CARE). A nonzero header
+`image_checksum` covers the entire expanded image. With no stored checksums
+the callback is not called. Verification streams RAW data through a fixed-size
+buffer and combines CRCs for synthesized extents without visiting every byte.
+It supports Android sparse major version 1; other major versions, malformed
+structures, truncation, and read failures return an error. Treat callbacks
+received before an error as checks of their prefixes only.
+
+Use immutable evidence. The result applies to the bytes read at verification
+time, and the extent view still reads RAW data from the backing source. A
+mismatch does not identify which bytes changed or why.
+
 ## Optional read cache
 
 Wrap a read-only `FileSource` for an **immutable regular file** with

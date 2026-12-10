@@ -78,6 +78,37 @@ Lower-level entry points: `open_sparse`, `read_geometry`,
 `read_metadata`, `logical_partitions` (super only), `parse_vbmeta`,
 `find_vbmeta`, `find_crypt_footer`.
 
+### Verify Android sparse CRC32
+
+`analyze`, `open_sparse`, and `inspect_sparse` do not verify sparse checksums.
+Call `inspect_sparse_with_crc32` explicitly to get a decoded view, the sparse
+header, and checksum warnings:
+
+```rust,no_run
+use std::sync::Arc;
+use sutram_io::FileSource;
+use sutram_part::{inspect_sparse_with_crc32, FsError};
+
+let src = Arc::new(FileSource::open("system.img")?);
+let (_decoded, _header, warnings) = inspect_sparse_with_crc32(src)?;
+for warning in warnings {
+    eprintln!("{warning}");
+}
+# Ok::<(), FsError>(())
+```
+
+Warnings include matches and mismatches for cumulative CRC32 checkpoints
+(with zero-based chunk indices) and for a nonzero header `image_checksum`
+(over all expanded bytes). If no checksums are stored, a warning says the image
+was not verified. The verifier accepts sparse major version 1; unsupported
+versions, malformed structures, truncation, and read failures return errors,
+not mismatch warnings. RAW bytes are streamed through a fixed-size buffer;
+FILL and DONT_CARE regions are verified without hashing every expanded byte.
+
+Use immutable evidence: results apply only to bytes read at verification time.
+A match does not authenticate the image, and a mismatch does not locate the
+damaged bytes or establish the cause.
+
 ### Check partition consistency with AVB dm-verity
 
 **A `Match` does not authenticate vbmeta, the descriptor, or the partition.**
