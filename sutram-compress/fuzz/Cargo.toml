@@ -8,8 +8,8 @@ edition = "2021"
 cargo-fuzz = true
 
 [[bin]]
-name = "raw_snappy"
-path = "fuzz_targets/raw_snappy.rs"
+name = "snappy_decompress"
+path = "fuzz_targets/snappy_decompress.rs"
 test = false
 doc = false
 bench = false

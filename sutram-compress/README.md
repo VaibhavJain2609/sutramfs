@@ -76,7 +76,7 @@ allocated up front — a 1 GiB bound costs nothing on a 1 KiB stream.
 From `sutram-compress/`, with `cargo-fuzz` and a nightly Rust toolchain:
 
 ```sh
-cargo +nightly fuzz run raw_snappy -- -max_total_time=3600 -max_len=65536
+cargo +nightly fuzz run snappy_decompress -- -max_total_time=3600 -max_len=65536
 ```
 
 The harness caps decoded output at 1 MiB and checks successful output against
