@@ -133,24 +133,49 @@ fields can use `..` as shown above.
 
 Use `verify_vbmeta_hashes` with a named root partition and a list of
 explicitly bound, read-only partition sources. The example accepts raw or
-Android sparse images. For an official Pixel factory image you have already
-obtained and whose archive checksum you have checked against Google's listing,
-extract the partition images into a scratch directory and run:
+Android sparse images. It opens every image read-only and never writes to it.
 
-```sh
-cargo run --release --example verify_vbmeta_hashes -- vbmeta \
-  vbmeta=/images/vbmeta.img boot=/images/boot.img dtbo=/images/dtbo.img
-```
+**Manual Pixel factory-image acceptance.** This needs an official Pixel
+factory image that you have already obtained; the repository contains no
+fixture and no downloader, and nothing here records a Pixel result.
 
-Add `NAME=IMAGE` for every other partition referenced by a chain or whole-image
-hash descriptor in that build. Use exact names; the example does not search
-the filesystem for partitions. For a capture with physical `_a` or `_b`
-partition names, specify `--slot=a` or `--slot=b` and give the root's exact
-name (e.g. `vbmeta_a`). Descriptors that set `DO_NOT_USE_AB` still use their
+1. Compare the SHA-256 of the archive with the checksum Google lists for that
+   exact build, and stop if they differ:
+   `shasum -a 256 /downloads/<factory-image>.zip` (or `sha256sum`).
+2. Extract the archive into a new, empty directory. If it contains a nested
+   `image-*.zip`, extract that into a second new, empty directory. Use the
+   extracted `*.img` files as the images below. Do not run scripts from the
+   archive, and do not flash or modify any image.
+3. From `sutram-part`, run the starting command (the root is `vbmeta`; each
+   `NAME=IMAGE` binds a descriptor's partition name to a file):
+
+   ```sh
+   cargo run --release --example verify_vbmeta_hashes -- vbmeta \
+     vbmeta=/images/vbmeta.img boot=/images/boot.img dtbo=/images/dtbo.img
+   ```
+
+4. Decide whether more bindings are needed. This set is a starting point, not
+   a complete list for every build. The example does not search for
+   partitions, so a descriptor that names an unbound partition ends the run
+   with exit status `2` and `cannot complete vbmeta hash comparison: not found:
+   <name>`. Add exactly that name (`NAME=/images/<file>.img`, e.g.
+   `vendor_boot=...` or a chained partition's own vbmeta image such as
+   `vbmeta_system=...`) and rerun. If the exact partition image is missing,
+   the acceptance run cannot complete; do not substitute another file.
+5. For an image set or capture whose partitions have physical `_a`/`_b`
+   names, add `--slot=a` or `--slot=b` and give the root's exact name (e.g.
+   `vbmeta_a`). The `not found` name then includes the suffix, and the binding
+   must use that suffixed name (e.g. `boot_a=/images/boot.img`). Files named
+   without suffixes in a factory archive can be bound to suffixed names this
+   way. Do not use `--slot` for unsuffixed names.
+
+Use exact names. Descriptors that set `DO_NOT_USE_AB` still use their
 unsuffixed name. The root and explicit bindings must be nonempty; partition
-names in descriptors and bindings are limited to 31 UTF-8 bytes, including
-any selected slot suffix. An unnamed hash applies only to its own footer-bearing
-partition image.
+names in descriptors and bindings are limited to 31 UTF-8 bytes, including any
+selected slot suffix. An unnamed hash applies only to its own footer-bearing
+partition image. A supplied binding that is neither a visited vbmeta node nor a
+whole-image hash target is listed separately on stderr; it is not verified and
+does not change the exit status.
 
 The example lists the visited vbmeta offsets and depths, prints `Match`
 or `Mismatch` for each whole-image hash, and reports how many hashtree
@@ -162,6 +187,16 @@ for an error that prevented completion, such as an unreadable partition,
 malformed metadata, or a digest stored only on the device. The verifier reads
 exactly the number of image bytes protected by each descriptor, using salted
 SHA-256 or SHA-512. It does not write to the sources.
+
+**Manual acceptance criteria.** Accept the run only if all of these hold:
+exit status is `0`; a `Match` line is printed for both `boot` and `dtbo`
+(using their resolved names, such as `boot_a` and `dtbo_a` for slotted
+partitions); every printed whole-image hash line is `Match`; and no
+`unrecognized descriptors not checked` warning appears. A `Match` for some
+other hash does not substitute for either. Any `Mismatch` line or exit status `1` is a failed check, and exit
+status `2` means the check did not complete (for example a missing binding).
+A skipped-hashtree count above zero does not affect the exit status and is not
+verification: those hashtrees are not checked here (see `verify_verity`).
 
 **`Match` is a consistency finding, not an authenticated-boot verdict.**
 The chain check compares a child's embedded public key bytes with the parent
