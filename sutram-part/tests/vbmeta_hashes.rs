@@ -487,3 +487,107 @@ fn hash_descriptor_verify_rejects_duplicate_resolved_targets() {
         .unwrap_err();
     assert!(err.to_string().contains("duplicate"));
 }
+
+#[test]
+fn vbmeta_chain_limits_wide_graphs_before_reading_the_65th_node() {
+    let names: Vec<_> = (0..64).map(|n| format!("child{n}")).collect();
+    let child = vbmeta(KEY, &[]);
+    let unreachable = GuardedImage {
+        reads: Mutex::default(),
+        fault: true,
+    };
+    for count in [63, 64] {
+        let mut descs = Vec::new();
+        let mut sources: Vec<(&str, &dyn ByteSource)> = Vec::new();
+        for (i, name) in names[..count].iter().enumerate() {
+            descs.extend(chain(name, KEY, 0));
+            sources.push((name, if i == 63 { &unreachable } else { &child }));
+        }
+        let root = vbmeta(&[], &descs);
+        sources.push(("root", &root));
+        let result = verify_vbmeta_hashes("root", &sources, AvbSlot::Unslotted);
+        if count == 63 {
+            assert_eq!(result.unwrap().nodes.len(), 64);
+        } else {
+            assert!(result.unwrap_err().to_string().contains("64 nodes"));
+        }
+    }
+    assert!(unreachable.reads.into_inner().unwrap().is_empty());
+}
+
+struct PaddedVbmeta {
+    prefix: Vec<u8>,
+    len: u64,
+    reads: Mutex<Vec<(u64, usize)>>,
+}
+
+impl PaddedVbmeta {
+    fn new(key: &[u8], desc: &[u8]) -> Self {
+        let len = 16 << 20;
+        let mut prefix = vbmeta(key, desc);
+        w64be(&mut prefix, 20, len - 256);
+        Self {
+            prefix,
+            len,
+            reads: Mutex::default(),
+        }
+    }
+}
+
+impl ByteSource for PaddedVbmeta {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> io::Result<usize> {
+        self.reads.lock().unwrap().push((off, buf.len()));
+        assert!(buf.len() <= 4096, "metadata padding should not be read");
+        assert!(off + buf.len() as u64 <= self.len);
+        buf.fill(0);
+        if let Some(bytes) = self.prefix.get(off as usize..) {
+            let n = bytes.len().min(buf.len());
+            buf[..n].copy_from_slice(&bytes[..n]);
+        }
+        Ok(buf.len())
+    }
+}
+
+#[test]
+fn vbmeta_chain_bounds_total_declared_metadata_before_reading_child_payload() {
+    let root = PaddedVbmeta::new(&[], &chain("child", KEY, 0));
+    let child = PaddedVbmeta::new(KEY, &[]);
+    let err = verify_vbmeta_hashes(
+        "root",
+        &[("root", &root), ("child", &child)],
+        AvbSlot::Unslotted,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("metadata budget"));
+    assert_eq!(
+        child.reads.into_inner().unwrap(),
+        [(child.len - 4096, 4096), (0, 256)]
+    );
+}
+
+#[test]
+fn hash_descriptor_verify_rejects_descriptor_table_truncation_and_overrun() {
+    let mut extra = boot_hash("boot", 0);
+    extra.extend_from_slice(&[0; 8]);
+    let trailing_bytes = vbmeta(&[], &extra);
+    let mut descriptor_limit = boot_hash("boot", 0);
+    for _ in 0..512 {
+        descriptor_limit.extend(pack(42, Vec::new()));
+    }
+    let too_many = vbmeta(&[], &descriptor_limit);
+    let mut out_of_aux = vbmeta(&[], &boot_hash("boot", 0));
+    w64be(&mut out_of_aux, 104, u64::MAX);
+    for root in [trailing_bytes, too_many, out_of_aux] {
+        let err = verify_vbmeta_hashes(
+            "root",
+            &[("root", &root), ("boot", &BOOT)],
+            AvbSlot::Unslotted,
+        )
+        .unwrap_err();
+        assert!(matches!(err, FsError::Corrupt { .. }), "{err:?}");
+    }
+}
