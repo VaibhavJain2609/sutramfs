@@ -7,6 +7,8 @@
 
 #![no_main]
 
+use std::io::Read as _;
+
 use libfuzzer_sys::fuzz_target;
 use sutram_fs::FsParser;
 use sutram_io::ByteSource;
