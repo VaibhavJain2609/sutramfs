@@ -48,6 +48,7 @@ fn parsers() -> Vec<Box<dyn FsParser>> {
         Box::new(sutram_ext4::Ext4Parser),
         Box::new(sutram_btrfs::BtrfsParser),
         Box::new(sutram_f2fs::F2fsParser),
+        Box::new(sutram_erofs::ErofsParser),
         Box::new(sutram_xfs::XfsParser),
         Box::new(sutram_hfs::HfsParser),
         Box::new(sutram_apfs::ApfsParser),
