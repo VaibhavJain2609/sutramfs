@@ -819,6 +819,7 @@ impl F2fsFs {
         name_hint: Option<(String, String)>, // (path, name)
     ) -> FsEntry {
         let (state, ranges, notes) = self.recovery_for(inode);
+        let has_parent_path = name_hint.is_some();
         let (path, name) = match name_hint {
             Some((p, n)) => (p, n),
             None => {
@@ -831,6 +832,10 @@ impl F2fsFs {
             }
         };
         let mut meta = HashMap::new();
+        if !has_parent_path {
+            meta.insert("orphan".into(), "true".into());
+            meta.insert("synthetic_path".into(), "true".into());
+        }
         meta.insert("recovery_source".into(), source.into());
         meta.insert("deleted_marker".into(), "f2fs".into());
         for (i, n) in notes.iter().enumerate() {

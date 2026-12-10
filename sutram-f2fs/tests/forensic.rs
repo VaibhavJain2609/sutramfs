@@ -563,6 +563,20 @@ fn orphan_list_spans_multiple_blocks() {
 }
 
 #[test]
+fn live_children_of_real_orphaned_directory_are_not_orphans() {
+    let mut img = image().as_ref().clone();
+    let off = ROOT_DENTRY_BLK as usize * BLK;
+    let root = &mut img[off..off + BLK];
+    root.fill(0);
+    write_dentries(root, 0, BLK, &[(b"$ORPHANED", SUBDIR_NID, 2, true)]);
+    let fs = F2fsParser.mount(Arc::new(img)).unwrap();
+    let es = entries(&*fs);
+    let child = by_path(&es, "/$ORPHANED/deep.txt");
+    assert_eq!(child.status, FsEntryStatus::Live);
+    assert!(!child.meta.contains_key("orphan"));
+}
+
+#[test]
 fn every_orphaned_path_entry_has_orphan_flag() {
     let fs = mount();
     let es = entries(&*fs);

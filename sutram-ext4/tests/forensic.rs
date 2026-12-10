@@ -372,6 +372,40 @@ fn orphan_inodes_and_journal() {
 }
 
 #[test]
+fn real_orphaned_dir_does_not_collide() {
+    let mut img = common::build_ext4();
+    // Reuse the wider hello2.txt slot for the real directory (inode 12).
+    common::put_dirent(&mut img, 40, 44, 12, 20, b"$ORPHANED", common::FT_DIR);
+    common::put_dirent(&mut img, 40, 64, 11, 16, b"hello2", common::FT_REG);
+    // Give a live child exactly the same path text as the orphan inode 20.
+    common::put_dirent(&mut img, 42, 24, 14, 1000, b"0x14", common::FT_REG);
+    let entries = Ext4Parser
+        .mount(Arc::new(img) as Arc<dyn ByteSource>)
+        .unwrap()
+        .walk()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+
+    let dir = find(&entries, "$ORPHANED");
+    assert_eq!(dir.path, "/$ORPHANED");
+    assert_eq!(dir.kind, EntryKind::Directory);
+    assert_eq!(dir.status, FsEntryStatus::Live);
+    assert!(!dir.meta.contains_key("orphan"));
+
+    let child = find(&entries, "0x14");
+    let orphan = find(&entries, "ino_20");
+    assert_eq!(child.path, "/$ORPHANED/0x14");
+    assert_eq!(child.path, orphan.path);
+    assert_ne!(child.entry_id, orphan.entry_id);
+    assert_eq!(child.status, FsEntryStatus::Live);
+    assert!(!child.meta.contains_key("orphan"));
+    assert!(!child.meta.contains_key("synthetic_path"));
+    assert!(orphan.is_deleted());
+    assert_eq!(orphan.meta["orphan"], "true");
+    assert_eq!(orphan.meta["synthetic_path"], "true");
+}
+
+#[test]
 fn journal_entries_surface_prior_state() {
     let fs = mount();
     let entries: Vec<FsEntry> = fs

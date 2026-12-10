@@ -9,7 +9,7 @@ import { materializeWalk } from "@/lib/walk-snapshot";
 import { useActivity } from "@/lib/activity";
 import { csvCell, escapeLine, saveBlob } from "@/lib/download";
 import { basename, dirname, errMsg, fmtBytes, fmtCount } from "@/lib/format";
-import { entryState, isGone, recoverPct, recoveryBucket } from "@/lib/findings";
+import { entryState, isGone, recoverPct, recoveryBucket, recoveryLocation } from "@/lib/findings";
 import type { FsEntry } from "@/lib/types";
 import {
   Button, Card, Check, Empty, Err, Field, inputCls, LinkButton, PageHeader, ProgressBar,
@@ -195,7 +195,7 @@ function DeletedFiles() {
                       {entryState(e) === "Orphan" && <span className="ml-1.5"><Tag color="var(--color-orphan)" bg="var(--color-orphan-bg)">orphan</Tag></span>}
                     </td>
                     <td className="mono max-w-[260px] truncate px-2 py-2.5 text-[12.5px] text-[var(--color-muted)]" title={dirname(e.path)}>
-                      {entryState(e) === "Orphan" ? "$ORPHANED (parent lost)" : dirname(e.path)}
+                      {recoveryLocation(e)}
                     </td>
                     <td className="mono px-2 py-2.5 text-[12.5px] text-[var(--color-muted)]">{fmtBytes(e.size)}</td>
                     <td className="px-2 py-2.5 pr-4">

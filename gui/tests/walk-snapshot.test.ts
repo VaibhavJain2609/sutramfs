@@ -3,8 +3,8 @@ import {
   browseKeys, browseOrder, browseRank, browseRows, denseSelection, exportBrowseSelection, focusProjection,
   inspectBrowseSelection, pickedRow, type BrowseFilter, type BrowseRow, type SortKey,
 } from "@/lib/browse-index";
-import { directoryProjection, type DirNode } from "@/lib/directory-index";
-import { summarize } from "@/lib/findings";
+import { directoryProjection, SYNTHETIC_RECOVERY, type DirNode } from "@/lib/directory-index";
+import { entryState, summarize } from "@/lib/findings";
 import { indexAt, indexRange, indexSize, put, type Index } from "@/lib/ordered-index";
 import { rowKey } from "@/lib/selection";
 import { appendWalk, deriveView, materializeWalk, newWalkSnapshot, projectWalk, type WalkProjection, type WalkSnapshot } from "@/lib/walk-snapshot";
@@ -84,8 +84,7 @@ describe("walk snapshots", () => {
     const n = 128;
     for (let i = 0; i < n; i++) {
       const path = `/other/sub${i}/file`;
-      // The orphan flag avoids an unrelated path test in summarize().
-      const e = entry(path, { meta: { orphan: "false" } });
+      const e = entry(path);
       Object.defineProperty(e, "path", { get: () => { pathReads++; return path; } });
       snapshot = appendWalk(snapshot, [e]);
       view = projectWalk(snapshot, directoryProjection, view);
@@ -125,6 +124,48 @@ describe("walk snapshots", () => {
     expect(builds).toBe(n);
     expect(compares).toBeLessThan(n * 12);
     expect(projectWalk(snapshot, projection, view)).toBe(view);
+  });
+});
+
+describe("Browse orphan provenance", () => {
+  it("never gives a deleted entry an orphan badge from its path", () => {
+    const path = "/$ORPHANED/0x14";
+    expect(entryState(entry(path, { status: "deleted" }))).toBe("Deleted");
+    expect(entryState(entry(path, { status: "deleted", meta: { orphan: "false" } }))).toBe("Deleted");
+    expect(entryState(entry(path, { status: "deleted", meta: { orphan: "true" } }))).toBe("Orphan");
+    expect(entryState(entry("/$ORPHANED/archive_slack", { status: "deleted", meta: { source: "archive-slack" } }))).toBe("Remnant");
+  });
+
+  it("does not include orphan rows or counts in a real folder with the same path", () => {
+    const dir = entry("/$ORPHANED", { kind: "directory" });
+    const live = entry("/$ORPHANED/0x14");
+    const orphan = entry(live.path, { entry_id: 20, status: "deleted", meta: { orphan: "true", synthetic_path: "true" } });
+    const snapshot = appendWalk(appendWalk(newWalkSnapshot(), [dir, live]), [orphan]);
+    const tree = projectWalk(snapshot, directoryProjection).value;
+    const real = indexAt(tree.children, 0);
+    expect(real?.path).toBe(dir.path);
+    expect(real?.files).toBe(1);
+    expect(real?.deleted).toBe(0);
+    expect(tree.synthetic).toBe(1);
+    const settings = { filter: "All", kind: "all", search: "", regex: false } as const;
+    const result = projectWalk(snapshot, browseRows({ ...settings, dir: dir.path })).value;
+    expect(result.count).toBe(1);
+    expect(result.tail?.entries[0].entry).toBe(live);
+    const synthetic = projectWalk(snapshot, browseRows({ ...settings, dir: SYNTHETIC_RECOVERY })).value;
+    expect(synthetic.count).toBe(1);
+    expect(synthetic.tail?.entries[0].entry).toBe(orphan);
+    expect(projectWalk(snapshot, focusProjection(live.path, rowKey(orphan))).value?.entry).toBe(orphan);
+  });
+
+  it("keeps a named orphan in the folder where it was found", () => {
+    const named = entry("/BIGDIR/STRAYBIN", { status: "deleted", meta: { orphan: "true" } });
+    const snapshot = appendWalk(newWalkSnapshot(), [named]);
+    const tree = projectWalk(snapshot, directoryProjection).value;
+    expect(tree.synthetic).toBe(0);
+    expect(indexAt(tree.children, 0)?.deleted).toBe(1);
+    const rows = projectWalk(snapshot, browseRows({ dir: "/BIGDIR", filter: "All", kind: "all", search: "", regex: false })).value;
+    expect(rows.tail?.entries[0].entry).toBe(named);
+    expect(entryState(named)).toBe("Orphan");
   });
 });
 

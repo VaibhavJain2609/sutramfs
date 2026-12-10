@@ -423,6 +423,7 @@ fn unlinked_and_orphan_inodes() {
         .find(|e| e.entry_id == 132 && e.is_deleted())
         .expect("unlinked inode 132");
     assert_eq!(unl.meta.get("inode_source").map(String::as_str), Some("agi_unlinked"));
+    assert_eq!(unl.meta.get("orphan").map(String::as_str), Some("true"));
 
     // Bucket-0 chain head — previously skipped by an off-by-one cursor.
     let unl0 = entries

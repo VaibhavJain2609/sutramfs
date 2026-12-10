@@ -519,6 +519,7 @@ impl<'m> Walk<'m> {
         let is_orphan = !reached_root && rec.record_no != 5 && rec.record_no > 15;
         let (final_path, final_name) = if is_orphan {
             meta.insert("orphan".into(), "true".into());
+            meta.insert("synthetic_path".into(), "true".into());
             meta.insert("orphan_name".into(), display_name.clone());
             (
                 format!("/$ORPHANED/{}", util::sanitize_name(&display_name)),
@@ -575,11 +576,17 @@ impl<'m> Walk<'m> {
                 m.insert("fn_namespace".into(), f.namespace.to_string());
                 let (lpath, lname) = if !reached {
                     m.insert("orphan".into(), "true".into());
+                    m.insert("synthetic_path".into(), "true".into());
+                    m.insert("orphan_name".into(), f.name.clone());
                     (
                         format!("/$ORPHANED/{}", util::sanitize_name(&f.name)),
                         util::sanitize_name(&f.name),
                     )
                 } else {
+                    // A reachable alias must not inherit the primary name's recovery location.
+                    m.remove("orphan");
+                    m.remove("orphan_name");
+                    m.remove("synthetic_path");
                     (lpath, util::sanitize_name(&f.name))
                 };
                 let mut e = FsEntry {
@@ -663,6 +670,7 @@ impl<'m> Walk<'m> {
                     .collect();
                 let mut meta = HashMap::new();
                 meta.insert("orphan".into(), "true".into());
+                meta.insert("synthetic_path".into(), "true".into());
                 meta.insert("mft_record".into(), rec_no.to_string());
                 meta.insert("mft_offset".into(), format!("{:#x}", rec.offset));
                 meta.insert(

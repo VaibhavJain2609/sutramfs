@@ -451,6 +451,7 @@ impl<'m> Walk<'m> {
                 notes,
             );
             e.meta.insert("orphan".into(), "true".into());
+            e.meta.insert("synthetic_path".into(), "true".into());
             if self.orphan_list.contains(&ino) {
                 e.meta.insert("orphan_list".into(), "true".into());
             }
@@ -488,6 +489,7 @@ impl<'m> Walk<'m> {
             notes,
         );
         e.meta.insert("orphan".into(), "true".into());
+        e.meta.insert("synthetic_path".into(), "true".into());
         if self.orphan_list.contains(&ino) {
             e.meta.insert("orphan_list".into(), "true".into());
         }

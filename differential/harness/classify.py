@@ -75,7 +75,7 @@ def _rule(x: dict[str, Any], ctx: dict[str, Any]) -> str | None:
         return None
 
     if k == "only_sutram":
-        if fs == "ext4" and sut["path"].startswith("/$ORPHANED"):
+        if fs == "ext4" and smeta.get("orphan") == "true":
             first_ino = ctx.get("ext4_first_ino", 11)
             iid = int(sut["id"])
             if iid < first_ino:

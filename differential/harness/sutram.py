@@ -78,13 +78,14 @@ class Sutram:
                        "gran_s": (t.get("granularity_ns") or 0) / 1e9, "value_ns": v}
         status = e.get("status", "")
         path = display_name(e["path"])
-        synthetic = path == "/" or path.startswith("/$ORPHANED") or path.startswith("/$LOST")
+        meta = e.get("meta") or {}
+        synthetic = meta.get("synthetic_path") == "true"
         return Record(
             tool="sutram", path=path, name=display_name(e.get("name", "")),
             id=str(e.get("entry_id")), id_num=e.get("entry_id"),
             type=KIND.get(e.get("kind"), "other"), size=e.get("size"),
             allocated=status == "live", times=times, time_raw=traw,
-            addr=e.get("disk_offset"), status=status, meta=e.get("meta") or {},
+            addr=e.get("disk_offset"), status=status, meta=meta,
             synthetic=synthetic,
         )
 

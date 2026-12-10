@@ -96,7 +96,7 @@ class Record:
     status: str = ""             # tool-native status text
     meta: dict[str, str] = field(default_factory=dict)
     virtual: bool = False        # tool-synthesised (TSK $FAT1, $OrphanFiles, …)
-    synthetic: bool = False      # sutram-synthesised (root "/", $ORPHANED/…)
+    synthetic: bool = False      # sutram parser explicitly marked a generated location
     sha256: str | None = None
     hash_bytes: int | None = None
     hash_note: str | None = None

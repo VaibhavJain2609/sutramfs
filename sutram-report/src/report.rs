@@ -46,6 +46,10 @@ const SUSPICIOUS_KEYS: &[(&str, &str)] = &[
         "inode_unallocated",
         "dirent references an unallocated inode",
     ),
+    (
+        "carve_candidate",
+        "unreferenced bytes (e.g. archive slack) worth carving",
+    ),
 ];
 
 /// Knobs for [`generate`]. Defaults are examiner-friendly: hash every
@@ -339,19 +343,15 @@ fn hash_entry(fs: &dyn FileSystem, e: &FsEntry, max_bytes: u64) -> (Option<Strin
     (Some(h.finalize_hex()), hashed)
 }
 
-/// Is `e` an orphan artefact? Convention: `/$ORPHANED/`/`/$LOST/` paths or
-/// an explicit `orphan`/`orphan_list` meta flag.
+/// Attribute orphan artefacts to parser metadata, not display paths.
 fn orphan_detail(e: &FsEntry) -> Option<String> {
-    if e.path.contains("/$ORPHANED/") || e.path.contains("/$LOST/") {
-        return Some("unreferenced artefact placed under $ORPHANED/$LOST".into());
-    }
-    if e.meta.get("orphan").map(|v| v == "true").unwrap_or(false) {
-        return Some("meta flag: orphan".into());
-    }
     if let Some(v) = e.meta.get("orphan_list") {
         return Some(format!("on the filesystem orphan list ({v})"));
     }
-    None
+    e.meta
+        .get("orphan")
+        .is_some_and(|v| v == "true")
+        .then(|| "meta flag: orphan".into())
 }
 
 /// Suspicious-meta anomalies for `e` (key registry in CONVENTIONS.md).
@@ -486,7 +486,10 @@ pub fn generate(fs: &dyn FileSystem, opts: &ReportOptions) -> Report {
             anomalies.push(Anomaly {
                 path: e.path.clone(),
                 kind: "orphan".into(),
-                detail,
+                detail: format!(
+                    "{detail}; entry ID {}, record offset {:#x}",
+                    e.entry_id, e.disk_offset
+                ),
             });
         }
         anomalies.extend(suspicious_meta(&e));

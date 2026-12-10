@@ -1,4 +1,5 @@
-import { entryState, isDisguised, isGone, isStomped } from "./findings";
+import { entryState, hasSyntheticRecoveryPath, isDisguised, isGone, isStomped } from "./findings";
+import { SYNTHETIC_RECOVERY, type DirectorySelection } from "./directory-index";
 import { compareText, countBefore, indexFromSorted, indexRange, indexSize, lookup, put, type Compare, type Index } from "./ordered-index";
 import { rowKey } from "./selection";
 import type { FsEntry } from "./types";
@@ -10,7 +11,7 @@ export type SortKey = "name" | "size" | "mtime" | "state";
 export interface BrowseFilter {
   filter: Filter;
   kind: string;
-  dir: string;
+  dir: DirectorySelection;
   search: string;
   regex: boolean;
 }
@@ -44,7 +45,11 @@ export function browseRows({ filter, kind, dir, search, regex }: BrowseFilter): 
   }
   const text = !regex ? search.toLowerCase() : "";
   const matches = (e: FsEntry) => {
-    if (dir && !e.path.startsWith(dir + "/")) return false;
+    if (dir === SYNTHETIC_RECOVERY) {
+      if (!hasSyntheticRecoveryPath(e)) return false;
+    } else if (dir && (hasSyntheticRecoveryPath(e) || !e.path.startsWith(dir + "/"))) {
+      return false;
+    }
     if (filter === "Live" && isGone(e)) return false;
     if (filter === "Deleted" && !isGone(e)) return false;
     if (filter === "Disguised" && !isDisguised(e)) return false;
@@ -119,12 +124,12 @@ export function pickedRow(pick: BrowsePick | null, snapshot: WalkSnapshot): Brow
   return pick?.generation === snapshot.generation ? pick.row : null;
 }
 
-export function focusProjection(path: string | null): WalkProjection<BrowseRow | null> {
+export function focusProjection(path: string | null, key: string | null = null): WalkProjection<BrowseRow | null> {
   return {
     empty: null,
     append(value, entries, offset) {
       if (value || !path) return value;
-      const i = entries.findIndex((e) => e.path === path);
+      const i = entries.findIndex((e) => e.path === path && (key === null || rowKey(e) === key));
       return i === -1 ? null : row(entries[i], offset + i);
     },
   };

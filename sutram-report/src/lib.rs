@@ -10,7 +10,7 @@
 //!   partial / lost classification and recoverable byte totals.
 //! * **Magic-mismatch table** — extension↔content verdicts, worst
 //!   severity first, with the verdict's reasons.
-//! * **Anomalies** — orphans (`/$ORPHANED/*`, orphan meta flags),
+//! * **Anomalies** — orphans (parser-supplied `orphan`/`orphan_list` metadata),
 //!   suspicious metadata (`beyond_eod`, `lfn_checksum_ok=false`,
 //!   carved/reused inodes, …), and walk errors.
 //! * **Per-file detail** — path, size, SHA-256 of recoverable content

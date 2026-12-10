@@ -21,9 +21,9 @@ provides the content hashing — reports/diffs hash real bytes with no
   lost classification and recovered/total bytes.
 - **Magic-mismatch table** — extension↔content verdicts sorted worst
   severity first, with the parser's human-readable reasons.
-- **Anomalies** — orphans (`/$ORPHANED/*`, orphan meta flags), suspicious
-  metadata (`beyond_eod`, `lfn_checksum_ok=false`, carved/reused/unallocated
-  inodes), and walk errors.
+- **Anomalies** — orphans (identified by parser-supplied `orphan` or
+  `orphan_list` metadata, not path text), suspicious metadata (`beyond_eod`,
+  `lfn_checksum_ok=false`, carved/reused/unallocated inodes), and walk errors.
 - **Per-file detail** — path, size, SHA-256 over *recoverable* bytes (with
   `hashed_bytes` so partial recovery/caps are explicit), MAC timestamps,
   and `disk_offset` + `allocated_ranges` provenance.
