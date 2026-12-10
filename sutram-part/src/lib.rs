@@ -54,6 +54,7 @@ pub mod lp;
 pub mod names;
 pub mod sparse;
 pub mod vbmeta;
+mod verity;
 
 mod layout;
 
@@ -74,6 +75,7 @@ pub use vbmeta::{
     find_vbmeta, parse as parse_vbmeta, parse_at as parse_vbmeta_at,
     parse_footer as parse_vbmeta_footer, DmVerityState, VbmetaDescriptor, VbmetaFooter, VbmetaInfo,
 };
+pub use verity::{verify_verity, VerityReport, VerityStatus};
 
 #[cfg(test)]
 mod tests;
