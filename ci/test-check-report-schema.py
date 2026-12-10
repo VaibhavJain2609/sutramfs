@@ -75,7 +75,7 @@ class SchemaCompatibility(unittest.TestCase):
 
     def test_initial_schema_and_additive_change(self):
         self.assertEqual(self.check(self.empty, self.base).returncode, 0)
-        head = self.commit_schema(1, ["path", "disk_offset", "extra"])
+        head = self.commit_schema(1, ["path", "disk_offset", "extra", "status"])
         self.assertEqual(self.check("HEAD^1", head).returncode, 0)
 
     def test_removing_nested_path_under_same_major_fails(self):
@@ -116,10 +116,12 @@ class SchemaCompatibility(unittest.TestCase):
         base = self.commit_schema(1, ["path", "disk_offset", "status"])
         path = self.repo / "docs/schemas/report.v1.stable-fields.json"
         baseline = json.loads(path.read_text(encoding="utf-8"))
+        del baseline["required_fields"]["/properties/files/items"]["disk_offset"]
         baseline["value_shapes"].clear()
         path.write_text(json.dumps(baseline), encoding="utf-8")
         result = self.check(base, self.commit_files())
         self.assertEqual(result.returncode, 1)
+        self.assertIn("entry removed: required_fields /properties/files/items disk_offset", result.stderr)
         self.assertIn("/properties/files/items/properties/status/enum", result.stderr)
         path.unlink()
         result = self.check(base, self.commit_files())

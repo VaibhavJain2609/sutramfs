@@ -74,9 +74,11 @@ are open and may be added without a version bump.
 
 On pull requests, CI compares declared schema fields in the merge commit
 with its base parent. For an unchanged major it rejects removing required or
-optional fields, or making a required field optional. To run the guard locally
-from the repository root, use `python3 -I ci/check-report-schema.py <base-ref> HEAD`.
-Run `python3 -I ci/test-check-report-schema.py` to exercise these checks with
+optional fields or making a required field optional. The stable-field baseline
+is append-only: existing field types and value shapes cannot be rewritten or
+removed in a pull request. To run the guard from the repository root, use
+`python3 -I ci/check-report-schema.py <base-ref> HEAD`. Run
+`python3 -I ci/test-check-report-schema.py` to exercise these checks with
 synthetic Git histories.
 
 The schema and stable-field baseline are published in the source repository,
