@@ -22,9 +22,10 @@
 //!   this crate adds the `boot`/`vendor`/`userdata`/`super`/`metadata`/
 //!   `persist`… role heuristics and `_a`/`_b` slot-suffix handling
 //!   ([`names`], [`classify_name`]).
-//! * **Encryption flags** — `crypt_ftr` footers and the `metadata` partition
-//!   are *flagged* (never decrypted) so ciphertext is never walked as a
-//!   filesystem ([`fbe`]).
+//! * **Encryption evidence** — legacy `crypt_ftr` and metadata-partition
+//!   presence are reported separately from the optional filesystem-aware
+//!   [`AndroidLayout::assess_metadata_encryption`] check. No key files are
+//!   opened and no userdata is decrypted.
 //!
 //! The single-call entry point is [`analyze`]:
 //!
@@ -51,6 +52,7 @@ pub mod sha256;
 
 pub mod fbe;
 pub mod lp;
+pub mod metadata_encryption;
 pub mod names;
 pub mod sparse;
 pub mod vbmeta;

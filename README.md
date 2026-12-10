@@ -41,10 +41,32 @@ cd sutram-fat && cargo build
 # Unified CLI
 cd sutram-cli && cargo build --release
 ./target/release/sutramfs detect image.dd
+./target/release/sutramfs android android-disk.img
 ./target/release/sutramfs ls image.dd -p 2 -d -o json
 ./target/release/sutramfs cat image.dd /path/to/file --recover
 ./target/release/sutramfs carve image.dd --unallocated
 ```
+
+`sutramfs android` reports userdata assessments on `metadata-encryption:` rows
+and corroborating paths on `metadata-encryption-keys:` rows, separate from
+legacy `crypto:` rows. Images without an identified userdata partition don't
+emit assessment rows. The native desktop UI does not yet expose this assessment.
+
+`MetadataEncrypted` means the userdata probe found no recognizable plaintext
+ext/F2FS superblock and a readable `metadata` partition contained the live
+`encrypted_key` and `keymaster_key_blob` files under
+`/vold/metadata_encryption/key`. A slotted metadata partition must match the
+userdata slot. The command does not open key files, emit payload bytes, or
+attempt decryption. Filesystem and container reads can include inline payloads
+or cache larger blocks; only this command bypasses the optional CLI read cache.
+
+This is corroborating evidence, not cryptographic proof. Stale metadata, another
+filesystem, or damage that destroys the tested signatures can look the same.
+Blank or insufficient data, unvalidated signatures, and missing or weak key
+evidence are reported as `Unknown`. Metadata partitions over 128 MiB are not
+probed, and the evidence walk examines at most 4,096 entries after mount. These
+limits do not meter internal parser work. A plaintext superblock does not rule
+out file-based encryption, and custom key layouts may go undetected.
 
 ## Conventions
 
