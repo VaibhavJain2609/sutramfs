@@ -1,0 +1,11 @@
+# On-disk magic, tags and flags for the image parser.
+hfs_plus="H+"
+hfsx="HX"
+hfs_wrapper="BD"
+journal_magic="JNLx"
+compression_magic="fpmc"
+apple_compression="com.apple.decmpfs"
+catalog_folder="\x00\x01"
+catalog_file="\x00\x02"
+catalog_folder_thread="\x00\x03"
+catalog_file_thread="\x00\x04"

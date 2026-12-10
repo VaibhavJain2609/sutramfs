@@ -1,0 +1,10 @@
+# On-disk magic, tags and flags for the image parser.
+super_magic="S\xef"
+extent_magic="\x0a\xf3"
+jbd2_magic="\xc0;9\x98"
+xattr_magic="\x00\x00\x02\xea"
+extent_inode_flag="\x00\x00\x08\x00"
+inline_inode_flag="\x00\x00\x00\x10"
+jbd2_descriptor="\x00\x00\x00\x01"
+jbd2_commit="\x00\x00\x00\x02"
+jbd2_revoke="\x00\x00\x00\x05"

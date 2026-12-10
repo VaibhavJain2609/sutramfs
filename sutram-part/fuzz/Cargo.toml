@@ -16,6 +16,7 @@ name = "parse_image"
 path = "fuzz_targets/parse_image.rs"
 test = false
 doc = false
+bench = false
 
 [dependencies]
 libfuzzer-sys = "0.4"
@@ -26,3 +27,7 @@ sutram-fs = { path = "../../sutram-fs" }
 # Keep the fuzz crate out of the parent crate's build graph.
 [workspace]
 members = ["."]
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

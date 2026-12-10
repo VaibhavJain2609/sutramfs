@@ -27,3 +27,7 @@ bench = false
 # Keep the fuzz crate out of the parent crate's build graph.
 [workspace]
 members = ["."]
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

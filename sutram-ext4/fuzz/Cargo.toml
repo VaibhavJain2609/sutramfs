@@ -17,5 +17,16 @@ sutram-ext4 = { path = ".." }
 sutram-io = { path = "../../sutram-io" }
 sutram-fs = { path = "../../sutram-fs" }
 
+[[bin]]
+name = "parse_image"
+path = "fuzz_targets/parse_image.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]
 members = ["."]
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

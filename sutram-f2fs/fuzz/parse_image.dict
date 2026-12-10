@@ -1,0 +1,10 @@
+# On-disk magic, tags and flags for the image parser.
+super_magic="\x10 \xf5\xf2"
+xattr_magic="\x11 \xf5\xf2"
+inline_data="\x02"
+inline_dentry="\x04"
+xattr_encryption="\x09"
+xattr_verity="\x0b"
+symlink_file_type="\x07"
+block_size_4k="\x0c\x00\x00\x00"
+root_inode="\x03\x00\x00\x00"

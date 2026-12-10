@@ -7,6 +7,7 @@ license = "MIT OR Apache-2.0"
 description = "NTFS forensic filesystem parser (MFT/fixup, ADS, INDX slack, dual SI/FN timestamps, deleted-record recovery)"
 keywords = ["forensics", "filesystem", "ntfs", "dfir", "carving"]
 categories = ["filesystem", "parsing"]
+exclude = ["fuzz/", "tests/fuzz_seeds.rs"]
 
 [dependencies]
 sutram-io = { path = "../sutram-io", version = "0.1" }

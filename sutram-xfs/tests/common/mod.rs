@@ -180,9 +180,13 @@ pub struct Img {
 
 impl Img {
     pub fn new() -> Self {
+        Self::with_ag_blocks(AGBLOCKS)
+    }
+
+    pub fn with_ag_blocks(agblocks: u32) -> Self {
         Img {
-            b: vec![0; AGBLOCKS as usize * BS],
-            agblocks: AGBLOCKS,
+            b: vec![0; agblocks as usize * BS],
+            agblocks,
             free: Vec::new(),
             inobt: Vec::new(),
             finobt: Vec::new(),
@@ -488,7 +492,7 @@ impl Img {
             b[121] = 9; // sectlog
             b[122] = 8; // inodelog
             b[123] = 4; // inopblog
-            b[124] = 9; // agblklog (ceil log2 512)
+            b[124] = (u32::BITS - (self.agblocks - 1).leading_zeros()) as u8; // agblklog (ceil log2)
             b[125] = 0; // rextslog
             b[126] = 0; // inprogress
             w64(b, 128, self.icount);

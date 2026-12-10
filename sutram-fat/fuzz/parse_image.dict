@@ -1,0 +1,12 @@
+# On-disk magic, tags and flags for the image parser.
+fat12="FAT12   "
+fat16="FAT16   "
+fat32="FAT32   "
+boot_signature="U\xaa"
+fsinfo_lead="RRaA"
+fsinfo_struct="rrAa"
+long_name_attr="\x0f"
+deleted_entry="\xe5"
+directory_attr="\x10"
+archive_attr=" "
+fat32_end_of_chain="\xff\xff\xff\x0f"

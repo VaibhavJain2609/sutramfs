@@ -25,3 +25,8 @@ name = "parse_image"
 path = "fuzz_targets/parse_image.rs"
 test = false
 doc = false
+bench = false
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

@@ -1,0 +1,11 @@
+# On-disk magic, tags and flags for the image parser.
+gpt_header="EFI PART"
+mbr_signature="U\xaa"
+sparse_header=":\xff&\xed"
+sparse_raw_chunk="\xc1\xca"
+sparse_fill_chunk="\xc2\xca"
+lp_geometry="gDla"
+lp_metadata="0PLA"
+avb_header="AVB0"
+avb_footer="AVBf"
+crypt_footer="\xc4\xb1\xb5\xd0"

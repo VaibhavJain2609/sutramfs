@@ -106,11 +106,11 @@ fn geometry(max_size: u32, slots: u32, block_size: u32) -> [u8; 52] {
 
 /// Serialise one metadata blob (256-byte v1.2 header + tables) — the bytes
 /// that occupy a single metadata slot.
-fn metadata_blob(parts: &[SuperPart], slot: u32, image_size: u64) -> Vec<u8> {
+fn metadata_blob(parts: &[SuperPart], slot: u32, image_size: u64, first_sector: u64) -> Vec<u8> {
     // Extents: one LINEAR extent per partition, laid out consecutively
-    // starting at LP_FIRST_SECTOR.
+    // starting at the first usable sector.
     let mut extents: Vec<(u64, u64, u64, u32)> = Vec::new(); // (sectors,type,data,src)
-    let mut sector = LP_FIRST_SECTOR;
+    let mut sector = first_sector;
     let mut part_rows = Vec::new();
     for p in parts {
         let sectors = (p.data.len() as u64).div_ceil(512);
@@ -162,7 +162,7 @@ fn metadata_blob(parts: &[SuperPart], slot: u32, image_size: u64) -> Vec<u8> {
         w64(e, 40, 0);
     }
     let mut t_bdev = vec![0u8; 64];
-    w64(&mut t_bdev, 0, LP_FIRST_SECTOR);
+    w64(&mut t_bdev, 0, first_sector);
     w32(&mut t_bdev, 8, 1 << 20); // alignment 1 MiB
     w32(&mut t_bdev, 12, 0);
     w64(&mut t_bdev, 16, image_size);
@@ -212,11 +212,19 @@ fn metadata_blob(parts: &[SuperPart], slot: u32, image_size: u64) -> Vec<u8> {
 /// Build a super image. `corrupt_slot` may point at a slot index whose
 /// primary copy is zeroed (exercises the backup-copy fallback).
 pub fn super_img(parts: &[SuperPart], corrupt_slot: Option<u32>) -> Vec<u8> {
+    super_img_at(parts, corrupt_slot, LP_FIRST_SECTOR)
+}
+
+/// The compact corpus uses an earlier first usable sector, still after all
+/// four metadata copies and aligned to the geometry's logical block size.
+pub fn super_img_at(parts: &[SuperPart], corrupt_slot: Option<u32>, first_sector: u64) -> Vec<u8> {
+    assert!(first_sector * 512 >= 0x3000 + 2 * LP_MAX_SIZE as u64 * u64::from(LP_SLOT_COUNT));
+    assert_eq!(first_sector % 8, 0);
     let data_bytes: u64 = parts
         .iter()
         .map(|p| (p.data.len() as u64).div_ceil(512) * 512)
         .sum();
-    let size = (LP_FIRST_SECTOR * 512 + data_bytes + 0x1000) as usize;
+    let size = (first_sector * 512 + data_bytes + 0x1000) as usize;
     let mut img = vec![0u8; size];
 
     let geo = geometry(LP_MAX_SIZE, LP_SLOT_COUNT, 4096);
@@ -226,15 +234,15 @@ pub fn super_img(parts: &[SuperPart], corrupt_slot: Option<u32>) -> Vec<u8> {
     let prim = 0x1000 + 0x2000; // 0x3000
     let back = prim + LP_MAX_SIZE as usize * LP_SLOT_COUNT as usize;
     for slot in 0..LP_SLOT_COUNT {
-        let blob = metadata_blob(parts, slot, size as u64);
+        let blob = metadata_blob(parts, slot, size as u64, first_sector);
         if Some(slot) != corrupt_slot {
             img[prim + slot as usize * LP_MAX_SIZE as usize..][..blob.len()].copy_from_slice(&blob);
         }
         img[back + slot as usize * LP_MAX_SIZE as usize..][..blob.len()].copy_from_slice(&blob);
     }
 
-    // Partition data at LP_FIRST_SECTOR.
-    let mut off = LP_FIRST_SECTOR * 512;
+    // Partition data starts after the metadata.
+    let mut off = first_sector * 512;
     for p in parts {
         img[off as usize..off as usize + p.data.len()].copy_from_slice(&p.data);
         off += (p.data.len() as u64).div_ceil(512) * 512;
