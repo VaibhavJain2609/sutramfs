@@ -84,6 +84,28 @@ describe("in-flight carve and remnant scans (BUG-016)", () => {
     expect(h.ws.remnants).toBeNull();
   });
 
+  it("clears a discarded remnant scan's partial result instead of leaving it in progress", async () => {
+    state.mounts = [mount("m1", "/img/a.dd"), mount("m2", "/img/b.dd")];
+    const h = renderWorkspace("");
+    await flush();
+    act(() => h.ws.setVolume("m1"));
+    await flush();
+    const write = h.ws.claimRemnants();
+    act(() => void write({ ...remnantsOf("/img/a.dd"), done: false }));
+    expect(h.ws.remnants?.done).toBe(false);
+
+    act(() => h.ws.setVolume("m2"));
+    await flush();
+    let landed = true;
+    act(() => {
+      landed = write(remnantsOf("/img/a.dd"));
+    });
+    expect(landed).toBe(false);
+    act(() => h.ws.setVolume("m1"));
+    await flush();
+    expect(h.ws.remnants).toBeNull();
+  });
+
   it("keeps a carve whose volume stayed selected and mounted", async () => {
     state.mounts = [mount("m1", "/img/a.dd")];
     const h = renderWorkspace("");
