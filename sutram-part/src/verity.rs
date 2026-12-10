@@ -122,6 +122,11 @@ pub fn verify_verity(src: &dyn ByteSource, descriptor: &VbmetaDescriptor) -> Res
     }
     let tree_end = checked_end(*tree_offset, *tree_size)?;
     let data_blocks = *image_size / data_size;
+    if data_blocks > 1 && *tree_size == 0 {
+        return Err(FsError::Unsupported {
+            msg: "dm-verity hash tree is not stored in the partition".into(),
+        });
+    }
     let digests_per_block = hash_size / DIGEST_SIZE as u64;
     // Derive each level bottom-up, reserving its exact span from the end
     // so levels can then be visited top-down in AVB's reverse on-disk order.
