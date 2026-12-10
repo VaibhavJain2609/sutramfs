@@ -9,11 +9,12 @@ provides signature verdicts.
 ## 1. Crate layout
 
 Each filesystem parser is an independent crate named `sutram-<fs>` in a
-top-level directory of this repo (never a cargo workspace member, and there
+top-level directory of this repo (never a Cargo workspace member, and there
 is no root workspace — these become separate public crates; see
 `docs/adr/0001-build-topology.md`). Every open crate is listed in
 `ci/crates.txt` in layer order (dependencies first); add a new crate there
-— `ci/check-crates.sh` fails if one is missing:
+— `ci/check-crates.sh` fails if one is missing. CI runs from the repository
+root (§7), with no workflow in individual crates:
 
 ```
 sutram-<fs>/
@@ -234,15 +235,16 @@ files, no network, no external corpora. `sutram-fat`'s
 
 ## 7. CI & repo hygiene
 
-- CI is the root `.github/workflows/ci.yml` — the single source of truth;
-  crates do not carry their own workflow. It iterates `ci/crates.txt` in
-  order (one shared `CARGO_TARGET_DIR`, each crate resolved and built on
-  its own) and runs `ci/check-crates.sh` first. Matrix: native
-  `cargo test` on `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`,
-  `x86_64-pc-windows-msvc`; cross test on `aarch64-unknown-linux-gnu` via
-  `cross`; cross *build* for `x86_64-apple-darwin` and
-  `aarch64-pc-windows-msvc`. `RUSTFLAGS: -D warnings`. A new crate gets CI
-  by adding one line to `ci/crates.txt`.
+- The [root CI workflow](.github/workflows/ci.yml) is the single source of
+  truth for the Rust matrix. It runs on pushes to `main` and pull requests.
+  It validates `ci/crates.txt` with `ci/check-crates.sh`, then builds each
+  listed crate in order with its own `--manifest-path` and a shared
+  `CARGO_TARGET_DIR`. Add new crates to `ci/crates.txt`.
+- CI builds and tests on `x86_64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-gnu` (via `cross`), `aarch64-apple-darwin`,
+  `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`.
+  `aarch64-pc-windows-msvc` is build-only. All targets use
+  `RUSTFLAGS=-D warnings`.
 - License: `LICENSE-MIT` + `LICENSE-APACHE` verbatim copies; `license =
   "MIT OR Apache-2.0"` in Cargo.toml.
 - `.gitignore`: `/target`, `Cargo.lock`, `*.rs.bk`.

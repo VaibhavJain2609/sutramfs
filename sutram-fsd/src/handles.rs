@@ -204,7 +204,7 @@ pub fn new_mount(
 mod tests {
     use super::*;
     use std::sync::Arc as StdArc;
-    use sutram_fs::{FsInfo, FsEntry, Result as FsResult};
+    use sutram_fs::{FsEntry, FsInfo, Result as FsResult};
 
     /// Minimal FileSystem stub for handle-lifecycle tests.
     struct StubFs;
@@ -256,14 +256,20 @@ mod tests {
 
     #[test]
     fn get_slides_ttl() {
-        let t = HandleTable::new(Duration::from_millis(60));
-        let id = t.insert(stub_mount());
-        for _ in 0..5 {
-            std::thread::sleep(Duration::from_millis(20));
-            assert!(t.get(&id).is_some(), "active handle must stay live");
-        }
-        // Total elapsed (~100ms) exceeds ttl; each get slid the window.
-        assert!(t.get(&id).is_some());
+        let ttl = Duration::from_secs(60);
+        let t = HandleTable::new(ttl);
+        let mut mount = stub_mount();
+        // Model an old mount with recent activity without relying on sleep timing.
+        mount.created = mount.created.checked_sub(ttl * 2).unwrap();
+        let idle_since = mount.created + ttl + ttl / 2;
+        *mount.last_used.get_mut().unwrap() = idle_since;
+        let id = t.insert(mount);
+
+        let active = t
+            .get(&id)
+            .expect("recent activity must keep the old mount live");
+        let refreshed = *active.last_used.lock().unwrap();
+        assert!(refreshed > idle_since, "successful get must slide the TTL");
     }
 
     #[test]

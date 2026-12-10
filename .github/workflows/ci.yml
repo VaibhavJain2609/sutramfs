@@ -1,0 +1,158 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request supersedes its older runs; main keeps every run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  # The full parser sweeps are CPU-heavy. Optimize tests without disabling
+  # the test profile's debug assertions or overflow checks.
+  CARGO_PROFILE_TEST_OPT_LEVEL: '2'
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    # Warm runs take under 15 minutes; this stops a hung test (e.g. under
+    # QEMU) from holding a runner for the 6-hour default.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04
+            target: aarch64-unknown-linux-gnu
+            cross: true
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-2025
+            target: aarch64-pc-windows-msvc
+            build-only: true
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read and validate the canonical crate list
+        id: crates
+        run: |
+          bash ci/check-crates.sh
+          if ! crates=$(awk '{ sub(/\r$/, "") } !NF || $1 ~ /^#/ { next } NF != 1 { exit 1 } { print $1 }' ci/crates.txt); then
+            printf '::error::Expected one crate directory per line in ci/crates.txt\n'
+            exit 1
+          fi
+          test -n "$crates"
+          {
+            printf 'workspaces<<EOF\n'
+            printf '%s\n' "$crates"
+            printf 'EOF\n'
+          } >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: matrix.build-only
+        with:
+          arch: amd64_arm64
+      - name: Select the ARM64 MSVC linker
+        if: matrix.build-only
+        shell: pwsh
+        run: |
+          # Git Bash adds its unrelated link.exe to PATH.
+          $linker = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\arm64\link.exe'
+          if (!(Test-Path -LiteralPath $linker -PathType Leaf)) { throw "MSVC linker not found: $linker" }
+          "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=$linker" >> $env:GITHUB_ENV
+
+      - name: Install protoc (native builds)
+        if: '!matrix.cross'
+        run: |
+          if ! command -v protoc >/dev/null; then
+            case "$RUNNER_OS" in
+              Linux)
+                sudo apt-get update
+                sudo apt-get install -y --no-install-recommends protobuf-compiler ;;
+              macOS) brew install protobuf ;;
+              Windows) choco install protoc --yes --no-progress ;;
+            esac
+          fi
+          protoc --version
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        if: matrix.cross
+        with:
+          tool: cross@0.2.5
+      # Tests such as sutram-fsd's CLI tests also spawn ARM64 child processes.
+      - name: Register QEMU for ARM64 subprocesses
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: matrix.cross
+        with:
+          platforms: arm64
+          image: docker.io/tonistiigi/binfmt@sha256:d3b963f787999e6c0219a48dba02978769286ff61a5f4d26245cb6a6e5567ea3
+          cache-image: false
+      - name: Set up the Cross image with protoc
+        if: matrix.cross
+        run: docker build --tag sutram-ci-cross --file .github/ci/cross.Dockerfile .github/ci
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+          workspaces: ${{ steps.crates.outputs.workspaces }}
+          # Cache the shared directory once, rather than pruning it separately for each crate.
+          cache-targets: false
+          cache-directories: target
+
+      - name: Build and test the crates
+        env:
+          USE_CROSS: ${{ matrix.cross }}
+          BUILD_ONLY: ${{ matrix.build-only }}
+          CRATES: ${{ steps.crates.outputs.workspaces }}
+          CROSS_TARGET_AARCH64_UNKNOWN_LINUX_GNU_IMAGE: sutram-ci-cross
+        run: |
+          tool=cargo
+          if [[ "$USE_CROSS" == true ]]; then tool=cross; fi
+          status=0
+          # Don't expose the remaining crate list on test processes' stdin.
+          while IFS= read -r crate <&3; do
+            manifest="$crate/Cargo.toml"
+            printf '::group::%s\n' "$crate"
+            if [[ "$BUILD_ONLY" != true ]]; then
+              if ! "$tool" test --manifest-path "$manifest" --target "$TARGET" --all-targets --no-fail-fast; then
+                printf '::error::Tests failed for %s (%s)\n' "$crate" "$TARGET"
+                status=1
+              fi
+            fi
+            if ! "$tool" build --manifest-path "$manifest" --target "$TARGET" --release; then
+              printf '::error::Release build failed for %s (%s)\n' "$crate" "$TARGET"
+              status=1
+            fi
+            printf '::endgroup::\n'
+          done 3<<< "$CRATES"
+          exit "$status"
+
+      - name: Test sutram-reputation with all features
+        if: success() && matrix.target == 'x86_64-unknown-linux-gnu'
+        run: cargo test --manifest-path sutram-reputation/Cargo.toml --target "$TARGET" --all-features --no-fail-fast
