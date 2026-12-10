@@ -7,7 +7,7 @@ import { useMounts } from "@/lib/mounts";
 import { useToast } from "@/lib/toast";
 import { useActivity } from "@/lib/activity";
 import { useWorkspace } from "@/lib/workspace";
-import { RECENTS_KEY } from "@/lib/case";
+import { caseRecentsKey, loadCaseRecents, removeKeys } from "@/lib/case";
 import { basename, errMsg, fmtBytes } from "@/lib/format";
 import type { DeviceInfo } from "@/lib/api";
 import type { AndroidLayout, Detection, MountInfo, Partition } from "@/lib/types";
@@ -19,28 +19,18 @@ import ProbeResults, { type MountOpts } from "@/components/evidence/probe-result
 import MountedList from "@/components/evidence/mounted-list";
 import ImageFormatsNote from "@/components/evidence/image-formats-note";
 
-
-function useRecents(): [string[], (p: string) => void] {
-  const [recents, setRecents] = useState<string[]>([]);
+function useRecents(caseId: string, mounts: MountInfo[]): [string[], () => void] {
+  const [loaded, setLoaded] = useState<{ caseId: string; images: string[] }>({ caseId: "", images: [] });
   useEffect(() => {
-    try {
-      setRecents(JSON.parse(localStorage.getItem(RECENTS_KEY) ?? "[]"));
-    } catch {
-      /* ignore */
-    }
-  }, []);
-  const push = useCallback((p: string) => {
-    setRecents((prev) => {
-      const next = [p, ...prev.filter((r) => r !== p)].slice(0, 8);
-      try {
-        localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  }, []);
-  return [recents, push];
+    setLoaded({ caseId, images: loadCaseRecents(caseId) });
+  }, [caseId, mounts]);
+  const clear = () => {
+    if (!caseId) return;
+    removeKeys([caseRecentsKey(caseId)]);
+    setLoaded({ caseId, images: [] });
+  };
+  // The previous case must not render while this case's storage is loading.
+  return [loaded.caseId === caseId ? loaded.images : [], clear];
 }
 
 const STEPS = ["Source", "Protect", "Identify", "Mount"];
@@ -80,8 +70,8 @@ export default function EvidencePage() {
   const { mounts, add } = useMounts();
   const toast = useToast();
   const { setStatus } = useActivity();
-  const { setVolume, addLog } = useWorkspace();
-  const [recents, pushRecent] = useRecents();
+  const { setVolume, addLog, caseId } = useWorkspace();
+  const [recents, clearRecents] = useRecents(caseId, mounts);
 
   const [path, setPath] = useState("");
   const [draft, setDraft] = useState("");
@@ -157,7 +147,6 @@ export default function EvidencePage() {
       if (d.status === "fulfilled") {
         const results: Detection[] = d.value.results ?? [];
         setDetections(results);
-        pushRecent(path);
         const best = results.find((r) => r.confidence !== "none");
         addLog(`Attached ${basename(path)} read-only${best ? `; detected ${best.parser} (${best.confidence})` : ""}`);
       } else {
@@ -290,7 +279,10 @@ export default function EvidencePage() {
 
           {recents.length > 0 && (
             <div>
-              <div className="mb-1.5 text-[12px] font-semibold text-[var(--color-muted)]">Recent</div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="text-[12px] font-semibold text-[var(--color-muted)]">Recent in this case</div>
+                <Button size="sm" variant="ghost" onClick={clearRecents}>Clear recent images</Button>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {recents.map((r) => (
                   <button

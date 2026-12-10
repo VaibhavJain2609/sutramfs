@@ -26,10 +26,9 @@ import { errMsg, isAbort } from "./format";
 import {
   caseIdFor,
   caseKey,
+  caseRecentsKey,
   imageBookmarksKey,
-  LEGACY_KEYS,
   migrateLegacyKeys,
-  RECENTS_KEY,
   removeKeys,
   sessionExportsKey,
   sessionLogKey,
@@ -214,7 +213,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   // Case scope: bookmarks are stored per evidence image and only those of
   // currently mounted images are loaded.
   const imagesKey = useMemo(() => [...new Set(mounts.map((m) => m.image))].sort().join("\n"), [mounts]);
-  const caseId = useMemo(() => caseIdFor(imagesKey ? imagesKey.split("\n") : []), [imagesKey]);
+  const caseId = useMemo(() => caseIdFor(mounts.map((m) => m.image)), [mounts]);
   const imageOf = useRef<Map<string, string>>(new Map());
   imageOf.current = new Map(mounts.map((m) => [m.id, m.image]));
 
@@ -470,9 +469,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const images = imagesKey ? imagesKey.split("\n") : [];
     removeKeys([
       ...images.map(imageBookmarksKey),
-      ...(caseId ? [caseKey(caseId, "report-summary"), caseKey(caseId, "report-off")] : []),
-      RECENTS_KEY,
-      ...LEGACY_KEYS,
+      ...(caseId ? [caseKey(caseId, "report-summary"), caseKey(caseId, "report-off"), caseRecentsKey(caseId)] : []),
     ]);
     if (caseId) {
       try {

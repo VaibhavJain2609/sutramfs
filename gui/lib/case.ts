@@ -1,5 +1,5 @@
 // Case scoping for data persisted in localStorage. Bookmarks (which embed
-// full FsEntry records), the report summary and section toggles are keyed by
+// full FsEntry records), report settings and recent images are keyed by
 // a hash of the evidence image path(s), so opening a different case never
 // shows (or exports) another case's notes. The raw path is not used as the
 // key so it is not echoed into every storage key name.
@@ -46,7 +46,33 @@ export function sessionExportsKey(caseId: string): string {
   return caseKey(caseId, "exports");
 }
 
-export const RECENTS_KEY = "sutramfs.recent-images";
+/** localStorage key for the recent images of a mounted case. */
+export function caseRecentsKey(caseId: string): string {
+  return caseKey(caseId, "recent-images");
+}
+
+export function loadCaseRecents(caseId: string): string[] {
+  if (!caseId) return [];
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(caseRecentsKey(caseId)) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((path): path is string => typeof path === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberCaseRecent(caseId: string, image: string): void {
+  if (!caseId) return;
+  try {
+    const next = [image, ...loadCaseRecents(caseId).filter((path) => path !== image)].slice(0, 8);
+    localStorage.setItem(caseRecentsKey(caseId), JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
+const LEGACY_RECENTS_KEY = "sutramfs.recent-images";
+const RECENTS_MIGRATION_KEY = "sutramfs.migrated.case-recents.v1";
 
 /** Pre-scoping keys that leaked across cases; removed on load. */
 export const LEGACY_KEYS = ["sutramfs.bookmarks", "sutramfs.report-summary", "sutramfs.report-off"];
@@ -66,10 +92,20 @@ export function migrateLegacyKeys(local: Storage, session: Storage): boolean {
     // The session keys are per tab: always drop them, they hold another
     // case's paths and hashes.
     for (const k of LEGACY_SESSION_KEYS) session.removeItem(k);
-    if (local.getItem(MIGRATION_KEY)) return false;
-    for (const k of LEGACY_KEYS) local.removeItem(k);
-    local.setItem(MIGRATION_KEY, "1");
-    return true;
+    let migrated = false;
+    if (!local.getItem(MIGRATION_KEY)) {
+      for (const k of LEGACY_KEYS) local.removeItem(k);
+      local.setItem(MIGRATION_KEY, "1");
+      migrated = true;
+    }
+    // Profiles that already migrated their notes still have this global list.
+    // It contains no case provenance, so discard it rather than importing it.
+    if (!local.getItem(RECENTS_MIGRATION_KEY)) {
+      local.removeItem(LEGACY_RECENTS_KEY);
+      local.setItem(RECENTS_MIGRATION_KEY, "1");
+      migrated = true;
+    }
+    return migrated;
   } catch {
     return false;
   }

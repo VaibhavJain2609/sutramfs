@@ -7,6 +7,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { caseIdFor, rememberCaseRecent } from "./case";
 import type { MountInfo } from "./types";
 
 // Active mounts live in sessionStorage so a page refresh keeps them (until
@@ -56,6 +57,9 @@ export function MountsProvider({ children }: { children: React.ReactNode }) {
         { ...m, label: m.label ?? `${m.fs_type} @ ${m.image.split("/").pop()}` },
       ];
       persist(next);
+      // Record successful mounts under the resulting case, not the case that
+      // was open when the potentially asynchronous mount request started.
+      rememberCaseRecent(caseIdFor(next.map((x) => x.image)), m.image);
       return next;
     });
   }, []);
