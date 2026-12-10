@@ -459,8 +459,7 @@ fn parse_hashtree_descriptor(d: &[u8]) -> Option<VbmetaDescriptor> {
         .position(|&b| b == 0)
         .unwrap_or(algorithm.len());
     let (algorithm, padding) = algorithm.split_at(algorithm_end);
-    if name.is_empty()
-        || name.as_bytes().contains(&0)
+    if name.as_bytes().contains(&0)
         || algorithm.is_empty()
         || !algorithm.iter().all(u8::is_ascii_graphic)
         || padding.iter().any(|&b| b != 0)
