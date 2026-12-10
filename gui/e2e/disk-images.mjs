@@ -160,6 +160,7 @@ export function writeDiskImages(directory) {
   const dir = resolve(directory);
   const caseA = join(dir, "case-a.img");
   const caseB = join(dir, "case-b.img");
+  const caseCollision = join(dir, "case-collision.img");
   const images = [
     [caseA, buildImage("CASE A", "1", [
       { name: "case-a-epoch.txt", data: "Case A epoch evidence.\n", mtime: 0 },
@@ -178,6 +179,16 @@ export function writeDiskImages(directory) {
     [caseB, buildImage("CASE B", "2", [
       { name: "case-b-notes.txt", data: "Case B evidence.\n" },
     ])],
+    // Deleted names survive in directory slack next to a live file with the
+    // same name, and two deleted files share one name. Reading by path cannot
+    // reach those deleted rows, so Recovery must skip them (FSS-665).
+    [caseCollision, buildImage("CASE COLLISION", "3", [
+      { name: "collision.pdf", data: pdf("Collision live document") },
+      { name: "collision.pdf", data: pdf("Collision deleted shadow"), deleted: true },
+      { name: "twin.pdf", data: pdf("Collision deleted twin one"), deleted: true },
+      { name: "twin.pdf", data: pdf("Collision deleted twin two"), deleted: true },
+      { name: "collision-unique.pdf", data: pdf("Collision deleted unique"), deleted: true },
+    ])],
   ];
   mkdirSync(dir, { recursive: true });
   const created = [];
@@ -195,7 +206,7 @@ export function writeDiskImages(directory) {
     for (const path of created) unlinkSync(path);
     throw error;
   }
-  return { caseA, caseB };
+  return { caseA, caseB, caseCollision };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -143,6 +143,57 @@ describe("Recovery bulk export (FSS-665)", () => {
     expect(lines.slice(3)).toEqual([`${sha256}  ${pdf.name}  # ${pdf.path} (1 bytes)`]);
   });
 
+  it("skips deleted rows whose path does not resolve to them and states why", async () => {
+    // Export reads by path. A live file with the same path wins the lookup,
+    // and two deleted rows with one path cannot be told apart.
+    const live = entry("/evidence/report.pdf", { entry_id: 1 });
+    const shadowed = entry("/evidence/report.pdf", { entry_id: 2, status: "deleted", recovery: "intact" });
+    const twinA = entry("/evidence/twin.pdf", { entry_id: 3, status: "deleted", recovery: "intact" });
+    const twinB = entry("/evidence/twin.pdf", { entry_id: 4, status: "deleted", recovery: "intact" });
+    const sha256 = "b".repeat(64);
+    const hash = vi.spyOn(api, "hash").mockResolvedValue({ bytes: 1, sha256 });
+    class DownloadUrl extends URL {
+      static createObjectURL = vi.fn((_blob: Blob) => "blob:recovery-manifest");
+      static revokeObjectURL = vi.fn();
+    }
+    vi.stubGlobal("URL", DownloadUrl);
+    const downloads: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download);
+    });
+
+    const region = renderRecovery([live, shadowed, twinA, twinB, otherPdf]);
+    fireEvent.click(region.getByRole("button", { name: "Select all recoverable" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Record original timestamps" }));
+
+    // Before export: the count excludes the skipped rows and the UI says why.
+    expect(recoverButton().textContent).toBe("Recover 1 file");
+    const pending = within(screen.getByRole("list", { name: "Selected rows that will be skipped" }));
+    expect(pending.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/\/evidence\/report\.pdf \(record #2\).*a live file has the same path/),
+      expect.stringMatching(/\/evidence\/twin\.pdf \(record #3\).*2 deleted files share this path/),
+      expect.stringMatching(/\/evidence\/twin\.pdf \(record #4\).*2 deleted files share this path/),
+    ]);
+
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await act(async () => fireEvent.click(recoverButton()));
+
+    expect(hash.mock.calls.map(([, path]) => path)).toEqual([otherPdf.path]);
+    expect(downloads).toEqual([otherPdf.name, "SHA256SUMS.txt"]);
+    const [[manifest]] = DownloadUrl.createObjectURL.mock.calls;
+    const lines = (await readBlob(manifest)).trimEnd().split("\n").filter((line) => !line.startsWith("#"));
+    expect(lines).toEqual([`${sha256}  ${otherPdf.name}  # ${otherPdf.path} (1 bytes)`]);
+    expect(workspace.addExport.mock.calls.map(([record]) => record.path)).toEqual([otherPdf.path]);
+
+    // After export: the skipped rows and reasons stay on screen and in the log.
+    const skipped = within(screen.getByRole("list", { name: "Rows skipped from the last export" }));
+    expect(skipped.getAllByRole("listitem")).toHaveLength(3);
+    const log = workspace.addLog.mock.calls.map(([line]) => line).join("\n");
+    expect(log).toMatch(/Skipped \/evidence\/report\.pdf \(record #2\).*a live file has the same path/);
+    expect(log).toMatch(/Skipped \/evidence\/twin\.pdf \(record #3\).*2 deleted files share this path/);
+    expect(log).toMatch(/Skipped \/evidence\/twin\.pdf \(record #4\).*2 deleted files share this path/);
+  });
+
   it("selects only recoverable rows displayed in the current page of results", () => {
     const entries = Array.from({ length: 301 }, (_, i) =>
       entry(`/file-${i}.pdf`, { status: "deleted", recovery: "intact", size: 301 - i }),
