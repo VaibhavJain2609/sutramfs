@@ -181,7 +181,7 @@ export function writeDiskImages(directory) {
     ])],
     // Deleted names survive in directory slack next to a live file with the
     // same name, and two deleted files share one name. Reading by path cannot
-    // reach those deleted rows, so Recovery must skip them (FSS-665).
+    // reach those deleted rows; Recovery must read each by its record (FSS-665).
     [caseCollision, buildImage("CASE COLLISION", "3", [
       { name: "collision.pdf", data: pdf("Collision live document") },
       { name: "collision.pdf", data: pdf("Collision deleted shadow"), deleted: true },

@@ -146,77 +146,94 @@ describe("Recovery bulk export (FSS-665)", () => {
     expect(lines.slice(3)).toEqual([`${sha256}  ${pdf.name}  # ${pdf.path} (1 bytes)`]);
   });
 
-  it("skips deleted rows whose path does not resolve to them and states why", async () => {
-    // Export reads by path. A live file with the same path wins the lookup,
-    // and two deleted rows with one path cannot be told apart.
-    const live = entry("/evidence/report.pdf", { entry_id: 1 });
-    const shadowed = entry("/evidence/report.pdf", { entry_id: 2, status: "deleted", recovery: "intact" });
-    const twinA = entry("/evidence/twin.pdf", { entry_id: 3, status: "deleted", recovery: "intact" });
-    const twinB = entry("/evidence/twin.pdf", { entry_id: 4, status: "deleted", recovery: "intact" });
-    const sha256 = "b".repeat(64);
-    const hash = vi.spyOn(api, "hash").mockResolvedValue({ bytes: 1, sha256 });
+  function captureDownloads(sha256: string) {
     class DownloadUrl extends URL {
       static createObjectURL = vi.fn((_blob: Blob) => "blob:recovery-manifest");
       static revokeObjectURL = vi.fn();
     }
     vi.stubGlobal("URL", DownloadUrl);
-    const downloads: string[] = [];
+    const downloads: { name: string; source: string | null }[] = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-      downloads.push(this.download);
+      const href = this.getAttribute("href")!;
+      downloads.push({ name: this.download, source: href.startsWith("blob:") ? null : new URL(href, "http://x").searchParams.get("path") });
     });
+    const manifestLines = async () => {
+      const [[manifest]] = DownloadUrl.createObjectURL.mock.calls;
+      return (await readBlob(manifest)).trimEnd().split("\n").filter((line) => !line.startsWith("# SUTRAM") && !line.startsWith("# handle") && !line.startsWith("# created"));
+    };
+    return { downloads, manifestLines, sha256 };
+  }
+
+  const pinned = (e: FsEntry) => `entry:${e.entry_id}:${e.disk_offset}:${e.status}:${e.path}`;
+
+  it("exports each selected record by its pinned selector, even when a live file or another deleted file shares its path", async () => {
+    // Reading by path would export the live file's bytes or an arbitrary
+    // twin. The pinned selector names exactly the selected record.
+    const live = entry("/evidence/report.pdf", { entry_id: 1 });
+    const shadowed = entry("/evidence/report.pdf", { entry_id: 2, disk_offset: 4096, status: "deleted", recovery: "intact" });
+    const twinA = entry("/evidence/twin.pdf", { entry_id: 3, disk_offset: 8192, status: "deleted", recovery: "intact" });
+    const twinB = entry("/evidence/twin.pdf", { entry_id: 4, disk_offset: 12288, status: "deleted", recovery: "intact" });
+    const sha256 = "b".repeat(64);
+    const hash = vi.spyOn(api, "hash").mockResolvedValue({ bytes: 1, sha256 });
+    const { downloads, manifestLines } = captureDownloads(sha256);
 
     const region = renderRecovery([live, shadowed, twinA, twinB, otherPdf]);
     fireEvent.click(region.getByRole("button", { name: "Select all recoverable" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Record original timestamps" }));
-
-    // Before export: the count excludes the skipped rows and the UI says why.
-    expect(recoverButton().textContent).toBe("Recover 1 file");
-    const pending = within(screen.getByRole("list", { name: "Selected rows that will be skipped" }));
-    expect(pending.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      expect.stringMatching(/\/evidence\/report\.pdf \(record #2\).*a live file has the same path/),
-      expect.stringMatching(/\/evidence\/twin\.pdf \(record #3\).*2 deleted files share this path/),
-      expect.stringMatching(/\/evidence\/twin\.pdf \(record #4\).*2 deleted files share this path/),
-    ]);
-
+    expect(screen.queryByRole("list", { name: "Selected rows that will be skipped" })).toBeNull();
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     await act(async () => fireEvent.click(recoverButton()));
 
-    expect(hash.mock.calls.map(([, path]) => path)).toEqual([`entry:${otherPdf.entry_id}:${otherPdf.disk_offset}:deleted:${otherPdf.path}`]);
-    expect(downloads).toEqual([otherPdf.name, "SHA256SUMS.txt"]);
-    const [[manifest]] = DownloadUrl.createObjectURL.mock.calls;
-    const lines = (await readBlob(manifest)).trimEnd().split("\n").filter((line) => !line.startsWith("#"));
-    expect(lines).toEqual([`${sha256}  ${otherPdf.name}  # ${otherPdf.path} (1 bytes)`]);
-    expect(workspace.addExport.mock.calls.map(([record]) => record.path)).toEqual([otherPdf.path]);
-
-    // After export: the skipped rows and reasons stay on screen and in the log.
-    const skipped = within(screen.getByRole("list", { name: "Rows skipped from the last export" }));
-    expect(skipped.getAllByRole("listitem")).toHaveLength(3);
-    const log = workspace.addLog.mock.calls.map(([line]) => line).join("\n");
-    expect(log).toMatch(/Skipped \/evidence\/report\.pdf \(record #2\).*a live file has the same path/);
-    expect(log).toMatch(/Skipped \/evidence\/twin\.pdf \(record #3\).*2 deleted files share this path/);
-    expect(log).toMatch(/Skipped \/evidence\/twin\.pdf \(record #4\).*2 deleted files share this path/);
+    const sent = [shadowed, twinA, twinB, otherPdf];
+    expect(hash.mock.calls.map(([, source]) => source).sort()).toEqual(sent.map(pinned).sort());
+    expect(downloads.filter((d) => d.source).map((d) => d.source).sort()).toEqual(sent.map(pinned).sort());
+    expect(await manifestLines()).toHaveLength(4);
+    expect(workspace.addExport.mock.calls.map(([record]) => record.path).sort()).toEqual(sent.map((e) => e.path).sort());
   });
 
   it.each<[string, Partial<WalkState>]>([
     ["stopped", { done: false, stopped: true, err: "Stopped before the walk finished." }],
     ["still running", { done: false, running: true }],
     ["finished with errors", { done: true, err: "bad inode 99" }],
-  ])("skips deleted rows while the walk is %s, because a live twin may not be loaded yet", (_, state) => {
-    // A deleted /report.pdf whose live /report.pdf was not walked yet: by
-    // path it would export the live file's bytes.
+  ])("exports deleted rows by their pinned selector while the walk is %s", async (_, state) => {
+    const hash = vi.spyOn(api, "hash").mockResolvedValue({ bytes: 1, sha256: "c".repeat(64) });
+    captureDownloads("c".repeat(64));
     const region = renderRecovery([pdf], state);
     fireEvent.click(region.getByRole("button", { name: "Select all recoverable" }));
-    const skipped = within(screen.getByRole("list", { name: "Selected rows that will be skipped" }));
-    expect(skipped.getByRole("listitem").textContent).toMatch(
-      /\/evidence\/report\.pdf \(record #\d+\).*walk incomplete — path uniqueness not proven/,
-    );
-    expect(screen.getByRole("button", { name: "Select files to recover" })).toHaveProperty("disabled", true);
-    const finish = screen.getByRole("button", { name: "Finish the walk" });
-    expect(finish).toHaveProperty("disabled", !!state.running);
-    if (!state.running) {
-      fireEvent.click(finish);
-      expect(workspace.startWalk).toHaveBeenCalledWith(volume.id);
-    }
+    expect(screen.queryByRole("button", { name: "Finish the walk" })).toBeNull();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await act(async () => fireEvent.click(recoverButton()));
+    expect(hash.mock.calls.map(([, source]) => source)).toEqual([pinned(pdf)]);
+  });
+
+  it("names each refused record and keeps the manifest to the exported rows", async () => {
+    // A row from an older snapshot has no lossless identity, and the daemon
+    // may refuse a record. Neither may fail the batch or enter the manifest.
+    const legacy = entry("/evidence/legacy.pdf", { entry_id: Number.MAX_SAFE_INTEGER + 1, status: "deleted", recovery: "intact", size: 3 });
+    const refused = entry("/evidence/twin.pdf", { entry_id: 4, disk_offset: 12288, status: "deleted", recovery: "intact", size: 2 });
+    const sha256 = "d".repeat(64);
+    vi.spyOn(api, "hash").mockImplementation(async (_h, source) => {
+      if (source === pinned(refused)) throw new Error("no entry matches the selected record");
+      return { bytes: 1, sha256 };
+    });
+    const { downloads, manifestLines } = captureDownloads(sha256);
+
+    const region = renderRecovery([legacy, refused, otherPdf]);
+    fireEvent.click(region.getByRole("button", { name: "Select all recoverable" }));
+    expect(recoverButton().textContent).toBe("Recover 3 files");
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    await act(async () => fireEvent.click(recoverButton()));
+
+    expect(downloads.filter((d) => d.source).map((d) => d.source)).toEqual([pinned(otherPdf)]);
+    expect((await manifestLines()).filter((line) => !line.startsWith("#"))).toEqual([
+      `${sha256}  ${otherPdf.name}  # ${otherPdf.path} (1 bytes)`,
+    ]);
+    expect(workspace.addExport.mock.calls.map(([record]) => record.path)).toEqual([otherPdf.path]);
+    const alert = screen.getByRole("alert").textContent ?? "";
+    expect(alert).toContain(`${legacy.path} (record #${legacy.entry_id}): Rescan the volume`);
+    expect(alert).toContain(`${refused.path} (record #4): no entry matches the selected record`);
+    const log = workspace.addLog.mock.calls.map(([line]) => line).join("\n");
+    expect(log).toContain(`Not recovered: ${legacy.path} (record #${legacy.entry_id})`);
+    expect(log).toContain(`Not recovered: ${refused.path} (record #4)`);
   });
 
   it("does not drop checked rows while the walk streams and re-sorts", () => {
@@ -227,8 +244,7 @@ describe("Recovery bulk export (FSS-665)", () => {
     };
     const view = render(<RecoveryPage />);
     fireEvent.click(selectFile(target.name));
-    const pending = () => screen.queryByRole("list", { name: "Selected rows that will be skipped" });
-    expect(pending()?.textContent).toContain(target.path);
+    expect(recoverButton().textContent).toBe("Recover 1 file");
 
     // More rows stream in and sort ahead of it (larger), past the 300-row page.
     const later = Array.from({ length: 300 }, (_, i) =>
@@ -236,7 +252,7 @@ describe("Recovery bulk export (FSS-665)", () => {
     );
     walk = { ...walk, entries: appendWalk(walk.entries, later) };
     view.rerender(<RecoveryPage />);
-    expect(pending()?.textContent).toContain(target.path);
+    expect(recoverButton().textContent).toBe("Recover 1 file");
     walk = { ...walk, running: false, done: true, finishedAt: 2 };
     view.rerender(<RecoveryPage />);
 
