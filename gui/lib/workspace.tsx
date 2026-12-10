@@ -468,8 +468,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const claimRemnants = useCallback(() => {
     const tok = ++remnantTok.current;
     const claimed = scope.current;
+    // The scan publishes partial results as it runs. If its scope changes,
+    // remove the last one it wrote, so it is not left "in progress".
+    let written: RemnantResult | null = null;
     return (r: RemnantResult) => {
-      if (remnantTok.current !== tok || scope.current !== claimed) return false;
+      if (remnantTok.current !== tok) return false;
+      if (scope.current !== claimed) {
+        const stale = written;
+        written = null;
+        if (stale) setRemnantsRaw((cur) => (cur === stale ? null : cur));
+        return false;
+      }
+      written = r;
       setRemnantsRaw(r);
       return true;
     };
