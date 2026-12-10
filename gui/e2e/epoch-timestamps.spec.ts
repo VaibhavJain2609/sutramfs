@@ -17,9 +17,14 @@ test("FSS-659 shows an ext4 inode's zero mtime as the epoch and sorts it first",
 
   await openPage(page, "Files");
   const fileList = page.getByRole("region", { name: "File list" });
-  const modified = fileList.getByRole("button", { name: "Modified (UTC)", exact: true });
-  for (let i = 0; i < 2; i++) {
-    await modified.click();
-    await expect(fileList.getByRole("row").nth(1)).toContainText("epoch.txt");
+  // The label gains a sort arrow once active, so match its prefix.
+  const sortLabel = { name: /^Modified \(UTC\)/ };
+  const sortModified = fileList.getByRole("button", sortLabel);
+  // `has` is resolved inside each header cell, so it must not repeat the region.
+  const modified = fileList.locator("th").filter({ has: page.getByRole("button", sortLabel) });
+  for (const direction of ["descending", "ascending"]) {
+    await sortModified.click();
+    await expect(modified).toHaveAttribute("aria-sort", direction);
+    await expect(fileList.getByRole("row").nth(1)).toContainText("case-a-epoch.txt");
   }
 });
