@@ -9,6 +9,8 @@ use crate::ByteSource;
 
 const PAGE_SIZE: NonZeroUsize = NonZeroUsize::new(1024 * 1024).unwrap();
 const CAPACITY: usize = 64 * 1024 * 1024;
+const MAX_PAGES: usize = 256;
+const MAX_FAILED_PAGES: usize = 8;
 
 /// An opt-in LRU cache for small random reads from a [`ByteSource`].
 ///
@@ -20,12 +22,14 @@ const CAPACITY: usize = 64 * 1024 * 1024;
 /// additionally require [`ByteSource::supports_read_at_coalescing`].
 ///
 /// A regular [`crate::FileSource`] can also be cached. Only opt in for files
-/// that will not be modified while the source is open. The original file
-/// length is checked before cache use; devices and other sources without a
-/// cache capability pass through.
+/// that will not be modified while the source is open. Length is checked on
+/// fills, not hits. This TOCTOU check cannot detect same-length rewrites or
+/// writes between the check and the read, which is why caching is opt-in.
+/// Devices and other sources without a cache capability pass through.
 ///
-/// The capacity covers page data, including concurrent fills, but not cache
-/// bookkeeping, caller buffers, or allocations made inside the inner source.
+/// The capacity bounds resident page data. Concurrent fills are bounded by
+/// the same amount again, so page data peaks below twice the capacity. Cache
+/// bookkeeping, caller buffers and inner-source allocations are not counted.
 pub struct CachedSource<S> {
     inner: S,
     page_size: NonZeroUsize,
@@ -43,6 +47,7 @@ impl<S: ByteSource> CachedSource<S> {
     ///
     /// A zero capacity disables caching. If a page (including the possibly
     /// shorter final page) is larger than the capacity, reads bypass it.
+    /// At most 256 pages are resident, and at most 256 fills are in flight.
     pub fn with_limits(inner: S, page_size: NonZeroUsize, capacity: usize) -> Self {
         Self {
             inner,
@@ -62,8 +67,6 @@ impl<S: ByteSource> CachedSource<S> {
         if self.capacity == 0 || len == 0 {
             return None;
         }
-        // Check even for cross-page reads so an observed resize disables
-        // old cache hits if the original file length is later restored.
         let stable =
             self.inner.supports_read_ahead() && (exact || self.inner.supports_read_at_coalescing());
         if !stable && !self.inner.cacheable_regular_file() {
@@ -82,6 +85,9 @@ impl<S: ByteSource> CachedSource<S> {
         let fill = {
             let mut cache = self.cache.lock().ok()?;
             if let Some(index) = cache.pages.iter().position(|p| p.start == start) {
+                if !stable && !self.inner.cacheable_regular_file() {
+                    return None;
+                }
                 let page = cache.pages.remove(index)?;
                 let result = use_bytes(&page.data[base..end]);
                 cache.pages.push_front(page);
@@ -91,25 +97,28 @@ impl<S: ByteSource> CachedSource<S> {
             // request if it fails. Other readers can still make exact reads.
             if len == page_len
                 || cache.loading.contains(&start)
-                || cache.last_failed == Some(start)
+                || cache.failed.contains(&start)
                 || cache.pending_bytes > self.capacity - page_len
+                || cache.loading.len() >= MAX_PAGES
             {
                 return None;
             }
-            while cache.used > self.capacity - page_len {
-                let victim = cache.pages.pop_back()?;
-                cache.used -= victim.data.len();
-            }
+            // Evict only when the fill commits, so a failed fill keeps the
+            // resident pages it would have replaced.
             cache.loading.insert(start);
-            cache.used += page_len;
             cache.pending_bytes += page_len;
             Fill {
                 cache: &self.cache,
+                capacity: self.capacity,
                 start,
                 len: page_len,
                 committed: false,
             }
         };
+
+        if !stable && !self.inner.validate_regular_file_cache() {
+            return None;
+        }
 
         // Reserve before allocating, release the mutex before inner I/O,
         // and free the buffer before releasing a failed reservation.
@@ -122,12 +131,18 @@ impl<S: ByteSource> CachedSource<S> {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => return None,
             _ => {
                 if let Ok(mut cache) = self.cache.lock() {
-                    // Bounded backoff for the most recent failed speculation,
-                    // not a cached error: callers still make their exact read.
-                    cache.last_failed = Some(start);
+                    // Remember recent failed speculations, not their errors.
+                    // Every caller still makes its exact read on these pages.
+                    if cache.failed.len() == MAX_FAILED_PAGES {
+                        cache.failed.pop_front();
+                    }
+                    cache.failed.push_back(start);
                 }
                 return None;
             }
+        }
+        if !stable && !self.inner.cacheable_regular_file() {
+            return None;
         }
         let result = use_bytes(&data[base..end]);
         fill.commit(data);
@@ -185,8 +200,11 @@ struct Cache {
     // Most recently used page first. The default budget holds only 64 pages.
     pages: VecDeque<Page>,
     loading: HashSet<u64>,
-    last_failed: Option<u64>,
+    // Recent failed speculative fills, oldest first.
+    failed: VecDeque<u64>,
+    // Bytes allocated for in-flight fills.
     pending_bytes: usize,
+    // Bytes held by resident pages.
     used: usize,
 }
 
@@ -197,6 +215,7 @@ struct Page {
 
 struct Fill<'a> {
     cache: &'a Mutex<Cache>,
+    capacity: usize,
     start: u64,
     len: usize,
     committed: bool,
@@ -205,6 +224,13 @@ struct Fill<'a> {
 impl Fill<'_> {
     fn commit(mut self, data: Box<[u8]>) {
         if let Ok(mut cache) = self.cache.lock() {
+            while cache.used > self.capacity - self.len || cache.pages.len() >= MAX_PAGES {
+                let Some(victim) = cache.pages.pop_back() else {
+                    break;
+                };
+                cache.used -= victim.data.len();
+            }
+            cache.used += self.len;
             cache.pages.push_front(Page {
                 start: self.start,
                 data,
@@ -222,7 +248,6 @@ impl Drop for Fill<'_> {
             if let Ok(mut cache) = self.cache.lock() {
                 cache.loading.remove(&self.start);
                 cache.pending_bytes -= self.len;
-                cache.used -= self.len;
             }
         }
     }

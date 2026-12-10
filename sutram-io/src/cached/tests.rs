@@ -99,7 +99,8 @@ fn cached_file_source_equivalence_and_resize_bypass() {
     let data = bytes(3 * PAGE + 5);
     writer.write_all(&data).unwrap();
     let direct = crate::FileSource::open(&file.0).unwrap();
-    let src = cached(crate::FileSource::open(&file.0).unwrap(), PAGE * 2);
+    let boxed: Box<dyn ByteSource> = Box::new(crate::FileSource::open(&file.0).unwrap());
+    let src = cached(boxed, PAGE * 2);
     assert!(src.inner.cacheable_regular_file());
     assert!(!src.supports_read_ahead());
     assert!(!src.supports_read_at_coalescing());
@@ -122,6 +123,15 @@ fn cached_file_source_equivalence_and_resize_bypass() {
     writer.set_len(data.len() as u64).unwrap();
     assert_eq!(src.read_slice(12, 1).unwrap(), [0]); // no stale cache hit after regrowth
     assert!(!src.inner.cacheable_regular_file());
+
+    let fresh = cached(crate::FileSource::open(&file.0).unwrap(), PAGE * 2);
+    fresh.read_slice(12, 1).unwrap();
+    writer.set_len(data.len() as u64 + 1).unwrap();
+    assert_eq!(fresh.read_slice(PAGE as u64 + 1, 1).unwrap(), [0]);
+    assert!(
+        !fresh.inner.cacheable_regular_file(),
+        "a fill must detect growth"
+    );
 }
 
 #[cfg(unix)]
@@ -146,6 +156,8 @@ enum Fault {
     Sector,
     Offset,
     ShortPage,
+    RejectFullPages,
+    RejectSecondPage,
     InterruptedPage,
     CrossPage,
 }
@@ -177,6 +189,10 @@ impl ByteSource for TraceSource {
         matches!(self.fault, Fault::InterruptedPage)
     }
 
+    fn validate_regular_file_cache(&self) -> bool {
+        self.cacheable_regular_file()
+    }
+
     fn read_at(&self, off: u64, buf: &mut [u8]) -> io::Result<usize> {
         self.calls.lock().unwrap().push((off, buf.len()));
         let end = off.saturating_add(buf.len() as u64);
@@ -191,6 +207,12 @@ impl ByteSource for TraceSource {
             )),
             Fault::ShortPage if off == 0 && buf.len() == PAGE => {
                 self.data.read_at(off, &mut buf[..16])
+            }
+            Fault::RejectFullPages if buf.len() == PAGE => {
+                Err(io::Error::other("page unavailable"))
+            }
+            Fault::RejectSecondPage if off == PAGE as u64 && buf.len() == PAGE => {
+                Err(io::Error::other("second page unavailable"))
             }
             Fault::InterruptedPage if off == 0 && buf.len() == PAGE => {
                 Err(io::ErrorKind::Interrupted.into())
@@ -217,6 +239,61 @@ fn interrupted_regular_file_fill_retries_only_the_requested_range() {
         assert_eq!(trace.take_calls(), [(0, PAGE), (5, 4)]);
     }
     assert_eq!(src.cache.lock().unwrap().used, 0);
+}
+
+#[test]
+fn alternating_failed_pages_do_not_repeat_speculation() {
+    let trace = std::sync::Arc::new(TraceSource::new(Fault::RejectFullPages));
+    let src = cached(trace.clone(), 2 * PAGE);
+    for offset in [1, PAGE as u64 + 1, 1, PAGE as u64 + 1] {
+        assert_eq!(
+            src.read_slice(offset, 1).unwrap(),
+            [trace.data[offset as usize]]
+        );
+    }
+    assert_eq!(
+        trace.take_calls(),
+        [
+            (0, PAGE),
+            (1, 1),
+            (PAGE as u64, PAGE),
+            (PAGE as u64 + 1, 1),
+            (1, 1),
+            (PAGE as u64 + 1, 1)
+        ]
+    );
+}
+
+#[test]
+fn failed_fill_keeps_the_page_it_would_have_evicted() {
+    let trace = std::sync::Arc::new(TraceSource::new(Fault::RejectSecondPage));
+    let src = cached(trace.clone(), PAGE);
+    assert_eq!(src.read_slice(1, 1).unwrap(), [trace.data[1]]);
+    assert_eq!(
+        src.read_slice(PAGE as u64 + 1, 1).unwrap(),
+        [trace.data[PAGE + 1]]
+    );
+    assert_eq!(src.read_slice(2, 1).unwrap(), [trace.data[2]]);
+    assert_eq!(
+        trace.take_calls(),
+        [(0, PAGE), (PAGE as u64, PAGE), (PAGE as u64 + 1, 1)]
+    );
+    assert_eq!(src.cache.lock().unwrap().used, PAGE);
+}
+
+#[test]
+fn cache_bounds_page_count_even_with_spare_byte_budget() {
+    let src = CachedSource::with_limits(
+        bytes(3 * (MAX_PAGES + 1)),
+        NonZeroUsize::new(3).unwrap(),
+        4096,
+    );
+    for page in 0..=MAX_PAGES {
+        src.read_slice((3 * page) as u64, 1).unwrap();
+    }
+    let cache = src.cache.lock().unwrap();
+    assert_eq!(cache.pages.len(), MAX_PAGES);
+    assert_eq!(cache.pages.back().map(|p| p.start), Some(3));
 }
 
 #[test]

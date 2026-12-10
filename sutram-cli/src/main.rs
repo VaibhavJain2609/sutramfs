@@ -65,10 +65,70 @@ fn open_image(path: &str) -> io::Result<Arc<dyn ByteSource>> {
         sutram_io::Error::Io(e) => e,
         e => io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
     })?;
+    Ok(with_read_cache(src))
+}
+
+fn with_read_cache(src: Arc<dyn ByteSource>) -> Arc<dyn ByteSource> {
     if std::env::var_os("SUTRAM_READ_CACHE").is_some_and(|value| value == "1") {
-        Ok(sutram_io::into_arc(CachedSource::new(src)))
+        sutram_io::into_arc(CachedSource::new(src))
     } else {
-        Ok(src)
+        src
+    }
+}
+
+#[cfg(test)]
+mod read_cache_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    #[test]
+    fn environment_switch_coalesces_reads() {
+        const CHILD: &str = "SUTRAM_TEST_READ_CACHE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            // Isolate the environment from other tests; do not mutate it in-process.
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "read_cache_tests::environment_switch_coalesces_reads",
+                ])
+                .env(CHILD, "1")
+                .env("SUTRAM_READ_CACHE", "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{stdout}");
+            assert!(
+                stdout.contains("1 passed"),
+                "child test did not run: {stdout}"
+            );
+            return;
+        }
+
+        struct CountingSource(AtomicUsize);
+        impl ByteSource for CountingSource {
+            fn len(&self) -> u64 {
+                64
+            }
+
+            fn supports_read_ahead(&self) -> bool {
+                true
+            }
+
+            fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+                self.0.fetch_add(1, Relaxed);
+                [7; 64].as_slice().read_at(offset, buf)
+            }
+        }
+
+        let inner = Arc::new(CountingSource(AtomicUsize::new(0)));
+        let source = with_read_cache(inner.clone());
+        assert_eq!(source.read_slice(0, 2).unwrap(), [7; 2]);
+        assert_eq!(source.read_slice(8, 2).unwrap(), [7; 2]);
+        assert_eq!(
+            inner.0.load(Relaxed),
+            1,
+            "both reads must use one page fill"
+        );
     }
 }
 

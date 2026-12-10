@@ -67,9 +67,10 @@ for part in open_partitions(disk)? {
 
 Wrap a read-only `FileSource` for an **immutable regular file** with
 `CachedSource::new(source)` to coalesce small reads into 1 MiB pages. The
-cache checks the file length before use and stops caching if it detects a
-change. The caller must still prevent writes; a length check cannot detect
-a same-length overwrite. Devices, EWF and split images pass through.
+cache checks file length on page fills, not hits, and stops caching after a
+change is detected. The caller must prevent writes: the check cannot detect
+same-length overwrites or races with writers. Devices, EWF and split images
+pass through.
 
 The default LRU budget is 64 MiB of page data (resident and in flight);
 `CachedSource::with_limits` changes both limits. A failed or short page

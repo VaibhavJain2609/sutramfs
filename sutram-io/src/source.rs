@@ -63,11 +63,20 @@ pub trait ByteSource: Send + Sync {
 
     /// Whether an explicit page cache may treat this source as an immutable regular file.
     ///
-    /// Only advertise for a direct regular-file byte source; recheck that its
-    /// length is unchanged before cache use. The cache caller is responsible
-    /// for using immutable evidence. This is not the lifetime-long subrange
-    /// guarantee of [`Self::supports_read_ahead`].
+    /// Must not perform I/O. Return false after any observed change invalidates
+    /// the cache. The caller is responsible for using immutable evidence; this
+    /// is not the lifetime-long guarantee of [`Self::supports_read_ahead`].
     fn cacheable_regular_file(&self) -> bool {
+        false
+    }
+
+    /// Revalidate regular-file caching before a speculative page fill.
+    ///
+    /// Implementations must check that the file still matches its length at
+    /// open. Hits do not call this method. This is a TOCTOU check, not a lock
+    /// against writers: it cannot detect same-length rewrites or changes
+    /// between the check and use. Cache use must therefore remain opt-in.
+    fn validate_regular_file_cache(&self) -> bool {
         false
     }
 
@@ -255,7 +264,7 @@ impl ByteSource for File {
 /// Uses positioned I/O for regular files on Unix and a mutex-guarded
 /// seek/read cursor elsewhere, including for raw devices.
 pub struct FileSource {
-    file: Mutex<File>,
+    file: FileAccess,
     len: u64,
     regular_file: bool,
     cache_disabled: AtomicBool,
@@ -263,6 +272,24 @@ pub struct FileSource {
     /// reads whose offset or length is not a multiple of the sector size —
     /// reads must go through a sector-aligned bounce window.
     sector_bounce: bool,
+}
+
+enum FileAccess {
+    #[cfg(unix)]
+    Positioned(File),
+    Cursor(Mutex<File>),
+}
+
+impl FileAccess {
+    fn new(file: File, regular: bool) -> Self {
+        #[cfg(unix)]
+        if regular {
+            return Self::Positioned(file);
+        }
+        #[cfg(not(unix))]
+        let _ = regular;
+        Self::Cursor(Mutex::new(file))
+    }
 }
 
 impl FileSource {
@@ -285,10 +312,11 @@ impl FileSource {
         };
         #[cfg(not(unix))]
         let sector_bounce = false;
+        let regular_file = meta.is_file();
         Ok(Self {
-            file: Mutex::new(file),
+            file: FileAccess::new(file, regular_file),
             len,
-            regular_file: meta.is_file(),
+            regular_file,
             cache_disabled: AtomicBool::new(false),
             sector_bounce,
         })
@@ -331,24 +359,25 @@ impl ByteSource for FileSource {
     }
 
     fn cacheable_regular_file(&self) -> bool {
-        if !self.regular_file || self.cache_disabled.load(Relaxed) {
+        self.regular_file && !self.cache_disabled.load(Relaxed)
+    }
+
+    fn validate_regular_file_cache(&self) -> bool {
+        if !self.cacheable_regular_file() {
             return false;
         }
-        // The explicit cache assumes immutable evidence. This length check
-        // detects truncation/extension, not same-length rewrites or a race
-        // with an external writer. Once a change is seen, don't reuse old
-        // pages even if the file is later restored to its original length.
-        let Ok(file) = self.file.lock() else {
-            return false;
+        let metadata = match &self.file {
+            #[cfg(unix)]
+            FileAccess::Positioned(file) => file.metadata(),
+            FileAccess::Cursor(file) => file
+                .lock()
+                .map_err(|_| io::Error::other("FileSource lock poisoned"))
+                .and_then(|file| file.metadata()),
         };
-        if self.cache_disabled.load(Relaxed) {
-            return false;
-        }
-        let unchanged = file.metadata().is_ok_and(|meta| meta.len() == self.len);
-        if !unchanged {
+        if !metadata.is_ok_and(|meta| meta.len() == self.len) {
             self.cache_disabled.store(true, Relaxed);
         }
-        unchanged
+        self.cacheable_regular_file()
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
@@ -359,18 +388,28 @@ impl ByteSource for FileSource {
         if want == 0 {
             return Ok(0);
         }
-        let mut f = self
-            .file
-            .lock()
-            .map_err(|_| io::Error::other("FileSource lock poisoned"))?;
-        #[cfg(unix)]
-        if self.regular_file {
-            use std::os::unix::fs::FileExt;
-            return FileExt::read_at(&*f, &mut buf[..want], offset);
-        }
+        let mut f = match &self.file {
+            #[cfg(unix)]
+            FileAccess::Positioned(file) => {
+                use std::os::unix::fs::FileExt;
+                let n = FileExt::read_at(file, &mut buf[..want], offset)?;
+                if n < want {
+                    // A short read before the recorded EOF can signal a resize.
+                    self.cache_disabled.store(true, Relaxed);
+                }
+                return Ok(n);
+            }
+            FileAccess::Cursor(file) => file
+                .lock()
+                .map_err(|_| io::Error::other("FileSource lock poisoned"))?,
+        };
         if !self.sector_bounce {
             f.seek(SeekFrom::Start(offset))?;
-            return f.read(&mut buf[..want]);
+            let n = f.read(&mut buf[..want])?;
+            if self.regular_file && n < want {
+                self.cache_disabled.store(true, Relaxed);
+            }
+            return Ok(n);
         }
         // Raw device: widen the request to sector boundaries, read the
         // aligned window, then slice out the requested range.
@@ -413,6 +452,9 @@ impl<T: ByteSource + ?Sized> ByteSource for Arc<T> {
     fn cacheable_regular_file(&self) -> bool {
         (**self).cacheable_regular_file()
     }
+    fn validate_regular_file_cache(&self) -> bool {
+        (**self).validate_regular_file_cache()
+    }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(offset, buf)
     }
@@ -436,6 +478,9 @@ impl<T: ByteSource + ?Sized> ByteSource for Box<T> {
     }
     fn cacheable_regular_file(&self) -> bool {
         (**self).cacheable_regular_file()
+    }
+    fn validate_regular_file_cache(&self) -> bool {
+        (**self).validate_regular_file_cache()
     }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         (**self).read_at(offset, buf)

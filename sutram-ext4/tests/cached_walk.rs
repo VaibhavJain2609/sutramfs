@@ -14,7 +14,27 @@ use sutram_io::{ByteSource, CachedSource, FileSource};
 
 struct CountingSource {
     file: FileSource,
-    reads: Arc<AtomicUsize>,
+    counts: Arc<Counters>,
+}
+
+struct Counters {
+    reads: AtomicUsize,
+    metadata: AtomicUsize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IoCounts {
+    reads: usize,
+    metadata: usize,
+}
+
+impl Counters {
+    fn snapshot(&self) -> IoCounts {
+        IoCounts {
+            reads: self.reads.load(Ordering::Relaxed),
+            metadata: self.metadata.load(Ordering::Relaxed),
+        }
+    }
 }
 
 impl ByteSource for CountingSource {
@@ -26,22 +46,31 @@ impl ByteSource for CountingSource {
         self.file.cacheable_regular_file()
     }
 
+    fn validate_regular_file_cache(&self) -> bool {
+        // Each validation of this immutable, regular input calls metadata once.
+        self.counts.metadata.fetch_add(1, Ordering::Relaxed);
+        self.file.validate_regular_file_cache()
+    }
+
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         // Each nonempty, in-range FileSource read on a regular Unix file
         // issues one pread. The file's metadata checks are not reads.
         if !buf.is_empty() && offset < self.file.len() {
-            self.reads.fetch_add(1, Ordering::Relaxed);
+            self.counts.reads.fetch_add(1, Ordering::Relaxed);
         }
         self.file.read_at(offset, buf)
     }
 }
 
-/// Returns the entries and underlying read counts for mount and walk separately.
-fn walk_image(path: &Path, cached: bool) -> (Vec<FsEntry>, usize, usize) {
-    let reads = Arc::new(AtomicUsize::new(0));
+/// Returns the entries and I/O counts after mount and after the walk.
+fn walk_image(path: &Path, cached: bool) -> (Vec<FsEntry>, IoCounts, IoCounts) {
+    let counts = Arc::new(Counters {
+        reads: AtomicUsize::new(0),
+        metadata: AtomicUsize::new(1), // FileSource::open checks metadata once.
+    });
     let inner = CountingSource {
         file: FileSource::open(path).expect("open ext4 image read-only"),
-        reads: Arc::clone(&reads),
+        counts: Arc::clone(&counts),
     };
     let source: Arc<dyn ByteSource> = if cached {
         Arc::new(CachedSource::new(inner))
@@ -52,16 +81,12 @@ fn walk_image(path: &Path, cached: bool) -> (Vec<FsEntry>, usize, usize) {
     let fs = Ext4Parser
         .mount(source)
         .expect("mount synthetic ext4 image");
-    let mount_reads = reads.load(Ordering::Relaxed);
+    let mount = counts.snapshot();
     let entries = fs
         .walk()
         .collect::<Result<Vec<_>, _>>()
-        .expect("synthetic ext4 walk must complete without errors");
-    (
-        entries,
-        mount_reads,
-        reads.load(Ordering::Relaxed) - mount_reads,
-    )
+        .expect("ext4 walk must complete without errors");
+    (entries, mount, counts.snapshot())
 }
 
 fn timestamp_fields(ts: &FsTimestamp) -> (Option<i64>, u64, &'static str, Duration) {
@@ -108,26 +133,34 @@ fn assert_same_entry(cached: &FsEntry, uncached: &FsEntry) {
 }
 
 fn assert_walk_equivalence_and_read_reduction(path: &Path) -> Vec<FsEntry> {
-    let (uncached, uncached_mount, uncached_walk) = walk_image(path, false);
-    let (cached, cached_mount, cached_walk) = walk_image(path, true);
-    let uncached_total = uncached_mount + uncached_walk;
-    let cached_total = cached_mount + cached_walk;
+    let (uncached, uncached_mount, uncached_total) = walk_image(path, false);
+    let (cached, cached_mount, cached_total) = walk_image(path, true);
+    let uncached_walk = uncached_total.reads - uncached_mount.reads;
+    let cached_walk = cached_total.reads - cached_mount.reads;
+    println!("ext4 open + mount: uncached {uncached_mount:?}, cached {cached_mount:?}");
     println!(
-        "ext4 underlying reads: uncached {uncached_total} (mount {uncached_mount}, walk \
-         {uncached_walk}); cached {cached_total} (mount {cached_mount}, walk {cached_walk})"
+        "ext4 walk: reads {uncached_walk} -> {cached_walk}; metadata {} -> {}",
+        uncached_total.metadata - uncached_mount.metadata,
+        cached_total.metadata - cached_mount.metadata,
     );
+    println!("ext4 total: uncached {uncached_total:?}, cached {cached_total:?}");
 
     assert_eq!(cached.len(), uncached.len());
     for (a, b) in cached.iter().zip(&uncached) {
         assert_same_entry(a, b);
     }
     assert!(
-        cached_total > 0 && cached_total <= uncached_total / 10,
-        "expected at least 10x fewer mount + walk reads: uncached {uncached_total}, cached {cached_total}"
+        cached_total.reads > 0 && cached_total.reads <= uncached_total.reads / 10,
+        "expected at least 10x fewer mount + walk reads: uncached {uncached_total:?}, cached {cached_total:?}"
     );
     assert!(
         uncached_walk > 0 && cached_walk <= uncached_walk / 10,
         "expected at least 10x fewer walk reads: uncached {uncached_walk}, cached {cached_walk}"
+    );
+    assert_eq!(uncached_total.metadata, 1);
+    assert!(
+        cached_total.metadata > 1 && cached_total.metadata <= cached_total.reads + 1,
+        "at most one metadata check per fill, plus open: {cached_total:?}"
     );
     uncached
 }
