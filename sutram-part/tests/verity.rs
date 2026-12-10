@@ -210,6 +210,33 @@ fn skips_unauthenticated_intermediate_subtree() {
 }
 
 #[test]
+fn large_scan_keeps_first_and_count_across_subtrees() {
+    const BLOCKS: usize = 1025;
+    let (mut source, descriptor) = synthetic(BLOCKS);
+    // Failing the second child of the root leaves 256 data blocks unchecked.
+    let subtree = BLOCKS * DATA + 2 * HASH;
+    source[subtree] ^= 1;
+    for i in [2, 256, 1024] {
+        source[i * DATA + 17] ^= 1;
+    }
+    let report = verify_verity(&source.as_slice(), &descriptor).unwrap();
+    assert_eq!(report.status, VerityStatus::Mismatch);
+    assert_eq!(report.first_tree_mismatch_offset, Some(subtree as u64));
+    assert_eq!(report.first_data_mismatch, Some(2));
+    assert_eq!(report.data_mismatch_count, 2);
+    assert_eq!(report.data_blocks_checked, BLOCKS as u64 - 256);
+
+    source[BLOCKS * DATA] ^= 1;
+    let report = verify_verity(&source.as_slice(), &descriptor).unwrap();
+    assert_eq!(
+        report.first_tree_mismatch_offset,
+        Some((BLOCKS * DATA) as u64)
+    );
+    assert_eq!(report.data_mismatch_count, 0);
+    assert_eq!(report.data_blocks_checked, 0);
+}
+
+#[test]
 fn single_block_uses_avbtool_direct_salted_root() {
     let (mut source, mut descriptor) = synthetic(1);
     let VbmetaDescriptor::Hashtree { root_digest, .. } = &mut descriptor else {

@@ -42,7 +42,8 @@ all of that into named, mountable partition sources.
   `HASHTREE_DISABLED`/`VERIFICATION_DISABLED` flags → `dm_verity` state),
   descriptor walk (property, hashtree, hash, kernel cmdline, chain
   partition), and the 64-byte `AVBf` footer that embeds vbmeta inside boot
-  partitions.
+  partitions. The read-only SHA-256 dm-verity checker reports consistency
+  with a supplied hashtree descriptor; it does not authenticate vbmeta.
 - **Encryption flags** — `crypt_ftr` (`0xD0B5B1C4` at `end-0x4000`) on
   userdata, and the `metadata` partition as the FBE metadata-encryption
   keyblob store. Flagged in `AndroidLayout.crypto` + `warnings`;
@@ -77,6 +78,90 @@ Lower-level entry points: `open_sparse`, `read_geometry`,
 `read_metadata`, `logical_partitions` (super only), `parse_vbmeta`,
 `find_vbmeta`, `find_crypt_footer`.
 
+### Check partition consistency with AVB dm-verity
+
+**A `Match` does not authenticate vbmeta, the descriptor, or the partition.**
+A party who can change both the image and its descriptor can make them
+agree. Establish trust in the descriptor separately before making an
+authenticity claim. The caller explicitly supplies the matching partition
+view; its bytes must be stable and addressed from the partition start. Decode
+Android sparse images with `open_sparse` first.
+
+```rust,no_run
+use sutram_io::FileSource;
+use sutram_part::{parse_vbmeta, verify_verity, FsError, VbmetaDescriptor};
+
+let partition = FileSource::open("system.img").map_err(FsError::Io)?;
+let vbmeta = FileSource::open("vbmeta.img").map_err(FsError::Io)?;
+let info = parse_vbmeta(&vbmeta)?;
+if let Some(descriptor) = info.descriptors.iter().find(|d| {
+    matches!(d, VbmetaDescriptor::Hashtree { partition_name, .. } if partition_name == "system")
+}) {
+    let findings = verify_verity(&partition, descriptor)?;
+    println!("{findings:?}");
+}
+# Ok::<(), FsError>(())
+```
+
+The check verifies dm-verity v1 SHA-256 blocks starting at the supplied root
+using the descriptor's raw salt. It only counts a data block mismatch if the
+expected digest was authenticated back to that root. `first_data_mismatch`
+is a zero-based index. A failed tree block is reported separately by its
+partition-relative byte offset; its descendants are skipped. Compare
+`data_blocks_checked` with `data_blocks_total` to determine whether the
+mismatch count covers the whole protected range. A `Truncated`, `Io`,
+`Corrupt`, or `Unsupported` error is not a mismatch verdict. FEC presence is
+reported from the descriptor without reading or correcting parity data.
+
+The verifier reads up to 1 MiB of data per chunk and keeps one hash block per
+level per worker. Large scans use up to four workers on disjoint subtrees with
+one authenticated root, using RustCrypto `sha2` for portable SHA-256 with
+hardware dispatch where supported by its default backend and no C or external
+assembly build dependencies. Results are merged in partition traversal order.
+
+### Reproduce the avbtool vector and performance check
+
+The independent vector in `tests/verity.rs` is a compact reconstruction of
+AOSP `avbtool.py` from `android-15.0.0_r1` (commit
+`25a14f7e3e6493a7f1a42aa9f78209d4dbe848e9`): 128 zero data blocks, one data
+block of `bytes(range(256)) * 16`, the three 4 KiB tree blocks, and the exact
+512-byte vbmeta blob. To regenerate it in an empty scratch directory:
+
+```sh
+python3 -I -c 'with open("system.img", "xb") as f: f.seek(128 * 4096); f.write(bytes(range(256)) * 16)'
+python3 -I /path/to/avbtool.py add_hashtree_footer --image system.img \
+  --partition_size 1048576 --partition_name system --algorithm NONE \
+  --hash_algorithm sha256 --salt 123400fe --do_not_generate_fec \
+  --internal_release_string fss244-vector
+python3 -I /path/to/avbtool.py info_image --image system.img
+```
+
+For a timing and maximum-RSS run, build the read-only example from this crate:
+
+```sh
+cargo build --release --example verify_verity
+```
+
+Then, in an empty scratch directory on a filesystem supporting sparse files,
+generate the data, tree, and separate vbmeta, and time the built executable
+without Cargo or image generation in the measurement:
+
+```sh
+for gib in 1 4; do
+  python3 -I -c 'import sys; open(sys.argv[1], "xb").truncate(int(sys.argv[2]) << 30)' "$gib.img" "$gib"
+  python3 -I /path/to/avbtool.py add_hashtree_footer --image "$gib.img" \
+    --partition_size "$(((gib + 1) * 1024 * 1024 * 1024))" \
+    --partition_name system --algorithm NONE --hash_algorithm sha256 \
+    --salt 123400fe --do_not_generate_fec --do_not_append_vbmeta_image \
+    --output_vbmeta_image "$gib.vbmeta"
+  /usr/bin/time -l /path/to/target/release/examples/verify_verity "$gib.img" "$gib.vbmeta"
+done
+```
+
+On Linux, use `/usr/bin/time -v` instead of `-l`. The example prints
+throughput over protected bytes in decimal MB/s. This measures verification on
+synthetic, mostly sparse input, not the transfer speed of a physical device.
+
 ## Recovery semantics
 
 This layer doesn't undelete files, but it preserves the truth:
@@ -97,8 +182,10 @@ This layer doesn't undelete files, but it preserves the truth:
 
 - Sparse `image_checksum` (CRC32) is reported, not verified — the CRC
   chunks are skipped by `SparseFile`.
-- vbmeta signatures/hashes are parsed for metadata only; cryptographic
-  verification is out of scope.
+- The dm-verity checker does not validate vbmeta signatures, public keys,
+  rollback indexes, boot flags, or whole-image hash descriptors. It does not
+  support other dm-verity versions, non-SHA-256 hashtrees, omitted multi-block
+  trees, or root digests stored persistently on the device.
 - LP extents on non-zero block-device indices (multi-LUN devices) cannot
   be resolved from a single super image — flagged, mapped as holes.
 - FBE/FDE content is flagged, never decrypted; the `metadata` partition's

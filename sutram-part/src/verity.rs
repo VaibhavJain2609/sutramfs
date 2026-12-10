@@ -1,5 +1,7 @@
 //! Read-only AVB dm-verity v1 consistency checks against a supplied SHA-256 root.
 
+use std::{io, thread};
+
 use sha2::{Digest, Sha256};
 use sutram_io::ByteSource;
 
@@ -9,6 +11,8 @@ const DIGEST_SIZE: usize = 32;
 const MIN_BLOCK_SIZE: u32 = 512;
 const MAX_BLOCK_SIZE: u32 = 65536;
 const MAX_READ_BYTES: usize = 1 << 20;
+const MAX_WORKERS: usize = 4;
+const MIN_BYTES_PER_WORKER: u64 = 2 << 20;
 
 /// Whether the protected data and hash tree agree with the supplied root digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,11 +207,20 @@ pub fn verify_verity(src: &dyn ByteSource, descriptor: &VbmetaDescriptor) -> Res
             fec_present,
         },
     };
-    if levels.is_empty() {
+    if let Some((root, children)) = levels.split_first_mut() {
+        if let Some((_, digests)) = verifier.read_tree(root, 0, root_digest)? {
+            let workers = worker_count(*image_size).min(digests.len() / DIGEST_SIZE);
+            if children.is_empty() {
+                verifier.check_data(0, digests)?;
+            } else if workers > 1 {
+                verifier.check_children_parallel(children, digests, workers)?;
+            } else {
+                verifier.check_children(children, 0, digests)?;
+            }
+        }
+    } else {
         // avbtool commits a single data block directly, with no tree on disk.
         verifier.check_data(0, root_digest)?;
-    } else {
-        verifier.check_tree(&mut levels, 0, root_digest)?;
     }
     Ok(verifier.report)
 }
@@ -220,12 +233,21 @@ fn checked_end(offset: u64, size: u64) -> Result<u64> {
 
 fn check_range(source_len: u64, offset: u64, size: u64) -> Result<()> {
     let available = source_len.saturating_sub(offset);
-    if size > available {
+    if offset > source_len || size > available {
         return Err(FsError::truncated(offset, size, available));
     }
     Ok(())
 }
 
+fn worker_count(image_size: u64) -> usize {
+    let useful = (image_size / MIN_BYTES_PER_WORKER).clamp(1, MAX_WORKERS as u64) as usize;
+    if useful == 1 {
+        return 1;
+    }
+    useful.min(thread::available_parallelism().map_or(1, usize::from))
+}
+
+#[derive(Clone)]
 struct Level {
     offset: u64,
     /// Number of actual digest slots in this level (excludes padding).
@@ -233,6 +255,7 @@ struct Level {
     block: Vec<u8>,
 }
 
+#[derive(Clone)]
 struct Verifier<'a> {
     src: &'a dyn ByteSource,
     salted: Sha256,
@@ -248,10 +271,12 @@ fn hash(salted: &Sha256, block: &[u8]) -> [u8; DIGEST_SIZE] {
 }
 
 impl Verifier<'_> {
-    fn check_tree(&mut self, levels: &mut [Level], index: u64, expected: &[u8]) -> Result<()> {
-        let Some((level, children)) = levels.split_first_mut() else {
-            return Err(FsError::corrupt(0, "missing dm-verity tree level"));
-        };
+    fn read_tree<'level>(
+        &mut self,
+        level: &'level mut Level,
+        index: u64,
+        expected: &[u8],
+    ) -> Result<Option<(u64, &'level [u8])>> {
         // Only called with block indexes and spans from the checked geometry.
         let block_size = level.block.len();
         let offset = level.offset + index * block_size as u64;
@@ -261,20 +286,85 @@ impl Verifier<'_> {
         if hash(&self.salted, &level.block) != expected {
             self.report.status = VerityStatus::Mismatch;
             self.report.first_tree_mismatch_offset.get_or_insert(offset);
-            return Ok(());
+            return Ok(None);
         }
         let slots = block_size / DIGEST_SIZE;
         let first = index * slots as u64;
         let len = (level.digest_count - first).min(slots as u64) as usize;
-        let digests = &level.block[..len * DIGEST_SIZE];
-        if children.is_empty() {
-            self.check_data(first, digests)?;
-        } else {
-            for (i, expected) in digests.chunks_exact(DIGEST_SIZE).enumerate() {
-                self.check_tree(children, first + i as u64, expected)?;
+        Ok(Some((first, &level.block[..len * DIGEST_SIZE])))
+    }
+
+    fn check_children(&mut self, levels: &mut [Level], first: u64, digests: &[u8]) -> Result<()> {
+        let Some((level, children)) = levels.split_first_mut() else {
+            return self.check_data(first, digests);
+        };
+        for (i, expected) in digests.chunks_exact(DIGEST_SIZE).enumerate() {
+            if let Some((next, digests)) = self.read_tree(level, first + i as u64, expected)? {
+                self.check_children(children, next, digests)?;
             }
         }
         Ok(())
+    }
+
+    fn check_children_parallel(
+        &mut self,
+        levels: &[Level],
+        digests: &[u8],
+        workers: usize,
+    ) -> Result<()> {
+        let slots_per_worker = (digests.len() / DIGEST_SIZE).div_ceil(workers);
+        thread::scope(|scope| {
+            let mut pending = Vec::with_capacity(workers);
+            // The root was read and authenticated once. Each worker owns a
+            // disjoint, contiguous range of its child subtrees and scratch.
+            for (i, digests) in digests.chunks(slots_per_worker * DIGEST_SIZE).enumerate() {
+                let mut worker = self.clone();
+                let mut levels = levels.to_vec();
+                let first = (i * slots_per_worker) as u64;
+                let handle =
+                    thread::Builder::new().spawn_scoped(scope, move || -> Result<VerityReport> {
+                        worker.check_children(&mut levels, first, digests)?;
+                        Ok(worker.report)
+                    });
+                let failed = handle.is_err();
+                pending.push(handle);
+                if failed {
+                    break;
+                }
+            }
+            // Join in subtree order, so first findings are identical to a
+            // serial depth-first scan even when a later worker finishes first.
+            // Join all launched workers even after an I/O or spawn failure.
+            let mut first_error = None;
+            for handle in pending {
+                let finished = handle.map_err(FsError::Io).and_then(|handle| {
+                    handle
+                        .join()
+                        .map_err(|_| FsError::Io(io::Error::other("dm-verity worker panicked")))?
+                });
+                let other = match finished {
+                    Ok(report) => report,
+                    Err(err) => {
+                        first_error.get_or_insert(err);
+                        continue;
+                    }
+                };
+                if other.status == VerityStatus::Mismatch {
+                    self.report.status = VerityStatus::Mismatch;
+                }
+                self.report.first_tree_mismatch_offset = self
+                    .report
+                    .first_tree_mismatch_offset
+                    .or(other.first_tree_mismatch_offset);
+                self.report.first_data_mismatch = self
+                    .report
+                    .first_data_mismatch
+                    .or(other.first_data_mismatch);
+                self.report.data_mismatch_count += other.data_mismatch_count;
+                self.report.data_blocks_checked += other.data_blocks_checked;
+            }
+            first_error.map_or(Ok(()), Err)
+        })
     }
 
     fn check_data(&mut self, mut index: u64, expected: &[u8]) -> Result<()> {
