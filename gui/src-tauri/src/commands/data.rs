@@ -367,11 +367,12 @@ pub struct SaveEntryArgs {
 /// Validate a save request and choose the file name offered in the dialog.
 fn save_entry_name(args: &SaveEntryArgs) -> Result<String, String> {
     check_handle(&args.handle)?;
-    check_fs_path(&args.path)?;
+    check_read_reference(&args.path)?;
+    let path = record_path(&args.path).unwrap_or(&args.path);
     Ok(safe_file_name(
         args.suggested_name
             .as_deref()
-            .unwrap_or_else(|| args.path.rsplit('/').next().unwrap_or("file")),
+            .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("file")),
     ))
 }
 
