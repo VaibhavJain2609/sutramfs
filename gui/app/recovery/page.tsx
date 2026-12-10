@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, isTauri, type ExportProgress, type RebuildRow } from "@/lib/api";
+import { api, entrySelector, isTauri, missingIdentity, type ExportProgress, type RebuildRow } from "@/lib/api";
 import { useMounts } from "@/lib/mounts";
 import { useToast } from "@/lib/toast";
 import { useWalk, useWorkspace } from "@/lib/workspace";
@@ -11,7 +11,6 @@ import { csvCell, escapeLine, saveBlob } from "@/lib/download";
 import { basename, dirname, errMsg, fmtBytes, fmtCount } from "@/lib/format";
 import { entryState, isGone, recoverPct, recoveryBucket, recoveryLocation } from "@/lib/findings";
 import { pruneSelection, rowKey, selectedVisible } from "@/lib/selection";
-import { describeSkip, planPathExports, WALK_INCOMPLETE, walkProvesPaths, type SkippedExport } from "@/lib/export-paths";
 import type { FsEntry } from "@/lib/types";
 import {
   Button, Card, Check, Empty, Err, Field, inputCls, LinkButton, PageHeader, ProgressBar,
@@ -28,7 +27,7 @@ const normalizeSearch = (value: string) => value.trim().toLowerCase();
 function DeletedFiles() {
   const { mounts } = useMounts();
   const toast = useToast();
-  const { volume, setVolume, ensureWalk, startWalk, addLog, addExport, caseId } = useWorkspace();
+  const { volume, setVolume, ensureWalk, addLog, addExport, caseId } = useWorkspace();
   const walk = useWalk(volume);
   const mount = mounts.find((m) => m.id === volume);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -39,12 +38,10 @@ function DeletedFiles() {
   const [shown, setShown] = useState(PAGE);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [lastSkipped, setLastSkipped] = useState<SkippedExport[]>([]);
 
   useEffect(() => {
     if (volume) ensureWalk(volume);
     setSel(new Set());
-    setLastSkipped([]);
   }, [volume, ensureWalk]);
 
   const gone = useMemo(
@@ -75,14 +72,7 @@ function DeletedFiles() {
   // that passes the filter, and the button states that exact count.
   const recoverable = useMemo(() => visible.filter((e) => recoveryBucket(e) !== "Lost"), [visible]);
   const filteredRecoverable = useMemo(() => rows.filter((e) => recoveryBucket(e) !== "Lost"), [rows]);
-  const selected = useMemo(() => selectedVisible(filteredRecoverable, sel), [filteredRecoverable, sel]);
-  // Rows whose path also names another row cannot be read by path (FSS-665).
-  const walkComplete = walkProvesPaths(walk);
-  const plan = useMemo(
-    () => planPathExports(selected, materializeWalk(walk.entries), walkComplete),
-    [selected, walk.entries, walkComplete],
-  );
-  const chosen = plan.exportable;
+  const chosen = useMemo(() => selectedVisible(filteredRecoverable, sel), [filteredRecoverable, sel]);
 
   // Re-validate the selection when the filter changes, against every row it
   // keeps. Streaming rows re-sort the page and must not uncheck anything.
@@ -94,23 +84,29 @@ function DeletedFiles() {
 
   const recover = async () => {
     if (!chosen.length) return;
-    const { skipped } = plan;
     // Record the export in the case it started in, even if it finishes later (BUG-022).
     const startCase = caseId;
+    // Each row is read through its pinned record selector, so a live file or
+    // a deleted twin at the same path cannot stand in for it (FSS-665). A row
+    // without exact identity is refused by name rather than read by path.
+    const sendable = chosen.filter((e) => entrySelector(e));
+    const refused = chosen.filter((e) => !entrySelector(e)).map((e) => ({ row: describeRow(e), error: missingIdentity(e) }));
     setErr(null);
-    setLastSkipped([]);
-    setProgress({ done: 0, total: chosen.length, current: "" });
+    setProgress({ done: 0, total: sendable.length, current: "" });
     try {
-      const res = await api.recoverEntries(volume, chosen, { manifest, onProgress: setProgress });
+      const res = sendable.length
+        ? await api.recoverEntries(volume, sendable, { manifest, onProgress: setProgress })
+        : { dir: null, files: [], manifest: null };
       if (!res) return;
-      const failed = res.files.filter((f) => f.error);
       const protocolErrors = res.protocol_errors ?? [];
-      const errors = [...failed.map((f) => `${f.source}: ${f.error}`), ...protocolErrors.map(escapeLine)];
       const exported: FsEntry[] = [];
       for (const [i, f] of res.files.entries()) {
-        if (f.error) continue;
         // Result rows preserve request order, even for identical source paths.
-        const e = chosen[i]?.path === f.source ? chosen[i] : undefined;
+        const e = sendable[i]?.path === f.source ? sendable[i] : undefined;
+        if (f.error) {
+          refused.push({ row: e ? describeRow(e) : f.source, error: f.error });
+          continue;
+        }
         if (e) exported.push(e);
         addExport({
           t: Date.now(), mount: volume, path: f.source, name: basename(f.source), bytes: f.bytes || e?.size || 0,
@@ -130,16 +126,15 @@ function DeletedFiles() {
           .join("\n");
         saveBlob("original-timestamps.csv", head + body, "text/csv");
       }
-      const ok = res.files.length - failed.length;
+      const ok = exported.length;
+      const total = chosen.length;
       const protocolNote = protocolErrors.length ? " (batch protocol error)" : "";
-      addLog(`Recovered ${ok} file${ok === 1 ? "" : "s"}${manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}${skipped.length ? `; skipped ${skipped.length}` : ""}${protocolNote}`, startCase);
-      for (const s of skipped) addLog(`Skipped ${describeSkip(s)}`, startCase);
-      setLastSkipped(skipped);
+      const failures = refused.map(({ row, error }) => `${escapeLine(row)}: ${escapeLine(error)}`);
+      addLog(`Recovered ${ok} file${ok === 1 ? "" : "s"}${manifest && res.manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}${refused.length ? `; ${refused.length} not recovered` : ""}${protocolNote}`, startCase);
+      for (const line of failures) addLog(`Not recovered: ${line}`, startCase);
+      const errors = [...failures, ...protocolErrors.map(escapeLine)];
       if (errors.length) setErr(errors.join("\n"));
-      toast.push(
-        `Recovered ${ok} of ${res.files.length} files${skipped.length ? ` · ${skipped.length} skipped` : ""}${protocolNote}`,
-        errors.length || skipped.length ? "error" : "success",
-      );
+      toast.push(`Recovered ${ok} of ${total} files${protocolNote}`, errors.length ? "error" : "success");
       setSel(new Set());
     } catch (e) {
       setErr(errMsg(e));
@@ -293,35 +288,15 @@ function DeletedFiles() {
                 : "Select files to recover"}
           </Button>
         </div>
-        <SkippedRows label="Selected rows that will be skipped" rows={plan.skipped}>
-          {plan.skipped.some((s) => s.reason === WALK_INCOMPLETE) && (
-            <Button size="sm" className="mt-2" disabled={walk.running} onClick={() => void startWalk(volume)}>
-              Finish the walk
-            </Button>
-          )}
-        </SkippedRows>
-        <SkippedRows label="Rows skipped from the last export" rows={lastSkipped} />
       </section>
       <Err msg={err} />
     </>
   );
 }
 
-function SkippedRows({ label, rows, children }: { label: string; rows: SkippedExport[]; children?: React.ReactNode }) {
-  if (!rows.length) return null;
-  return (
-    <div className="border-t border-[var(--color-line)] px-4 py-3 text-[12.5px]">
-      <div className="mb-1 font-semibold text-[var(--color-ink-2)]">
-        {label} ({fmtCount(rows.length)}): exports read by path, and these paths do not name only the selected row.
-      </div>
-      <ul aria-label={label} className="m-0 list-disc pl-5 text-[var(--color-muted)]">
-        {rows.map((s) => (
-          <li key={rowKey(s.entry)} className="mono break-all">{describeSkip(s)}</li>
-        ))}
-      </ul>
-      {children}
-    </div>
-  );
+/** A row named for the examiner: its path and walk record number. */
+function describeRow(e: FsEntry): string {
+  return `${e.path} (record #${e.entry_id})`;
 }
 
 function RebuildTree() {

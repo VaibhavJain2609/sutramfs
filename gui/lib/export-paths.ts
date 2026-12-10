@@ -1,10 +1,11 @@
-// Exports read file bytes by path. A path names exactly one of the walked
-// rows only when no other row shares it: path lookup prefers the live file,
-// and several deleted rows with one path cannot be told apart. Exporting such
-// a deleted row by path would save another file's bytes under its name, so
-// these rows are skipped and the reason is stated (FSS-665). Uniqueness can
-// only be proven against a complete walk: until the walk finished without
-// errors, a deleted row's live twin may simply not have been read yet.
+// Fallback for rows without exact identity (older saved rows; see
+// api.entrySelector). Such a row can only be read by path, and a path names
+// exactly one walked row only when no other row shares it: path lookup
+// prefers the live file, and several deleted rows with one path cannot be
+// told apart. Exporting such a deleted row by path would save another file's
+// bytes under its name, so it is refused and the reason is stated (FSS-665).
+// Uniqueness can only be proven against a complete walk: until the walk
+// finished without errors, a deleted row's live twin may not be read yet.
 
 import { isGone } from "./findings";
 import type { FsEntry } from "./types";
@@ -75,9 +76,4 @@ export function planPathExports(chosen: FsEntry[], walked: Iterable<FsEntry>, wa
     else plan.exportable.push(e);
   }
   return plan;
-}
-
-/** One line naming the skipped row and why, for the UI and the session log. */
-export function describeSkip(s: SkippedExport): string {
-  return `${s.entry.path} (record #${s.entry.entry_id}): ${s.reason}`;
 }
