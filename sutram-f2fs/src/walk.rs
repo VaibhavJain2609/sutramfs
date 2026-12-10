@@ -18,6 +18,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use sutram_fs::fscrypt::{add_encrypted_name, AndroidPath};
 use sutram_fs::util;
 use sutram_fs::{EntryKind, FsEntry, FsEntryStatus, FsError, RecoveryState, Result};
 
@@ -39,7 +40,7 @@ pub(crate) struct Walk<'m> {
     fs: &'m F2fsFs,
     queue: VecDeque<Result<FsEntry>>,
     /// (path, nid) of directories awaiting traversal.
-    pending_dirs: VecDeque<(String, u32)>,
+    pending_dirs: VecDeque<(String, u32, AndroidPath)>,
     /// nids already queued/emitted live (cycle guard).
     visited: HashSet<u32>,
     /// nids already emitted as deleted (dedup across phases).
@@ -67,7 +68,7 @@ impl<'m> Walk<'m> {
         Walk {
             fs,
             queue: VecDeque::new(),
-            pending_dirs: VecDeque::from([(String::from("/"), fs.sb.root_ino)]),
+            pending_dirs: VecDeque::from([(String::from("/"), fs.sb.root_ino, AndroidPath::Root)]),
             visited: HashSet::new(),
             emitted_deleted: HashSet::new(),
             emitted_prior: HashSet::new(),
@@ -131,7 +132,6 @@ impl<'m> Walk<'m> {
             FsEntryStatus::Live,
             None,
             Default::default(),
-            false,
         )
     }
 
@@ -142,6 +142,7 @@ impl<'m> Walk<'m> {
         &mut self,
         dir_path: &str,
         dir_inode: &Inode,
+        android: AndroidPath,
         de: &Dentry,
         dentry_blk: u64,
     ) -> Option<Result<FsEntry>> {
@@ -157,12 +158,23 @@ impl<'m> Walk<'m> {
             return Some(self.residue_entry(de, name, path, disk_offset));
         }
 
+        // The parent, not the target inode, determines name encryption.
+        let encrypted_parent = dir_inode.is_encrypted();
+        let mut meta = std::collections::HashMap::new();
+        meta.insert("file_type".into(), de.file_type.to_string());
+        if encrypted_parent {
+            add_encrypted_name(&mut meta, &de.name);
+            meta.insert("encrypted_name".into(), "true".into());
+        }
         // Live dentry → resolve nid through the current NAT.
         match self.fs.read_node(de.ino) {
             Ok((_blk, footer, NodeView::Inode(inode))) => {
-                let encrypted_parent = dir_inode.is_encrypted();
-                let mut meta = std::collections::HashMap::new();
-                meta.insert("file_type".into(), de.file_type.to_string());
+                let android = android.child(
+                    &de.name,
+                    !encrypted_parent,
+                    inode.mode & 0o170000 == 0o040000,
+                );
+                android.add_meta(&mut meta);
                 let entry = self.fs.entry_from_inode(
                     path.clone(),
                     name,
@@ -173,10 +185,9 @@ impl<'m> Walk<'m> {
                     FsEntryStatus::Live,
                     None,
                     meta,
-                    encrypted_parent,
                 );
                 if entry.kind == EntryKind::Directory && self.visited.insert(de.ino) {
-                    self.pending_dirs.push_back((path, de.ino));
+                    self.pending_dirs.push_back((path, de.ino, android));
                 }
                 Some(Ok(entry))
             }
@@ -191,12 +202,10 @@ impl<'m> Walk<'m> {
                 // NAT lookup miss on a live dentry → deleted or corrupt.
                 match e {
                     FsError::NotFound { .. } => {
-                        let mut meta = std::collections::HashMap::new();
                         meta.insert(
                             "note".into(),
                             "live dentry but nid has no current NAT entry".into(),
                         );
-                        meta.insert("file_type".into(), de.file_type.to_string());
                         Some(Ok(FsEntry {
                             path,
                             name,
@@ -320,7 +329,7 @@ impl<'m> Walk<'m> {
 
     /// Scan one directory inode: emit its entries, queue its subdirs.
     /// Reads at most one dentry block at a time (bounded memory).
-    fn scan_dir(&mut self, path: &str, nid: u32) -> Option<Result<FsEntry>> {
+    fn scan_dir(&mut self, path: &str, nid: u32, android: AndroidPath) -> Option<Result<FsEntry>> {
         let (blk, _footer, view) = match self.fs.read_node(nid) {
             Ok(v) => v,
             Err(e) => return self.fail(e),
@@ -349,7 +358,9 @@ impl<'m> Walk<'m> {
             for b in self.fs.dir_data_blocks(nid, &inode) {
                 match self.fs.read_block(b) {
                     Ok(bytes) => {
-                        if let r @ Some(_) = self.scan_dentry_region(path, &inode, b, 0, &bytes) {
+                        if let r @ Some(_) =
+                            self.scan_dentry_region(path, &inode, android, b, 0, &bytes)
+                        {
                             return r;
                         }
                     }
@@ -363,7 +374,7 @@ impl<'m> Walk<'m> {
             return None;
         }
         for (blk, base, bytes) in regions {
-            if let r @ Some(_) = self.scan_dentry_region(path, &inode, blk, base, &bytes) {
+            if let r @ Some(_) = self.scan_dentry_region(path, &inode, android, blk, base, &bytes) {
                 return r;
             }
         }
@@ -378,6 +389,7 @@ impl<'m> Walk<'m> {
         &mut self,
         path: &str,
         inode: &Inode,
+        android: AndroidPath,
         blk: u64,
         base: u64,
         bytes: &[u8],
@@ -398,7 +410,7 @@ impl<'m> Walk<'m> {
                     // Fix provenance for regions nested inside a block.
                     let mut de = de;
                     de.rec_off += base;
-                    if let Some(item) = self.dentry_entry(path, inode, &de, blk) {
+                    if let Some(item) = self.dentry_entry(path, inode, android, &de, blk) {
                         if let r @ Some(_) = self.emit(item) {
                             return r;
                         }
@@ -782,8 +794,8 @@ impl Iterator for Walk<'_> {
             }
             match self.phase {
                 Phase::Tree => {
-                    if let Some((path, nid)) = self.pending_dirs.pop_front() {
-                        if let Some(item) = self.scan_dir(&path, nid) {
+                    if let Some((path, nid, android)) = self.pending_dirs.pop_front() {
+                        if let Some(item) = self.scan_dir(&path, nid, android) {
                             return Some(item);
                         }
                         continue;

@@ -156,8 +156,7 @@ fn xattr_entries_encrypt() {
     b[1] = 1; // name_len
     b[2..4].copy_from_slice(&8u16.to_le_bytes()); // value_size
     b[4] = b'c';
-    let entry_sz = (4 + 1 + 3) & !3; // 8
-    b[entry_sz..entry_sz + 8].copy_from_slice(b"ctxbytes");
+    b[5..13].copy_from_slice(b"ctxbytes");
     let x = node::parse_xattr_entries(&b);
     assert_eq!(x.encrypt_ctx.as_deref(), Some(b"ctxbytes".as_ref()));
     assert!(!x.verity);
@@ -458,7 +457,7 @@ fn xattr_parsing_arms() {
     b[1] = 1;
     w16(&mut b, 2, 4);
     b[4] = b'v';
-    b[8..12].copy_from_slice(b"veri");
+    b[5..9].copy_from_slice(b"veri");
     b[12] = 1; // second entry: user index
     b[13] = 3;
     w16(&mut b, 14, 0);
@@ -472,7 +471,8 @@ fn xattr_parsing_arms() {
     b2[1] = 2;
     w16(&mut b2, 2, 0xFFFF);
     let x2 = parse_xattr_entries(&b2);
-    assert_eq!(x2.list.len(), 1);
+    assert!(x2.list.is_empty());
+    assert!(x2.incomplete);
     // parse_xattr_block: short, bad magic, valid.
     assert!(parse_xattr_block(&[0u8; 10]).is_none());
     let mut blk = vec![0u8; 64];
@@ -482,7 +482,8 @@ fn xattr_parsing_arms() {
     blk[25] = 1;
     w16(&mut blk, 26, 4);
     blk[28] = b'c';
-    blk[32..36].copy_from_slice(b"ctx!");
+    w32(&mut blk, 4, 1); // reference count
+    blk[29..33].copy_from_slice(b"ctx!");
     let xb = parse_xattr_block(&blk).unwrap();
     assert_eq!(xb.encrypt_ctx.as_deref(), Some(b"ctx!".as_ref()));
 }

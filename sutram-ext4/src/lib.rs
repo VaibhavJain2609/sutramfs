@@ -28,6 +28,9 @@
 //!   payload — prior-state evidence for inode tables, bitmaps and freed
 //!   blocks. `FsInfo.meta` carries `jbd2_*` counts; transaction replay is
 //!   a documented TODO (see `journal` module).
+//! * **fscrypt metadata** — v1/v2 contexts from inode-body and external
+//!   xattrs; ciphertext names preserved as Base64. The bounded key inventory
+//!   covers allocated inode slots. See [`sutram_fs::fscrypt`] for metadata keys.
 //! * **Provenance** — `disk_offset` = dirent or inode offset;
 //!   `allocated_ranges` = absolute byte extents; slack and xattrs are
 //!   surfaced in `meta`.
@@ -36,8 +39,9 @@
 //!
 //! * **Checksum verification** — `metadata_csum` crc32c is verified on
 //!   the superblock (`FsInfo.meta["sb_csum"]`), every group descriptor
-//!   (`gdt_csum_bad` count) and every inode read (`inode_csum_bad` count,
-//!   per-entry `meta["inode_csum"]="bad"`). Mismatches are tamper/torn-
+//!   (`gdt_csum_bad` count) and inode reads (per-entry `meta["inode_csum"]="bad"`).
+//!   `inode_csum_bad` counts failed reads outside the optional fscrypt census.
+//!   Mismatches are tamper/torn-
 //!   write evidence — reported, never fatal. Journal `csum_v2/v3` block
 //!   checksums are still reported unverified (see README).
 

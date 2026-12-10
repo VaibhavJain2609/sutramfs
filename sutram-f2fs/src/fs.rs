@@ -4,7 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+use sutram_fs::fscrypt::{ContextStatus, KeyCounts, KEY_SCAN_LIMIT};
 
 use sutram_fs::util;
 use sutram_fs::{
@@ -54,6 +56,13 @@ impl FsParser for F2fsParser {
 /// (loop/blast guard for corrupt `i_nid` chains).
 const MAX_NODE_FETCH: usize = 16_384;
 
+#[derive(Clone, Copy)]
+enum XattrLookup {
+    Census,
+    LiveEntry,
+    HistoricalEntry,
+}
+
 /// A mounted F2FS volume.
 pub struct F2fsFs {
     src: Arc<dyn ByteSource>,
@@ -64,6 +73,7 @@ pub struct F2fsFs {
     /// relative segno). `None` where the SIT block was unreadable —
     /// proportional to live metadata, loaded once at mount.
     sit: Vec<Option<SitEntry>>,
+    fscrypt_counts: OnceLock<KeyCounts>,
 }
 
 impl F2fsFs {
@@ -95,6 +105,7 @@ impl F2fsFs {
             ckpt,
             opts,
             sit: Vec::new(),
+            fscrypt_counts: OnceLock::new(),
         };
         fs.load_sit()?;
         Ok(fs)
@@ -262,7 +273,21 @@ impl F2fsFs {
             ));
         }
         let b = self.read_block(blk as u64)?;
-        let (footer, view) = node::parse_node(&b, blk as u64, self.sb.block_size as usize)?;
+        let (footer, mut view) = node::parse_node(&b, blk as u64, self.sb.block_size as usize)?;
+        if let NodeView::Inode(inode) = &mut view {
+            if self.sb.has_feature(feature::FLEXIBLE_INLINE_XATTR) {
+                inode.inline_xattr_size = if inode.extra_isize >= 4 {
+                    u32::from(le::u16(&inode.raw, Inode::I_ADDR_OFF + 2).unwrap_or(0))
+                } else {
+                    0
+                };
+            } else if inode.inline_flags & (inline_flag::INLINE_XATTR | inline_flag::INLINE_DENTRY)
+                != 0
+            {
+                // Older formats reserve 50 words even with only inline dentries.
+                inode.inline_xattr_size = 50;
+            }
+        }
         if let Some(want) = expect_nid {
             if footer.nid != want {
                 return Err(FsError::corrupt(
@@ -476,41 +501,141 @@ impl F2fsFs {
     }
 
     /// Parse all xattrs reachable from an inode (block + inline regions).
-    pub(crate) fn xattrs(&self, inode: &Inode) -> node::Xattrs {
-        let mut merged = node::Xattrs::default();
-        if inode.xattr_nid != 0 {
-            // Try current NAT first, then the stale copy (deleted inodes).
-            let blk = self
-                .node_blk_for(inode.xattr_nid)
-                .ok()
-                .flatten()
-                .or_else(|| {
-                    self.tables()
-                        .stale_nat_entry(inode.xattr_nid)
-                        .ok()
-                        .flatten()
-                        .map(|e| e.block_addr)
-                        .filter(|&b| b != 0)
-                });
-            if let Some(b) = blk {
-                if let Ok(raw) = self.read_block(b as u64) {
-                    if let Some(x) = node::parse_xattr_block(&raw) {
-                        merged.encrypt_ctx = x.encrypt_ctx.or(merged.encrypt_ctx);
-                        merged.verity |= x.verity;
-                        merged.list.extend(x.list);
+    fn inline_xattrs<'a>(&self, inode: &'a Inode) -> std::result::Result<&'a [u8], ContextStatus> {
+        if inode.inline_flags & inline_flag::INLINE_XATTR == 0 {
+            return Ok(&[]);
+        }
+        let (off, len) = inode
+            .inline_xattr_region(self.sb.block_size as usize)
+            .ok_or(ContextStatus::Invalid)?;
+        inode.raw.get(off..off + len).ok_or(ContextStatus::Invalid)
+    }
+
+    fn read_xattr_node(&self, inode: &Inode) -> std::result::Result<Vec<u8>, ContextStatus> {
+        // A stale NAT mapping isn't evidence of the current context.
+        let nat = self
+            .tables()
+            .nat_entry(inode.xattr_nid)
+            .map_err(|_| ContextStatus::Unreadable)?
+            .filter(|e| e.block_addr != 0)
+            .ok_or(ContextStatus::Unreadable)?;
+        let blk = u64::from(nat.block_addr);
+        if nat.ino != inode.nid || blk < self.sb.main_blkaddr || blk >= self.sb.block_count {
+            return Err(ContextStatus::Invalid);
+        }
+        let mut block = self
+            .read_block(blk)
+            .map_err(|_| ContextStatus::Unreadable)?;
+        let footer = NodeFooter::parse(&block).ok_or(ContextStatus::Invalid)?;
+        if footer.ino != inode.nid
+            || footer.nid != inode.xattr_nid
+            || footer.flag & node::XATTR_NODE_FLAG != node::XATTR_NODE_FLAG
+        {
+            return Err(ContextStatus::Invalid);
+        }
+        block.truncate(block.len() - node::FOOTER_LEN);
+        Ok(block)
+    }
+
+    fn xattrs(&self, inode: &Inode, lookup: XattrLookup) -> (ContextStatus, Option<node::Xattrs>) {
+        let raw = match self.inline_xattrs(inode) {
+            Ok(raw) => raw,
+            Err(status) => return (status, None),
+        };
+        let inline = node::parse_xattr_block(raw);
+        // A complete context wholly inside the inode can be reported even
+        // when a later, unrelated entry spills beyond the inline area.
+        let local = inline.as_ref().and_then(|attrs| {
+            attrs.encrypt_ctx.as_deref().map(|bytes| {
+                if attrs.invalid {
+                    ContextStatus::Invalid
+                } else {
+                    ContextStatus::from_xattr(Some(bytes))
+                }
+            })
+        });
+        if inode.xattr_nid == 0 {
+            let status = if raw.iter().all(|&b| b == 0) {
+                ContextStatus::Missing
+            } else {
+                Self::fscrypt_status(inline.as_ref())
+            };
+            return (status, inline);
+        }
+        match (lookup, local) {
+            // No reason to read unrelated xattrs just to inventory keys.
+            (XattrLookup::Census, Some(status)) => return (status, None),
+            // The historical inode's external NID may have been reused.
+            (XattrLookup::HistoricalEntry, local) => {
+                return (local.unwrap_or(ContextStatus::Unreadable), inline)
+            }
+            _ => {}
+        }
+        let joined = match self.read_xattr_node(inode) {
+            Ok(block) if raw.is_empty() => block,
+            Ok(block) => {
+                let mut joined = Vec::with_capacity(raw.len() + block.len());
+                joined.extend_from_slice(raw);
+                joined.extend_from_slice(&block);
+                joined
+            }
+            Err(status) => return (local.unwrap_or(status), inline),
+        };
+        let all = node::parse_xattr_block(&joined);
+        let context = local.unwrap_or_else(|| Self::fscrypt_status(all.as_ref()));
+        // Do not let unusable external storage erase validated local names.
+        let listing = all
+            .filter(|attrs| !attrs.invalid && !attrs.incomplete)
+            .or(inline);
+        (context, listing)
+    }
+
+    fn fscrypt_status(xattrs: Option<&node::Xattrs>) -> ContextStatus {
+        match xattrs {
+            Some(x) if !x.invalid && !x.incomplete => {
+                ContextStatus::from_xattr(x.encrypt_ctx.as_deref())
+            }
+            _ => ContextStatus::Invalid,
+        }
+    }
+
+    fn scan_fscrypt_keys(&self) -> KeyCounts {
+        if !self.sb.has_feature(feature::ENCRYPT) {
+            return KeyCounts::new("encryption_feature_not_set", false);
+        }
+        // This parser uses the checkpoint-selected NAT copies, without any
+        // overrides from the checkpoint's NAT journal. Never advertise this
+        // inventory as exhaustive, even on an image that fits the cap.
+        let mut counts = KeyCounts::new("current_nat_table_without_journal", false);
+        let limit = self.sb.max_nid().min(u64::from(KEY_SCAN_LIMIT) + 1);
+        let tables = self.tables();
+        let slots_per_block = self.sb.block_size / 9;
+        for boff in 0..limit.div_ceil(slots_per_block) {
+            let Ok(entries) = tables.current_nat_block(boff) else {
+                continue;
+            };
+            for (index, nat) in entries.into_iter().enumerate() {
+                let nid = boff * slots_per_block + index as u64;
+                if nid >= limit {
+                    break;
+                }
+                if nid < 3
+                    || nat.ino != nid as u32
+                    || nat.block_addr == 0
+                    || u64::from(nat.block_addr) < self.sb.main_blkaddr
+                {
+                    continue;
+                }
+                if let Ok((_, _, NodeView::Inode(inode))) =
+                    self.read_node_at(nat.block_addr, Some(nid as u32))
+                {
+                    if inode.is_encrypted() {
+                        counts.observe(self.xattrs(&inode, XattrLookup::Census).0);
                     }
                 }
             }
         }
-        if let Some((off, len)) = inode.inline_xattr_region(self.sb.block_size as usize) {
-            if let Some(region) = inode.raw.get(off..off + len) {
-                let x = node::parse_xattr_entries(region);
-                merged.encrypt_ctx = x.encrypt_ctx.or(merged.encrypt_ctx);
-                merged.verity |= x.verity;
-                merged.list.extend(x.list);
-            }
-        }
-        merged
+        counts
     }
 
     /// Read the symlink target (bounded to one block / inline region).
@@ -639,29 +764,44 @@ impl F2fsFs {
     }
 
     /// Merge encryption/xattr awareness into `meta`.
-    pub(crate) fn crypto_meta(&self, inode: &Inode, meta: &mut HashMap<String, String>) {
-        let x = self.xattrs(inode);
-        if inode.is_encrypted() || x.encrypt_ctx.is_some() {
+    fn crypto_meta(
+        &self,
+        inode: &Inode,
+        status: FsEntryStatus,
+        meta: &mut HashMap<String, String>,
+    ) {
+        let lookup = if matches!(status, FsEntryStatus::Live) {
+            XattrLookup::LiveEntry
+        } else {
+            XattrLookup::HistoricalEntry
+        };
+        let (status, xattrs) = self.xattrs(inode, lookup);
+        if inode.is_encrypted() {
             meta.insert("encrypted".into(), "fscrypt".into());
-            if let Some(ctx) = &x.encrypt_ctx {
-                let ver = ctx.first().copied().unwrap_or(0);
+            status.add_meta(meta);
+            if let ContextStatus::Valid(ctx) = status {
+                let version = ctx.version();
+                let len = if version == 1 { 28 } else { 40 };
                 meta.insert(
                     "fscrypt_context".into(),
-                    format!("v{ver} ({} bytes)", ctx.len()),
+                    format!("v{version} ({len} bytes)"),
                 );
-                if ctx.len() >= 4 {
-                    meta.insert(
-                        "fscrypt_modes".into(),
-                        format!("contents={} filenames={}", ctx[1], ctx[2]),
-                    );
-                }
+                meta.insert(
+                    "fscrypt_modes".into(),
+                    format!(
+                        "contents={} filenames={}",
+                        ctx.contents_mode, ctx.filenames_mode
+                    ),
+                );
             }
         }
-        if x.verity {
-            meta.insert("fsverity_xattr".into(), "true".into());
-        }
-        if !x.list.is_empty() {
-            meta.insert("xattrs".into(), x.list.join(","));
+        if let Some(x) = xattrs {
+            if x.verity {
+                meta.insert("fsverity_xattr".into(), "true".into());
+            }
+            if !x.list.is_empty() {
+                meta.insert("xattrs".into(), x.list.join(","));
+            }
         }
     }
 
@@ -678,7 +818,6 @@ impl F2fsFs {
         status: FsEntryStatus,
         surviving_ranges: Option<Vec<(u64, u64)>>,
         extra_meta: HashMap<String, String>,
-        encrypted_parent: bool,
     ) -> FsEntry {
         let kind = match inode.mode & 0o170000 {
             0o040000 => EntryKind::Directory,
@@ -693,11 +832,8 @@ impl F2fsFs {
         };
         let mut meta = self.inode_meta(inode, Some(footer));
         meta.extend(extra_meta);
-        self.crypto_meta(inode, &mut meta);
-        if encrypted_parent {
-            meta.insert("encrypted_name".into(), "true".into());
-        }
-        if kind == EntryKind::Symlink {
+        self.crypto_meta(inode, status, &mut meta);
+        if kind == EntryKind::Symlink && !inode.is_encrypted() {
             if let Some(t) = self.symlink_target(inode) {
                 let t: String = t.chars().filter(|c| !c.is_control()).collect();
                 meta.insert("symlink_target".into(), t);
@@ -851,13 +987,17 @@ impl F2fsFs {
             FsEntryStatus::Deleted { recovery: state },
             Some(ranges),
             meta,
-            false,
         )
     }
 
     /// Per-file magic verdict via a bounded header read.
     pub(crate) fn magic_for(&self, e: &FsEntry) -> Option<sutram_magic::MagicVerdict> {
-        if !self.opts.check_magic || e.kind != EntryKind::File || e.size == 0 {
+        if !self.opts.check_magic
+            || e.kind != EntryKind::File
+            || e.size == 0
+            || e.meta.contains_key("encrypted")
+            || e.meta.contains_key("name_encrypted")
+        {
             return None;
         }
         if e.allocated_ranges.is_empty() {
@@ -1008,6 +1148,9 @@ impl FileSystem for F2fsFs {
         if self.sb.has_feature(feature::ENCRYPT) {
             meta.insert("encryption_feature".into(), "true".into());
         }
+        self.fscrypt_counts
+            .get_or_init(|| self.scan_fscrypt_keys())
+            .add_meta(&mut meta);
         if self.sb.has_feature(feature::CASEFOLD) {
             meta.insert("casefold_feature".into(), "true".into());
         }
@@ -1027,6 +1170,10 @@ impl FileSystem for F2fsFs {
             total_nodes: Some(sb.max_nid()),
             meta,
         }
+    }
+
+    fn fs_type(&self) -> String {
+        "F2FS".into()
     }
 
     fn source(&self) -> Arc<dyn ByteSource> {
