@@ -219,6 +219,40 @@ describe("Recovery bulk export (FSS-665)", () => {
     }
   });
 
+  it("does not drop checked rows while the walk streams and re-sorts", () => {
+    const target = entry("/evidence/target.pdf", { status: "deleted", recovery: "intact", size: 1 });
+    walk = {
+      entries: appendWalk(newWalkSnapshot(), [target]),
+      running: true, done: false, stopped: false, err: null, startedAt: 1, finishedAt: 0,
+    };
+    const view = render(<RecoveryPage />);
+    fireEvent.click(selectFile(target.name));
+    const pending = () => screen.queryByRole("list", { name: "Selected rows that will be skipped" });
+    expect(pending()?.textContent).toContain(target.path);
+
+    // More rows stream in and sort ahead of it (larger), past the 300-row page.
+    const later = Array.from({ length: 300 }, (_, i) =>
+      entry(`/later-${i}.pdf`, { entry_id: 1000 + i, status: "deleted", recovery: "intact", size: 100 }),
+    );
+    walk = { ...walk, entries: appendWalk(walk.entries, later) };
+    view.rerender(<RecoveryPage />);
+    expect(pending()?.textContent).toContain(target.path);
+    walk = { ...walk, running: false, done: true, finishedAt: 2 };
+    view.rerender(<RecoveryPage />);
+
+    // Off the first page, but still selected and counted.
+    expect(screen.queryByRole("checkbox", { name: `Select ${target.name}` })).toBeNull();
+    expect(recoverButton().textContent).toBe("Recover 1 file");
+    fireEvent.click(screen.getByRole("button", { name: "Show more (1 remaining)" }));
+    expect(selectFile(target.name).checked).toBe(true);
+
+    // Changing the filter still re-validates against every filtered row.
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter deleted files" }), { target: { value: "*.txt" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter deleted files" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show more (1 remaining)" }));
+    expect(selectFile(target.name).checked).toBe(false);
+  });
+
   it("selects only recoverable rows displayed in the current page of results", () => {
     const entries = Array.from({ length: 301 }, (_, i) =>
       entry(`/file-${i}.pdf`, { status: "deleted", recovery: "intact", size: 301 - i }),
