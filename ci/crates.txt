@@ -28,6 +28,7 @@ sutram-ext4
 sutram-xfs
 sutram-btrfs
 sutram-f2fs
+sutram-erofs
 sutram-hfs
 sutram-apfs
 sutram-archive
