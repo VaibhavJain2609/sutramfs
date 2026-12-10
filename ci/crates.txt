@@ -37,8 +37,10 @@ sutram-reputation
 sutram-aff4
 sutram-analyze
 sutram-capi
-sutram-cli
 sutram-fsd
 
 # Layer 4
 sutram-report
+
+# Layer 5: CLI's cross-filesystem schema tests use sutram-report
+sutram-cli
