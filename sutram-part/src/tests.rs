@@ -319,7 +319,7 @@ fn property_descriptor(key: &str, value: &[u8]) -> Vec<u8> {
 fn hash_descriptor(name: &str) -> Vec<u8> {
     let fixed = 116usize;
     let name_b = name.as_bytes();
-    let payload = fixed + name_b.len();
+    let payload = fixed + name_b.len() + 4 + 32;
     let padded = payload.next_multiple_of(8);
     let mut d = Vec::with_capacity(16 + padded);
     d.extend_from_slice(&2u64.to_be_bytes()); // tag HASH
@@ -447,17 +447,15 @@ fn crypt_footer_detected() {
 
 #[test]
 fn vbmeta_pubkey_size_field_not_offset() {
-    // public_key_size lives at header+64; +72 is public_key_offset.
-    // A blob with a key at aux-offset 0 (offset field = 0) must still
-    // report has_public_key from the size field.
+    // public_key_offset is at +64 and public_key_size is at +72.
+    // A key at auxiliary offset 0 must still be reported from its size.
     let mut img = vbmeta_image(0, 0, &[]);
-    w64be(&mut img, 64, 2048); // public_key_size
-                               // public_key_offset @72 stays 0.
+    w64be(&mut img, 72, 2048); // public_key_size
     let info = vbmeta::parse(&img.as_slice()).unwrap();
     assert!(info.has_public_key);
     // Size 0 with a nonzero offset → no key.
     let mut img = vbmeta_image(0, 0, &[]);
-    w64be(&mut img, 72, 4096); // public_key_offset only
+    w64be(&mut img, 64, 4096); // public_key_offset only
     let info = vbmeta::parse(&img.as_slice()).unwrap();
     assert!(!info.has_public_key);
 }
@@ -810,10 +808,11 @@ fn vbmeta_descriptor_variants() {
     d.extend_from_slice(&4u64.to_be_bytes());
     let mut p = vec![0u8; 76];
     w32be(&mut p, 0, 5); // rollback_index_location
-    w32be(&mut p, 4, 4); // name_len
+    w32be(&mut p, 4, 3); // name_len
     w32be(&mut p, 8, 128); // pubkey len
     w32be(&mut p, 12, 1); // flags
-    p.extend_from_slice(b"sys\0");
+    p.extend_from_slice(b"sys");
+    p.extend_from_slice(&[0x5a; 128]);
     let nbytes = p.len().next_multiple_of(8) as u64;
     p.resize(nbytes as usize, 0);
     d.extend_from_slice(&nbytes.to_be_bytes());
@@ -829,11 +828,13 @@ fn vbmeta_descriptor_variants() {
             partition_name,
             rollback_index_location,
             public_key_len,
+            public_key,
             flags,
         } => {
             assert_eq!(partition_name, "sys");
             assert_eq!(*rollback_index_location, 5);
             assert_eq!(*public_key_len, 128);
+            assert_eq!(public_key, &[0x5a; 128]);
             assert_eq!(*flags, 1);
         }
         other => panic!("{other:?}"),
@@ -859,7 +860,7 @@ fn vbmeta_descriptor_variants() {
     w64be(&mut blob, 12, 128); // auth block
     w64be(&mut blob, 40, 32); // hash_size
     w64be(&mut blob, 56, 256); // sig_size
-    w64be(&mut blob, 64, 1024); // pubkey_size
+    w64be(&mut blob, 72, 1024); // pubkey_size
     blob.resize(256 + 128 + 64, 0);
     let info = vbmeta::parse_at(&blob.as_slice(), 0, None).unwrap();
     assert!(info.has_hash && info.has_signature && info.has_public_key);

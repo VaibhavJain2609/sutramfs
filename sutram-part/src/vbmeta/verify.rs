@@ -1,6 +1,19 @@
-use sutram_io::ByteSource;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::Result;
+use sha2::{Digest, Sha256, Sha512};
+use sutram_io::{le, ByteSource};
+
+use super::{
+    decode_footer_tail, parse_descriptors, VbmetaDescriptor, FOOTER_SCAN_BYTES, FOOTER_SIZE,
+    MAX_VBMETA_BYTES, VBMETA_HEADER_SIZE, VBMETA_MAGIC,
+};
+use crate::{FsError, Result};
+
+const MAX_CHAIN_DEPTH: usize = 8;
+const MAX_VBMETA_NODES: usize = 64;
+const MAX_METADATA_BYTES: u64 = 32 << 20;
+const HASH_CHUNK_BYTES: usize = 64 << 10;
+const DO_NOT_USE_AB: u32 = 1;
 
 /// Slot resolution for AVB partition names.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -61,15 +74,416 @@ pub struct VbmetaHashReport {
 impl VbmetaHashReport {
     /// Whether at least one hash was checked, every hash matched and no unknown tags were seen.
     pub fn all_hashes_match(&self) -> bool {
-        todo!("FSS-278 aggregate findings")
+        !self.hashes.is_empty()
+            && self.unknown_descriptors == 0
+            && self
+                .hashes
+                .iter()
+                .all(|finding| finding.status == HashDescriptorStatus::Match)
     }
 }
 
 /// Follow AVB chains and compare whole-image hashes using only the supplied sources.
+///
+/// `root` names an exact entry in `partitions`. Sources must be stable, decoded,
+/// partition-relative views. The selected slot applies only to nonempty descriptor
+/// names without `DO_NOT_USE_AB`. Empty hash names bind to the originating partition
+/// only if it contains footer-located vbmeta; an empty chain name is invalid.
+///
+/// Metadata is resolved from a recognized footer or, if no footer is found, from
+/// offset zero. A malformed footer never falls back to offset zero. Each child
+/// must contain the same public key bytes as its delegating descriptor. **This
+/// is not signature, boot policy, rollback protection, or root-of-trust validation.**
+/// Hashtree descriptors are not checked by this function.
+///
+/// The first lookup, parse, support or read error terminates the walk without
+/// an aggregate report. A hash mismatch is a finding, not an error; subsequent
+/// comparisons still run. The walk rejects duplicate references to vbmeta nodes
+/// or hash targets and caps traversal at eight edges, 64 nodes and 32 MiB of
+/// metadata (charged for each declared blob plus its footer scan).
 pub fn verify_vbmeta_hashes(
-    _root: &str,
-    _partitions: &[(&str, &dyn ByteSource)],
-    _slot: AvbSlot,
+    root: &str,
+    partitions: &[(&str, &dyn ByteSource)],
+    slot: AvbSlot,
 ) -> Result<VbmetaHashReport> {
-    todo!("FSS-278 chain and hash verification")
+    let mut sources = BTreeMap::new();
+    for &(name, source) in partitions {
+        if name.is_empty() || name.contains(char::is_control) {
+            return Err(FsError::InvalidInput {
+                msg: format!("invalid partition name {name:?}"),
+            });
+        }
+        if sources.insert(name, source).is_some() {
+            return Err(FsError::InvalidInput {
+                msg: format!("duplicate partition binding {name:?}"),
+            });
+        }
+    }
+    let mut walk = Walker {
+        sources,
+        slot,
+        metadata_left: MAX_METADATA_BYTES,
+        seen_nodes: BTreeSet::new(),
+        ancestors: Vec::new(),
+        seen_hashes: BTreeSet::new(),
+        report: VbmetaHashReport {
+            nodes: Vec::new(),
+            hashes: Vec::new(),
+            unknown_descriptors: 0,
+        },
+    };
+    walk.visit(root, None)?;
+    Ok(walk.report)
+}
+
+struct Walker<'a> {
+    sources: BTreeMap<&'a str, &'a dyn ByteSource>,
+    slot: AvbSlot,
+    metadata_left: u64,
+    seen_nodes: BTreeSet<&'a str>,
+    ancestors: Vec<&'a str>,
+    seen_hashes: BTreeSet<&'a str>,
+    report: VbmetaHashReport,
+}
+
+impl<'a> Walker<'a> {
+    fn lookup(&self, name: &str) -> Result<(&'a str, &'a dyn ByteSource)> {
+        self.sources
+            .get_key_value(name)
+            .map(|(&name, &source)| (name, source))
+            .ok_or_else(|| FsError::NotFound {
+                path: name.to_owned(),
+            })
+    }
+
+    fn resolve_name(&self, name: &str, flags: u32) -> Result<String> {
+        if flags & !DO_NOT_USE_AB != 0 {
+            return Err(FsError::unsupported(format!(
+                "{name:?}: AVB descriptor flags {flags:#x}"
+            )));
+        }
+        let suffix = if flags & DO_NOT_USE_AB != 0 || name.is_empty() {
+            ""
+        } else {
+            match self.slot {
+                AvbSlot::Unslotted => "",
+                AvbSlot::A => "_a",
+                AvbSlot::B => "_b",
+            }
+        };
+        Ok(format!("{name}{suffix}"))
+    }
+
+    fn visit(&mut self, name: &str, delegated_key: Option<&[u8]>) -> Result<()> {
+        let depth = self.ancestors.len();
+        if depth > MAX_CHAIN_DEPTH {
+            return Err(FsError::unsupported(format!(
+                "{name:?}: vbmeta chain depth exceeds {MAX_CHAIN_DEPTH}"
+            )));
+        }
+        let (name, source) = self.lookup(name)?;
+        if self.ancestors.contains(&name) {
+            return Err(FsError::corrupt(
+                0,
+                format!("vbmeta chain cycle at {name:?}"),
+            ));
+        }
+        if !self.seen_nodes.insert(name) {
+            return Err(FsError::corrupt(
+                0,
+                format!("duplicate vbmeta node {name:?}"),
+            ));
+        }
+        if self.seen_nodes.len() > MAX_VBMETA_NODES {
+            return Err(FsError::unsupported(format!(
+                "vbmeta chain exceeds {MAX_VBMETA_NODES} nodes"
+            )));
+        }
+
+        let node = read_node(source, name, delegated_key, &mut self.metadata_left)?;
+        self.report.nodes.push(VbmetaNode {
+            partition_name: name.to_owned(),
+            depth,
+            vbmeta_offset: node.offset,
+        });
+        self.ancestors.push(name);
+        for descriptor in node.descriptors {
+            match descriptor {
+                VbmetaDescriptor::ChainPartition {
+                    partition_name,
+                    public_key,
+                    flags,
+                    ..
+                } => {
+                    if partition_name.is_empty() || public_key.is_empty() {
+                        return Err(FsError::corrupt(node.offset, format!("{name:?}: chain descriptor lacks a partition name or delegated key")));
+                    }
+                    let target = self.resolve_name(&partition_name, flags)?;
+                    self.visit(&target, Some(&public_key))?;
+                }
+                VbmetaDescriptor::Hash {
+                    partition_name,
+                    image_size,
+                    hash_algorithm,
+                    salt,
+                    digest,
+                    flags,
+                    ..
+                } => {
+                    let target = self.resolve_name(&partition_name, flags)?;
+                    if target.is_empty() && node.original_size.is_none() {
+                        return Err(FsError::unsupported(format!(
+                            "{name:?}: unnamed hash needs a footer-bearing partition image"
+                        )));
+                    }
+                    let (target_name, target_source) = if target.is_empty() {
+                        (name, source)
+                    } else {
+                        self.lookup(&target)?
+                    };
+                    if target_name == name
+                        && node.original_size.is_some_and(|size| image_size > size)
+                    {
+                        return Err(FsError::corrupt(
+                            node.offset,
+                            format!(
+                                "{name:?}: hash exceeds original image size declared by its footer"
+                            ),
+                        ));
+                    }
+                    if !self.seen_hashes.insert(target_name) {
+                        return Err(FsError::corrupt(
+                            node.offset,
+                            format!("duplicate hash descriptor for {target_name:?}"),
+                        ));
+                    }
+                    let status = compare_hash(
+                        target_name,
+                        target_source,
+                        image_size,
+                        &hash_algorithm,
+                        &salt,
+                        &digest,
+                    )?;
+                    self.report.hashes.push(HashDescriptorReport {
+                        partition_name: target_name.to_owned(),
+                        vbmeta_partition: name.to_owned(),
+                        image_size,
+                        status,
+                    });
+                }
+                VbmetaDescriptor::Unknown { .. } => self.report.unknown_descriptors += 1,
+                _ => {}
+            }
+        }
+        self.ancestors.pop();
+        Ok(())
+    }
+}
+
+struct Node {
+    offset: u64,
+    original_size: Option<u64>,
+    descriptors: Vec<VbmetaDescriptor>,
+}
+
+fn charge(remaining: &mut u64, bytes: u64) -> Result<()> {
+    *remaining = remaining
+        .checked_sub(bytes)
+        .ok_or_else(|| FsError::unsupported("vbmeta chain exceeds 32 MiB metadata budget"))?;
+    Ok(())
+}
+
+fn read_node(
+    source: &dyn ByteSource,
+    name: &str,
+    delegated_key: Option<&[u8]>,
+    metadata_left: &mut u64,
+) -> Result<Node> {
+    let len = source.len();
+    let footer = if len >= FOOTER_SIZE {
+        let scan = len.min(FOOTER_SCAN_BYTES);
+        charge(metadata_left, scan)?;
+        let mut tail = [0u8; FOOTER_SCAN_BYTES as usize];
+        let start = len - scan;
+        let tail = &mut tail[..scan as usize];
+        source.read_exact_at(start, tail)?;
+        decode_footer_tail(tail, start)
+    } else {
+        None
+    };
+    let (offset, extent, original_size) = if let Some(footer) = footer {
+        if footer.version.0 != 1 {
+            return Err(FsError::unsupported(format!(
+                "{name:?}: AVB footer version {:?}",
+                footer.version
+            )));
+        }
+        if footer.vbmeta_size < VBMETA_HEADER_SIZE
+            || footer.vbmeta_size > MAX_VBMETA_BYTES
+            || footer.original_image_size > footer.vbmeta_offset
+            || footer
+                .vbmeta_offset
+                .checked_add(footer.vbmeta_size)
+                .is_none_or(|end| end > footer.footer_offset)
+        {
+            return Err(FsError::corrupt(
+                footer.footer_offset,
+                format!("{name:?}: invalid AVB footer vbmeta extent"),
+            ));
+        }
+        (
+            footer.vbmeta_offset,
+            footer.vbmeta_size,
+            Some(footer.original_image_size),
+        )
+    } else {
+        (0, len, None)
+    };
+
+    // All subsequent ranges are validated inside the chosen extent first.
+    // In particular, a short footer-declared extent cannot borrow bytes
+    // from padding, another partition, or the footer itself.
+    if extent < VBMETA_HEADER_SIZE {
+        return Err(FsError::truncated(offset, VBMETA_HEADER_SIZE, extent));
+    }
+    charge(metadata_left, VBMETA_HEADER_SIZE)?;
+    let mut header = [0u8; VBMETA_HEADER_SIZE as usize];
+    source.read_exact_at(offset, &mut header)?;
+    if !header.starts_with(VBMETA_MAGIC) {
+        return Err(FsError::corrupt(
+            offset,
+            format!("{name:?}: no vbmeta AVB0 magic"),
+        ));
+    }
+    let field = |at| le::u64_be(&header, at).unwrap_or(0);
+    let auth = field(12);
+    let aux = field(20);
+    let Some(total) = VBMETA_HEADER_SIZE
+        .checked_add(auth)
+        .and_then(|n| n.checked_add(aux))
+    else {
+        return Err(FsError::corrupt(
+            offset,
+            format!("{name:?}: vbmeta size overflow"),
+        ));
+    };
+    if total > MAX_VBMETA_BYTES || auth % 64 != 0 || aux % 64 != 0 {
+        return Err(FsError::corrupt(
+            offset,
+            format!("{name:?}: invalid vbmeta block sizes"),
+        ));
+    }
+    if total > extent {
+        return Err(FsError::truncated(offset, total, extent));
+    }
+    charge(metadata_left, total - VBMETA_HEADER_SIZE)?;
+    let aux_base = offset + VBMETA_HEADER_SIZE + auth;
+    let desc_offset = field(96);
+    let desc_size = field(104);
+    let key_offset = field(64);
+    let key_size = field(72);
+    let desc_end = checked_end(desc_offset, desc_size, aux).ok_or_else(|| {
+        FsError::corrupt(
+            aux_base,
+            format!("{name:?}: descriptors exceed auxiliary block"),
+        )
+    })?;
+    let key_end = checked_end(key_offset, key_size, aux).ok_or_else(|| {
+        FsError::corrupt(aux_base, format!("{name:?}: key exceeds auxiliary block"))
+    })?;
+    if desc_size > 0 && key_size > 0 && desc_offset < key_end && key_offset < desc_end {
+        return Err(FsError::corrupt(
+            aux_base,
+            format!("{name:?}: public key overlaps descriptors"),
+        ));
+    }
+    if let Some(expected) = delegated_key {
+        let at = aux_base + key_offset;
+        if key_size == 0 || key_size != expected.len() as u64 {
+            return Err(FsError::corrupt(
+                at,
+                format!("{name:?}: missing public key or key size differs from delegation"),
+            ));
+        }
+        let mut key = vec![0; expected.len()];
+        source.read_exact_at(at, &mut key)?;
+        if key != expected {
+            return Err(FsError::corrupt(
+                at,
+                format!("{name:?}: public key bytes differ from delegation"),
+            ));
+        }
+    }
+    let mut bytes = vec![0; desc_size as usize];
+    source.read_exact_at(aux_base + desc_offset, &mut bytes)?;
+    let mut warnings = Vec::new();
+    let descriptors = parse_descriptors(&bytes, aux_base + desc_offset, &mut warnings, true);
+    if let Some(issue) = warnings.into_iter().next() {
+        return Err(FsError::corrupt(
+            aux_base + desc_offset,
+            format!("{name:?}: {issue}"),
+        ));
+    }
+    Ok(Node {
+        offset,
+        original_size,
+        descriptors,
+    })
+}
+
+fn checked_end(start: u64, size: u64, extent: u64) -> Option<u64> {
+    start.checked_add(size).filter(|&end| end <= extent)
+}
+
+fn compare_hash(
+    name: &str,
+    source: &dyn ByteSource,
+    image_size: u64,
+    algorithm: &str,
+    salt: &[u8],
+    expected: &[u8],
+) -> Result<HashDescriptorStatus> {
+    if expected.is_empty() {
+        return Err(FsError::unsupported(format!(
+            "{name:?}: persistent AVB hash digest is not in the descriptor"
+        )));
+    }
+    let matches = match algorithm {
+        "sha256" => hash_matches::<Sha256>(source, image_size, salt, expected)?,
+        "sha512" => hash_matches::<Sha512>(source, image_size, salt, expected)?,
+        _ => {
+            return Err(FsError::unsupported(format!(
+                "{name:?}: AVB hash algorithm {algorithm:?}"
+            )))
+        }
+    };
+    Ok(if matches {
+        HashDescriptorStatus::Match
+    } else {
+        HashDescriptorStatus::Mismatch
+    })
+}
+
+fn hash_matches<D: Digest>(
+    source: &dyn ByteSource,
+    image_size: u64,
+    salt: &[u8],
+    expected: &[u8],
+) -> Result<bool> {
+    let len = source.len();
+    if image_size > len {
+        return Err(FsError::truncated(0, image_size, len));
+    }
+    let mut h = D::new();
+    h.update(salt);
+    let mut buffer = vec![0; image_size.min(HASH_CHUNK_BYTES as u64) as usize];
+    let mut offset = 0;
+    while offset < image_size {
+        let n = (image_size - offset).min(buffer.len() as u64) as usize;
+        source.read_exact_at(offset, &mut buffer[..n])?;
+        h.update(&buffer[..n]);
+        offset += n as u64;
+    }
+    Ok(h.finalize()[..] == *expected)
 }

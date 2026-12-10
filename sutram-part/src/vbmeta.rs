@@ -139,8 +139,12 @@ pub enum VbmetaDescriptor {
         hash_algorithm: String,
         /// Salt length.
         salt_len: u32,
+        /// Raw salt prepended to the protected bytes before hashing.
+        salt: Vec<u8>,
         /// Stored digest length.
         digest_len: u32,
+        /// Raw expected digest; empty when stored persistently on the device.
+        digest: Vec<u8>,
         /// Descriptor flags.
         flags: u32,
     },
@@ -159,6 +163,8 @@ pub enum VbmetaDescriptor {
         rollback_index_location: u32,
         /// Embedded public key length.
         public_key_len: u32,
+        /// Raw delegated public key bytes as encoded by AVB.
+        public_key: Vec<u8>,
         /// Descriptor flags.
         flags: u32,
     },
@@ -229,22 +235,25 @@ pub fn parse_footer(src: &dyn ByteSource) -> Result<Option<VbmetaFooter>> {
     if len < FOOTER_SIZE {
         return Ok(None);
     }
-    let scan = (len as usize).min(4096);
-    let start = len - scan as u64;
-    let buf = src.read_slice(start, scan).map_err(FsError::Io)?;
-    if buf.len() < FOOTER_SIZE as usize {
-        return Ok(None);
-    }
-    let last = buf.len() - FOOTER_SIZE as usize;
+    let scan = len.min(FOOTER_SCAN_BYTES);
+    let start = len - scan;
+    let buf = src.read_slice(start, scan as usize).map_err(FsError::Io)?;
+    Ok(decode_footer_tail(&buf, start))
+}
+
+const FOOTER_SCAN_BYTES: u64 = 4096;
+
+fn decode_footer_tail(buf: &[u8], start: u64) -> Option<VbmetaFooter> {
+    let last = buf.len().checked_sub(FOOTER_SIZE as usize)?;
     for pos in (0..=last / FOOTER_SIZE as usize).rev() {
         let pos = pos * FOOTER_SIZE as usize + last % FOOTER_SIZE as usize;
         if &buf[pos..pos + 4] == FOOTER_MAGIC {
             let b = &buf[pos..pos + FOOTER_SIZE as usize];
             let off = start + pos as u64;
-            return Ok(Some(parse_footer_at(b, off)));
+            return Some(parse_footer_at(b, off));
         }
     }
-    Ok(None)
+    None
 }
 
 fn parse_footer_at(buf: &[u8], off: u64) -> VbmetaFooter {
@@ -293,8 +302,8 @@ pub fn parse_at(
     let hash_size = le::u64_be(&hdr, 40).unwrap_or(0);
     let sig_offset = le::u64_be(&hdr, 48).unwrap_or(0);
     let sig_size = le::u64_be(&hdr, 56).unwrap_or(0);
-    // public_key_size @64; @72 is public_key_offset.
-    let pubkey_size = le::u64_be(&hdr, 64).unwrap_or(0);
+    // AOSP AvbVBMetaImageHeader stores public_key_offset at 64, size at 72.
+    let pubkey_size = le::u64_be(&hdr, 72).unwrap_or(0);
     let desc_offset = le::u64_be(&hdr, 96).unwrap_or(0);
     let desc_size = le::u64_be(&hdr, 104).unwrap_or(0);
     let rollback_index = le::u64_be(&hdr, 112).unwrap_or(0);
@@ -339,7 +348,12 @@ pub fn parse_at(
         let blob = src
             .read_slice(base.saturating_add(desc_offset), desc_size as usize)
             .map_err(FsError::Io)?;
-        parse_descriptors(&blob, base.saturating_add(desc_offset), &mut warnings)
+        parse_descriptors(
+            &blob,
+            base.saturating_add(desc_offset),
+            &mut warnings,
+            false,
+        )
     } else {
         Vec::new()
     };
@@ -400,6 +414,7 @@ fn parse_descriptors(
     blob: &[u8],
     base_off: u64,
     warnings: &mut Vec<String>,
+    strict: bool,
 ) -> Vec<VbmetaDescriptor> {
     let mut out = Vec::new();
     let mut pos = 0usize;
@@ -407,34 +422,39 @@ fn parse_descriptors(
         let tag = le::u64_be(blob, pos).unwrap_or(0);
         let nbytes = le::u64_be(blob, pos + 8).unwrap_or(0);
         let desc_off = pos + 16;
+        let offset = base_off.saturating_add(pos as u64);
         if nbytes > MAX_DESCRIPTOR_BYTES || desc_off.saturating_add(nbytes as usize) > blob.len() {
             warnings.push(format!(
-                "vbmeta descriptor at {:#x}: declared size {nbytes} runs past region — stop",
-                base_off + pos as u64
+                "vbmeta descriptor at {offset:#x}: declared size {nbytes} runs past region — stop"
             ));
             break;
         }
+        if strict && nbytes % 8 != 0 {
+            warnings.push(format!("vbmeta descriptor at {offset:#x}: unaligned size"));
+            break;
+        }
         let d = &blob[desc_off..desc_off + nbytes as usize];
-        let descriptor = if tag == 1 {
-            parse_hashtree_descriptor(d).unwrap_or_else(|| {
-                warnings.push(format!(
-                    "vbmeta hashtree descriptor at {:#x}: malformed payload",
-                    base_off.saturating_add(pos as u64)
-                ));
-                VbmetaDescriptor::Unknown { tag, len: nbytes }
-            })
-        } else {
-            parse_one_descriptor(tag, d)
+        let parsed = match tag {
+            1 => parse_hashtree_descriptor(d),
+            2 => parse_hash_descriptor(d),
+            4 => parse_chain_descriptor(d),
+            _ => Some(parse_other_descriptor(tag, d)),
         };
+        let descriptor = parsed.unwrap_or_else(|| {
+            warnings.push(format!(
+                "vbmeta descriptor {tag} at {offset:#x}: malformed payload"
+            ));
+            VbmetaDescriptor::Unknown { tag, len: nbytes }
+        });
         out.push(descriptor);
-        // Descriptors are 8-byte aligned; num_bytes_following excludes the
-        // 16-byte tag/size header and is already padded to 8.
         pos = desc_off + nbytes as usize;
     }
-    if pos < blob.len() && out.len() < MAX_DESCRIPTORS {
-        // Trailing bytes < a descriptor header are alignment padding; only
-        // warn if they are non-zero.
-        if blob[pos..].iter().any(|&b| b != 0) {
+    if pos < blob.len() {
+        if out.len() == MAX_DESCRIPTORS {
+            warnings.push(format!(
+                "vbmeta: descriptor count exceeds {MAX_DESCRIPTORS}"
+            ));
+        } else if strict || blob[pos..].iter().any(|&b| b != 0) {
             warnings.push(format!(
                 "vbmeta: {} trailing non-descriptor bytes",
                 blob.len() - pos
@@ -493,7 +513,70 @@ fn parse_hashtree_descriptor(d: &[u8]) -> Option<VbmetaDescriptor> {
     })
 }
 
-fn parse_one_descriptor(tag: u64, d: &[u8]) -> VbmetaDescriptor {
+fn parse_hash_descriptor(d: &[u8]) -> Option<VbmetaDescriptor> {
+    // Excluding the 16-byte generic descriptor header.
+    const FIXED: usize = 116;
+    let prefix = d.get(..FIXED)?;
+    let name_end = FIXED.checked_add(le::u32_be(prefix, 40)? as usize)?;
+    let salt_len = le::u32_be(prefix, 44)?;
+    let digest_len = le::u32_be(prefix, 48)?;
+    let salt_end = name_end.checked_add(salt_len as usize)?;
+    let digest_end = salt_end.checked_add(digest_len as usize)?;
+    if digest_end.checked_add(7)? & !7 != d.len() {
+        return None;
+    }
+    let name = descriptor_name(d.get(FIXED..name_end)?)?;
+    let algorithm = prefix.get(8..40)?;
+    let algorithm_end = algorithm
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(algorithm.len());
+    let (algorithm, padding) = algorithm.split_at(algorithm_end);
+    if algorithm.is_empty()
+        || !algorithm.iter().all(u8::is_ascii_graphic)
+        || padding.iter().any(|&b| b != 0)
+        || (algorithm == b"sha256" && !matches!(digest_len, 0 | 32))
+        || (algorithm == b"sha512" && !matches!(digest_len, 0 | 64))
+    {
+        return None;
+    }
+    Some(VbmetaDescriptor::Hash {
+        partition_name: name.to_owned(),
+        image_size: le::u64_be(prefix, 0)?,
+        hash_algorithm: std::str::from_utf8(algorithm).ok()?.to_owned(),
+        salt_len,
+        salt: d.get(name_end..salt_end)?.to_vec(),
+        digest_len,
+        digest: d.get(salt_end..digest_end)?.to_vec(),
+        flags: le::u32_be(prefix, 52)?,
+    })
+}
+
+fn parse_chain_descriptor(d: &[u8]) -> Option<VbmetaDescriptor> {
+    // 16 bytes of fields plus reserved[60], then name and public key bytes.
+    const FIXED: usize = 76;
+    let prefix = d.get(..FIXED)?;
+    let name_end = FIXED.checked_add(le::u32_be(prefix, 4)? as usize)?;
+    let public_key_len = le::u32_be(prefix, 8)?;
+    let key_end = name_end.checked_add(public_key_len as usize)?;
+    if key_end.checked_add(7)? & !7 != d.len() {
+        return None;
+    }
+    Some(VbmetaDescriptor::ChainPartition {
+        partition_name: descriptor_name(d.get(FIXED..name_end)?)?.to_owned(),
+        rollback_index_location: le::u32_be(prefix, 0)?,
+        public_key_len,
+        public_key: d.get(name_end..key_end)?.to_vec(),
+        flags: le::u32_be(prefix, 12)?,
+    })
+}
+
+fn descriptor_name(raw: &[u8]) -> Option<&str> {
+    let name = std::str::from_utf8(raw).ok()?;
+    (!name.contains(char::is_control)).then_some(name)
+}
+
+fn parse_other_descriptor(tag: u64, d: &[u8]) -> VbmetaDescriptor {
     match tag {
         // PROPERTY: key_num_bytes u64, value_num_bytes u64, then key bytes +
         // NUL, then value bytes + NUL (lengths exclude the terminators).
@@ -511,19 +594,6 @@ fn parse_one_descriptor(tag: u64, d: &[u8]) -> VbmetaDescriptor {
                 .unwrap_or_default();
             VbmetaDescriptor::Property { key, value }
         }
-        // HASH — fixed part 116 bytes, then name/salt/digest.
-        2 => {
-            let name_len = le::u32_be(d, 40).unwrap_or(0) as usize;
-            let partition_name = d.get(116..116 + name_len).map(cstr).unwrap_or_default();
-            VbmetaDescriptor::Hash {
-                partition_name,
-                image_size: le::u64_be(d, 0).unwrap_or(0),
-                hash_algorithm: cstr(d.get(8..40).unwrap_or(&[])),
-                salt_len: le::u32_be(d, 44).unwrap_or(0),
-                digest_len: le::u32_be(d, 48).unwrap_or(0),
-                flags: le::u32_be(d, 52).unwrap_or(0),
-            }
-        }
         // KERNEL_CMDLINE: flags u32, length u32, bytes (not NUL-terminated).
         3 => {
             let flags = le::u32_be(d, 0).unwrap_or(0);
@@ -533,18 +603,6 @@ fn parse_one_descriptor(tag: u64, d: &[u8]) -> VbmetaDescriptor {
                 .map(|b| String::from_utf8_lossy(b).into_owned())
                 .unwrap_or_default();
             VbmetaDescriptor::KernelCmdline { flags, cmdline }
-        }
-        // CHAIN_PARTITION: rollback_index_location u32, name_len u32,
-        // pubkey_len u32, flags u32, reserved[60], name(NUL), pubkey.
-        4 => {
-            let name_len = le::u32_be(d, 4).unwrap_or(0) as usize;
-            let partition_name = d.get(76..76 + name_len).map(cstr).unwrap_or_default();
-            VbmetaDescriptor::ChainPartition {
-                partition_name,
-                rollback_index_location: le::u32_be(d, 0).unwrap_or(0),
-                public_key_len: le::u32_be(d, 8).unwrap_or(0),
-                flags: le::u32_be(d, 12).unwrap_or(0),
-            }
         }
         other => VbmetaDescriptor::Unknown {
             tag: other,

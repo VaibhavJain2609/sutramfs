@@ -17,7 +17,8 @@
 //!   exposed as an extent-mapped [`NamedSource`] ([`lp`],
 //!   [`logical_partitions`]).
 //! * **AVB vbmeta** — header/footer/descriptor parse reporting algorithm,
-//!   rollback index and the dm-verity disabling flags ([`vbmeta`]).
+//!   rollback index and the dm-verity disabling flags ([`vbmeta`]); read-only
+//!   chain resolution and whole-image hash consistency ([`verify_vbmeta_hashes`]).
 //! * **GPT with Android naming** — physical tables come from `sutram-io`;
 //!   this crate adds the `boot`/`vendor`/`userdata`/`super`/`metadata`/
 //!   `persist`… role heuristics and `_a`/`_b` slot-suffix handling
@@ -73,7 +74,9 @@ pub use names::{classify_name, has_slot_suffix, notable_flag, split_slot_suffix,
 pub use sparse::{inspect_sparse, is_android_sparse, open_sparse, read_header, SparseHeader};
 pub use vbmeta::{
     find_vbmeta, parse as parse_vbmeta, parse_at as parse_vbmeta_at,
-    parse_footer as parse_vbmeta_footer, DmVerityState, VbmetaDescriptor, VbmetaFooter, VbmetaInfo,
+    parse_footer as parse_vbmeta_footer, verify_vbmeta_hashes, AvbSlot, DmVerityState,
+    HashDescriptorReport, HashDescriptorStatus, VbmetaDescriptor, VbmetaFooter, VbmetaHashReport,
+    VbmetaInfo, VbmetaNode,
 };
 pub use verity::{verify_verity, VerityReport, VerityStatus};
 
