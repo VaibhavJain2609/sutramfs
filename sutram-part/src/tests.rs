@@ -239,7 +239,7 @@ fn hashtree_descriptor(name: &str) -> Vec<u8> {
     // partition_name/salt/root_digest at offset 164.
     let fixed = 164usize;
     let name_b = name.as_bytes();
-    let payload = fixed + name_b.len();
+    let payload = fixed + name_b.len() + 32 + 32;
     let padded = payload.next_multiple_of(8);
     let mut d = Vec::with_capacity(16 + padded);
     d.extend_from_slice(&1u64.to_be_bytes()); // tag HASHTREE
