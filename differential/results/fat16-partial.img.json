@@ -11,7 +11,7 @@
   "generated_by": "make_fat_partial.py",
   "truth": "images/fat16-partial.truth.json"
  },
- "generated_at": "2026-12-09T17:46:06Z",
+ "generated_at": "2026-12-10T05:49:55Z",
  "image_sha256": "4f0f8bf3e40090fbbaca327bc36d9c954acca16bafeb6d60efe6c182e65ce6b8",
  "image_bytes": 4194304,
  "sutram_detect": {
@@ -33,14 +33,14 @@
    "blocks": "8125",
    "free_blocks": "8123",
    "meta.fat_size_sectors": "32",
-   "meta.num_fats": "2",
-   "meta.oem": "MSDOS5.0",
-   "meta.media": "0xf8",
    "meta.sectors_per_cluster": "1",
    "meta.reserved_sectors": "1",
-   "meta.bytes_per_sector": "512",
-   "meta.fat_variant": "FAT16",
+   "meta.oem": "MSDOS5.0",
+   "meta.num_fats": "2",
+   "meta.media": "0xf8",
    "meta.total_sectors": "8192",
+   "meta.fat_variant": "FAT16",
+   "meta.bytes_per_sector": "512",
    "meta.root_entries": "32"
   },
   "hash_notes": []
@@ -202,8 +202,8 @@
      "sha256": "06a2cc2d73de11e895d641a0a8bd7a695061b9766c3ed5bc96733b297b932bb0",
      "hash_bytes": 512,
      "meta": {
-      "deleted_marker": "0xe5",
       "attributes": "0x20",
+      "deleted_marker": "0xe5",
       "dos_name": "_NTACT.BIN"
      },
      "time_raw": {
@@ -316,10 +316,10 @@
      "sha256": "32beecb58a128af8248504600bd203dcc676adf41045300485655e6b8780a01d",
      "hash_bytes": 512,
      "meta": {
-      "attributes": "0x20",
-      "recovery_note_0": "cluster chain truncated: 1 of 3 expected clusters linked",
+      "dos_name": "_ARTIAL.BIN",
       "deleted_marker": "0xe5",
-      "dos_name": "_ARTIAL.BIN"
+      "attributes": "0x20",
+      "recovery_note_0": "cluster chain truncated: 1 of 3 expected clusters linked"
      },
      "time_raw": {
       "m": {
@@ -678,7 +678,7 @@
   }
  },
  "tool_versions": {
-  "sutram": "sutramfs @ 4154ea4",
+  "sutram": "sutramfs @ 04e87fb",
   "tsk": "The Sleuth Kit ver 4.15.0",
   "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
   "hashwalk": "built"
