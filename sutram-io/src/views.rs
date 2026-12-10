@@ -215,6 +215,15 @@ pub fn detect_split(path: impl AsRef<Path>) -> bool {
     }
 }
 
+/// `true` when `path` is a member of a split set (as [`detect_split`])
+/// but not its first segment, so its leading bytes are mid-disk data.
+pub(crate) fn is_split_continuation(path: &Path) -> bool {
+    match split_members(path) {
+        Ok(Some(members)) => members.len() >= 2 && members.iter().skip(1).any(|m| m == path),
+        _ => false,
+    }
+}
+
 /// Split-segment ordering key.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum SplitKey {

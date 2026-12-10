@@ -229,6 +229,11 @@ regions — nothing is filtered).
   EWF2 (`.Ex01`), L01 and SMART `.s01` variants return `Unsupported`.
 - VHD/VHDX and QCOW2: no differencing/backing-file chains, no encrypted
   qcow2; VMDK is not yet decoded.
+- `open_image` recognises containers it cannot read by signature and
+  returns `Unsupported` with a conversion hint instead of opening them as
+  raw: EWF2 (`.Ex01`/`.Lx01`), EWF-L01, VMDK sparse extents and
+  descriptors, classic AFF and AFD directories, and AFF4. A VMDK flat
+  extent (`-flat.vmdk`) has no signature and still opens as raw.
 - Partition parsing assumes 512-byte sectors, probing 4096 only for GPT.
 - BSD disklabels, APM and dynamic (LDM) disks are not parsed.
 
