@@ -33,6 +33,13 @@ jobs:
           cache: npm
           cache-dependency-path: gui/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      # Both binaries build into the shared e2e target dir (see e2e/run.mjs);
+      # caching it keeps the job inside its time limit.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            sutram-fsd -> ../gui/.e2e-target
+            sutram-cli -> ../gui/.e2e-target
       - name: Install protoc
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       - run: npm ci
