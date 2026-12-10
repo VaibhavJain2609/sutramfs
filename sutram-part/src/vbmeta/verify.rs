@@ -70,6 +70,8 @@ pub struct VbmetaHashReport {
     pub hashes: Vec<HashDescriptorReport>,
     /// Number of descriptors with unrecognized tags; none were checked.
     pub unknown_descriptors: usize,
+    /// Number of hashtree descriptors skipped by this whole-image hash check.
+    pub skipped_hashtrees: usize,
 }
 
 impl VbmetaHashReport {
@@ -131,6 +133,7 @@ pub fn verify_vbmeta_hashes(
             nodes: Vec::new(),
             hashes: Vec::new(),
             unknown_descriptors: 0,
+            skipped_hashtrees: 0,
         },
     };
     walk.visit(root, None)?;

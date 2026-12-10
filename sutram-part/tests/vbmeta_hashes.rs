@@ -134,6 +134,83 @@ fn vbmeta_chain_resolves_footer_and_dedicated_children_in_descriptor_order() {
 }
 
 #[test]
+fn vbmeta_chain_reports_skipped_hashtrees_across_nodes_without_changing_hash_verdict() {
+    let tree = |name: &[u8]| {
+        let mut payload = vec![0; 164];
+        w32be(&mut payload, 0, 1);
+        w64be(&mut payload, 4, 4096);
+        w32be(&mut payload, 28, 4096);
+        w32be(&mut payload, 32, 4096);
+        payload[56..62].copy_from_slice(b"sha256");
+        w32be(&mut payload, 88, name.len() as u32);
+        w32be(&mut payload, 96, 32);
+        payload.extend_from_slice(name);
+        payload.extend_from_slice(&[0x42; 32]);
+        pack(1, payload)
+    };
+    let root = vbmeta(&[], &[tree(b"system"), chain("child", KEY, 0)].concat());
+    let child = vbmeta(KEY, &[tree(b"vendor"), boot_hash("boot", 0)].concat());
+    let report = verify_vbmeta_hashes(
+        "root",
+        &[("root", &root), ("child", &child), ("boot", &BOOT)],
+        AvbSlot::Unslotted,
+    )
+    .unwrap();
+    assert_eq!(report.skipped_hashtrees, 2);
+    assert_eq!(report.hashes.len(), 1);
+    assert!(report.all_hashes_match());
+}
+
+#[test]
+fn hash_descriptor_verify_bounds_caller_binding_names_in_utf8_bytes() {
+    let name = format!("{}x", "é".repeat(15));
+    let oversized = "é".repeat(16);
+    let root = vbmeta(&[], &boot_hash(&name, 0));
+    let ok = verify_vbmeta_hashes(
+        "root",
+        &[("root", &root), (&name, &BOOT)],
+        AvbSlot::Unslotted,
+    )
+    .unwrap();
+    assert!(ok.all_hashes_match());
+    assert_eq!(ok.hashes[0].partition_name, name);
+    assert!(matches!(
+        verify_vbmeta_hashes(
+            "root",
+            &[("root", &root), (&name, &BOOT), (&oversized, &BOOT)],
+            AvbSlot::Unslotted
+        ),
+        Err(FsError::InvalidInput { .. })
+    ));
+    assert!(matches!(
+        verify_vbmeta_hashes(&oversized, &[], AvbSlot::Unslotted),
+        Err(FsError::InvalidInput { .. })
+    ));
+}
+
+#[test]
+fn vbmeta_chain_bounds_descriptor_names_and_resolved_slots() {
+    let fits_with_slot = "é".repeat(14) + "x";
+    let root = vbmeta(&[], &boot_hash(&fits_with_slot, 0));
+    let bound = fits_with_slot + "_b";
+    let report =
+        verify_vbmeta_hashes("root", &[("root", &root), (&bound, &BOOT)], AvbSlot::B).unwrap();
+    assert_eq!(report.hashes[0].partition_name, bound);
+
+    for (descriptor, slot) in [
+        (boot_hash(&"é".repeat(16), 0), AvbSlot::Unslotted),
+        (chain(&"é".repeat(16), KEY, 0), AvbSlot::Unslotted),
+        (boot_hash(&"é".repeat(15), 0), AvbSlot::B),
+    ] {
+        let root = vbmeta(&[], &descriptor);
+        let result = verify_vbmeta_hashes("root", &[("root", &root)], slot);
+        assert!(matches!(result, Err(FsError::Corrupt { .. })), "{result:?}");
+        let info = sutram_part::parse_vbmeta(&root).unwrap();
+        assert!(info.descriptors[0].partition_name().is_some());
+    }
+}
+
+#[test]
 fn vbmeta_chain_allows_eight_edges_not_nine() {
     let names: Vec<_> = (0..=9).map(|i| format!("p{i}")).collect();
     for depth in [8, 9] {
