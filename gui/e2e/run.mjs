@@ -78,6 +78,30 @@ async function waitForHealth(baseURL, addr, servers) {
   throw new Error(`Next.js did not connect to the test daemon at ${addr}: ${reason}`);
 }
 
+// freePort() releases the port before a server binds it, so another process
+// can take it in between. A server that exits before becoming ready is
+// retried on fresh ports.
+async function startServers(serverEnv, nextBin, daemonBin, attempts = 3) {
+  for (let attempt = 1; ; attempt++) {
+    const addr = `127.0.0.1:${await freePort()}`;
+    const webPort = await freePort();
+    const baseURL = `http://127.0.0.1:${webPort}`;
+    const servers = [
+      launch(daemonBin, ["--listen", addr]),
+      launch(process.execPath, [nextBin, "start", "--hostname", "127.0.0.1", "--port", String(webPort)], serverEnv(addr)),
+    ];
+    try {
+      await waitForHealth(baseURL, addr, servers);
+      return baseURL;
+    } catch (error) {
+      for (const { child } of servers) child.kill();
+      await Promise.all(servers.map(({ done }) => done));
+      if (attempt >= attempts || children.signal.aborted || !/stopped before becoming ready/.test(error.message)) throw error;
+      console.error(`Retrying the web stack on new ports: ${error.message}`);
+    }
+  }
+}
+
 let fixtures;
 function stop(signal) {
   process.exitCode = signal === "SIGINT" ? 130 : 143;
@@ -92,22 +116,18 @@ try {
   fixtures = await mkdtemp(join(tmpdir(), "sutram-gui-e2e-"));
   await writeDiskImages(fixtures);
 
-  const addr = `127.0.0.1:${await freePort()}`;
-  const daemon = launch(daemonBin, ["--listen", addr]);
-  const webPort = await freePort();
-  const baseURL = `http://127.0.0.1:${webPort}`;
-  const nextEnv = {
-    SUTRAMFSD_ADDR: addr,
+  const buildEnv = {
     SUTRAMFSD_BIN: daemonBin,
     SUTRAMFS_BIN: cliBin,
     SUTRAM_STATIC_EXPORT: "0",
     TAURI_ENV_PLATFORM: "",
   };
+  const serverEnv = (addr) => ({ ...buildEnv, SUTRAMFSD_ADDR: addr });
   const nextBin = "node_modules/next/dist/bin/next";
-  const buildCode = await launch(process.execPath, [nextBin, "build"], nextEnv).done;
+  // The daemon address is read at request time, so one build serves any port.
+  const buildCode = await launch(process.execPath, [nextBin, "build"], buildEnv).done;
   if (buildCode !== 0) throw new Error(`Next.js build exited with code ${buildCode}`);
-  const next = launch(process.execPath, [nextBin, "start", "--hostname", "127.0.0.1", "--port", String(webPort)], nextEnv);
-  await waitForHealth(baseURL, addr, [daemon, next]);
+  const baseURL = await startServers(serverEnv, nextBin, daemonBin);
 
   const playwright = launch(process.execPath, ["node_modules/@playwright/test/cli.js", "test", ...process.argv.slice(2)], {
     SUTRAM_E2E_URL: baseURL,
