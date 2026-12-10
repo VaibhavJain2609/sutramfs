@@ -10,6 +10,7 @@ import { useActivity } from "@/lib/activity";
 import { csvCell, escapeLine, saveBlob } from "@/lib/download";
 import { basename, dirname, errMsg, fmtBytes, fmtCount } from "@/lib/format";
 import { entryState, isGone, recoverPct, recoveryBucket, recoveryLocation } from "@/lib/findings";
+import { pruneSelection, rowKey, selectedVisible } from "@/lib/selection";
 import type { FsEntry } from "@/lib/types";
 import {
   Button, Card, Check, Empty, Err, Field, inputCls, LinkButton, PageHeader, ProgressBar,
@@ -21,9 +22,7 @@ import { WalkNotice } from "@/components/walk-notice";
 const PAGE = 300;
 const TONE = { Intact: "var(--color-success-dot)", Partial: "var(--color-partial)", Lost: "var(--color-dot)", Unknown: "var(--color-line-strong)" };
 
-function key(e: FsEntry) {
-  return `${e.entry_ref ?? e.entry_id}|${e.path}`;
-}
+const normalizeSearch = (value: string) => value.trim().toLowerCase();
 
 function DeletedFiles() {
   const { mounts } = useMounts();
@@ -35,6 +34,7 @@ function DeletedFiles() {
   const [manifest, setManifest] = useState(true);
   const [times, setTimes] = useState(true);
   const [only, setOnly] = useState<"all" | "Intact" | "Partial" | "Lost">("all");
+  const [search, setSearch] = useState("");
   const [shown, setShown] = useState(PAGE);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -56,8 +56,24 @@ function DeletedFiles() {
     for (const e of gone) b[recoveryBucket(e)]++;
     return b;
   }, [gone]);
-  const rows = only === "all" ? gone : gone.filter((e) => recoveryBucket(e) === only);
-  const chosen = gone.filter((e) => sel.has(key(e)));
+  const query = normalizeSearch(search);
+  const rows = useMemo(() => {
+    if (only === "all" && !query) return gone;
+    const suffix = query.startsWith("*") ? query.slice(1) : null;
+    return gone.filter((e) => {
+      if (only !== "all" && recoveryBucket(e) !== only) return false;
+      if (!query) return true;
+      const name = (e.name || basename(e.path)).toLowerCase();
+      return suffix === null ? name.includes(query) : name.endsWith(suffix);
+    });
+  }, [gone, only, query]);
+  const visible = useMemo(() => rows.slice(0, shown), [rows, shown]);
+  const recoverable = useMemo(() => visible.filter((e) => recoveryBucket(e) !== "Lost"), [visible]);
+  const chosen = selectedVisible(recoverable, sel);
+
+  useEffect(() => {
+    setSel((checked) => pruneSelection(checked, recoverable));
+  }, [recoverable]);
 
   const recover = async () => {
     if (!chosen.length) return;
@@ -69,10 +85,12 @@ function DeletedFiles() {
       const failed = res.files.filter((f) => f.error);
       const protocolErrors = res.protocol_errors ?? [];
       const errors = [...failed.map((f) => `${f.source}: ${f.error}`), ...protocolErrors.map(escapeLine)];
-      for (const [index, f] of res.files.entries()) {
+      const exported: FsEntry[] = [];
+      for (const [i, f] of res.files.entries()) {
         if (f.error) continue;
         // Result rows preserve request order, even for identical source paths.
-        const e = chosen[index];
+        const e = chosen[i]?.path === f.source ? chosen[i] : undefined;
+        if (e) exported.push(e);
         addExport({
           t: Date.now(), mount: volume, path: f.source, name: basename(f.source), bytes: f.bytes || e?.size || 0,
           sha256: f.sha256 ?? undefined,
@@ -82,7 +100,7 @@ function DeletedFiles() {
       }
       if (times) {
         const head = "path,state,recovery,size,created_utc,modified_utc,accessed_utc,changed_utc,deleted_utc\n";
-        const body = chosen
+        const body = exported
           .map((e) => {
             const t = e.timestamps;
             const iso = (x: typeof t.modified) => (x.has_value ? new Date(x.unix_nanos / 1e6).toISOString() : "");
@@ -143,7 +161,11 @@ function DeletedFiles() {
           <Segmented
             label="Recoverability"
             value={only}
-            onChange={(v) => { setOnly(v); setShown(PAGE); }}
+            onChange={(v) => {
+              if (v === only) return;
+              setOnly(v);
+              setShown(PAGE);
+            }}
             options={[
               { value: "all", label: "All" },
               { value: "Intact", label: "Intact" },
@@ -151,7 +173,17 @@ function DeletedFiles() {
               { value: "Lost", label: "Lost" },
             ]}
           />
-          <Button size="sm" variant="ghost" onClick={() => setSel(new Set(rows.filter((e) => recoveryBucket(e) !== "Lost").map(key)))}>
+          <input
+            aria-label="Filter deleted files"
+            className={`${inputCls} w-48`}
+            placeholder="Name or *.pdf"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              if (normalizeSearch(e.target.value) !== query) setShown(PAGE);
+            }}
+          />
+          <Button size="sm" variant="ghost" disabled={!recoverable.length} onClick={() => setSel(new Set(recoverable.map(rowKey)))}>
             Select all recoverable
           </Button>
           <span className="ml-auto text-[12.5px] text-[var(--color-muted)]">{fmtCount(rows.length)} deleted files</span>
@@ -168,8 +200,8 @@ function DeletedFiles() {
               </tr>
             </thead>
             <tbody>
-              {rows.slice(0, shown).map((e) => {
-                const k = key(e);
+              {visible.map((e) => {
+                const k = rowKey(e);
                 const p = recoverPct(e);
                 const b = recoveryBucket(e);
                 const lost = b === "Lost";

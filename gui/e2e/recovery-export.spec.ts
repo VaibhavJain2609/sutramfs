@@ -27,7 +27,7 @@ test("FSS-665 Recovery exports exactly the visible selected PDFs and hashes them
   const filter = deleted.getByRole("textbox", { name: "Filter deleted files" });
   await filter.fill("*.pdf");
   await expect(notes).toHaveCount(0);
-  const visibleRows = deleted.getByRole("row").filter({ has: deleted.getByRole("checkbox", { name: /^Select / }) });
+  const visibleRows = deleted.getByRole("row").filter({ has: page.getByRole("checkbox", { name: /^Select / }) });
   await expect(visibleRows).toHaveCount(pdfs.length);
   const visibleCount = await visibleRows.count();
   await expect(deleted.getByRole("button", { name: /^Recover \d+ files?$/ })).toHaveText(`Recover ${visibleCount} files`);

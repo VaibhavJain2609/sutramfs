@@ -88,6 +88,27 @@ describe("Recovery bulk export (FSS-665)", () => {
     expect(selectFile(txt.name).checked).toBe(false);
   });
 
+  it("combines an extension filter with recoverability and prunes hidden selections", () => {
+    const partialPdf = entry("/evidence/partial.PDF", { status: "deleted", recovery: "partially_overwritten" });
+    const backup = entry("/evidence/report.pdf.bak", { status: "deleted", recovery: "intact" });
+    const region = renderRecovery([pdf, txt, partialPdf, backup]);
+    fireEvent.click(region.getByRole("button", { name: "Select all recoverable" }));
+    const filter = region.getByRole("textbox", { name: "Filter deleted files" });
+
+    fireEvent.change(filter, { target: { value: "*.pdf" } });
+    expect(region.getAllByRole("checkbox", { name: /^Select / }).map((box) => box.getAttribute("aria-label")))
+      .toEqual([`Select ${pdf.name}`, `Select ${partialPdf.name}`]);
+    selectRecoverability("Intact");
+    expect(recoverButton().textContent).toBe("Recover 1 file");
+    selectRecoverability("All");
+    fireEvent.change(filter, { target: { value: "" } });
+
+    expect(selectFile(pdf.name).checked).toBe(true);
+    expect(selectFile(txt.name).checked).toBe(false);
+    expect(selectFile(partialPdf.name).checked).toBe(false);
+    expect(selectFile(backup.name).checked).toBe(false);
+  });
+
   it("downloads and lists in the SHA-256 manifest exactly the selected visible rows", async () => {
     const sha256 = "a".repeat(64);
     vi.spyOn(api, "hash").mockResolvedValue({ bytes: 1, sha256 });
@@ -110,7 +131,10 @@ describe("Recovery bulk export (FSS-665)", () => {
     await act(async () => fireEvent.click(recoverButton()));
 
     expect.soft(downloads).toEqual([
-      { name: pdf.name, href: `/api/read?handle=${volume.id}&path=${encodeURIComponent(pdf.path)}&download=1` },
+      {
+        name: pdf.name,
+        href: `/api/read?handle=${volume.id}&path=${encodeURIComponent(`entry:${pdf.entry_id}:${pdf.disk_offset}:deleted:${pdf.path}`)}&download=1&filename=${pdf.name}`,
+      },
       { name: "SHA256SUMS.txt", href: "blob:recovery-manifest" },
     ]);
     expect(DownloadUrl.createObjectURL).toHaveBeenCalledTimes(1);
@@ -123,11 +147,20 @@ describe("Recovery bulk export (FSS-665)", () => {
     const entries = Array.from({ length: 301 }, (_, i) =>
       entry(`/file-${i}.pdf`, { status: "deleted", recovery: "intact", size: 301 - i }),
     );
-    const table = renderRecovery(entries);
-    expect(table.queryByLabelText("Select file-300.pdf")).toBeNull();
-    fireEvent.click(table.getByRole("button", { name: "Select all recoverable" }));
+    const region = renderRecovery(entries);
+    const filter = region.getByRole("textbox", { name: "Filter deleted files" });
+    const lastRow = "Select file-300.pdf";
+    fireEvent.change(filter, { target: { value: "*.pdf" } });
+    expect(region.queryByLabelText(lastRow)).toBeNull();
+    fireEvent.click(region.getByRole("button", { name: "Select all recoverable" }));
     expect.soft(recoverButton().textContent).toBe("Recover 300 files");
-    fireEvent.click(table.getByRole("button", { name: "Show more (1 remaining)" }));
+    fireEvent.click(region.getByRole("button", { name: "Show more (1 remaining)" }));
     expect(selectFile("file-300.pdf").checked).toBe(false);
+
+    fireEvent.click(selectFile("file-300.pdf"));
+    selectRecoverability("All");
+    expect(region.queryByLabelText<HTMLInputElement>(lastRow)?.checked).toBe(true);
+    fireEvent.change(filter, { target: { value: "*.PDF " } });
+    expect(region.queryByLabelText<HTMLInputElement>(lastRow)?.checked).toBe(true);
   });
 });
