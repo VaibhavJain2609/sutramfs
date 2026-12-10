@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { contentDisposition } from "@/lib/content-disposition";
+import { cleanName, contentDisposition } from "@/lib/content-disposition";
 
 const BYTES = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x00, 0x0a]);
 
@@ -69,5 +69,17 @@ describe("/api/read Content-Disposition (BUG-020)", () => {
     expect(contentDisposition('a"b')).toBe(`attachment; filename="a_b"; filename*=UTF-8''a%22b`);
     expect(contentDisposition("..")).toBe(`attachment; filename="file"; filename*=UTF-8''file`);
     expect(contentDisposition("a/b\\c")).toContain(`filename*=UTF-8''a_b_c`);
+  });
+
+  it("drops bidi and line-separator characters so a name cannot disguise its extension", () => {
+    // U+202E (RIGHT-TO-LEFT OVERRIDE) renders "invoice\u202Efdp.exe" as "invoiceexe.pdf".
+    expect(cleanName("invoice\u202Efdp.exe")).toBe("invoicefdp.exe");
+    expect(contentDisposition("invoice\u202Efdp.exe")).toBe(
+      `attachment; filename="invoicefdp.exe"; filename*=UTF-8''invoicefdp.exe`,
+    );
+    // The same set Tauri's is_line_hazard drops from host file names.
+    const hazards = "\u200E\u200F\u2028\u2029\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\uFEFF";
+    expect(cleanName(`a${hazards}b.txt`)).toBe("ab.txt");
+    expect(cleanName(hazards)).toBe("file");
   });
 });

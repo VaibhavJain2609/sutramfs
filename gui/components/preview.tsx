@@ -18,13 +18,17 @@ type Tab = "auto" | "hex" | "text" | "image";
 const PREVIEW_LEN = 64 * 1024;
 
 // Content viewer for a walked file: first 64 KiB as hex / text / image.
+// `source` is what is read (an entry selector, or the path itself); `path`
+// names the file.
 export default function Preview({
   mount,
   path,
+  source = path,
   size,
 }: {
   mount: string;
   path: string;
+  source?: string;
   size: number;
 }) {
   const [tab, setTab] = useState<Tab>("auto");
@@ -40,14 +44,14 @@ export default function Preview({
     let cancelled = false;
     setLoading(true);
     api
-      .readBytes(mount, path, { preview: true, len: PREVIEW_LEN })
+      .readBytes(mount, source, { preview: true, len: PREVIEW_LEN })
       .then((b) => !cancelled && setBytes(b))
       .catch((e) => !cancelled && setErr(errMsg(e)))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [mount, path, size]);
+  }, [mount, source, size]);
 
   const imgMime = useMemo(() => {
     if (!bytes || bytes.length < 4) return null;

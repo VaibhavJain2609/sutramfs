@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { useEffect, useMemo, useState } from "react";
+import { api, entrySelector } from "@/lib/api";
 import { useToast } from "@/lib/toast";
-import { useWorkspace } from "@/lib/workspace";
+import { useWalk, useWorkspace } from "@/lib/workspace";
+import { planPathExports, WALK_INCOMPLETE, walkProvesPaths } from "@/lib/export-paths";
+import { materializeWalk } from "@/lib/walk-snapshot";
 import { errMsg, fmtBytes, fmtHex, fmtTs, isEpochTs } from "@/lib/format";
 import {
   disguiseWhy, entryState, isDisguised, isStomped, recoverLabel, siFn, STATE_STYLE,
@@ -16,7 +18,7 @@ type Tab = "overview" | "times" | "hex";
 const AUTO_HASH_LIMIT = 64 * 1024 * 1024;
 const HASH_ORDER = ["sha256", "sha1", "md5", "sha512", "blake2b512"];
 
-function Hashes({ mount, entry }: { mount: string; entry: FsEntry }) {
+function Hashes({ mount, entry, source }: { mount: string; entry: FsEntry; source: string }) {
   const toast = useToast();
   const [h, setH] = useState<Record<string, string | number> | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -28,21 +30,21 @@ function Hashes({ mount, entry }: { mount: string; entry: FsEntry }) {
     setH(null);
     setErr(null);
     setWant(entry.size <= AUTO_HASH_LIMIT);
-  }, [mount, entry.path, entry.size]);
+  }, [mount, source, entry.size]);
 
   useEffect(() => {
     if (!want) return;
     let cancelled = false;
     setLoading(true);
     api
-      .hash(mount, entry.path)
+      .hash(mount, source)
       .then((r) => !cancelled && setH(r))
       .catch((e: unknown) => !cancelled && setErr(errMsg(e)))
       .finally(() => !cancelled && setLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [want, mount, entry.path]);
+  }, [want, mount, source]);
 
   if (!want)
     return (
@@ -168,7 +170,7 @@ function TimesTab({ entry }: { entry: FsEntry }) {
 
 export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClose: () => void }) {
   const toast = useToast();
-  const { toggleBookmark, isBookmarked, addLog, addExport } = useWorkspace();
+  const { toggleBookmark, isBookmarked, addLog, addExport, caseId, startWalk } = useWorkspace();
   const [tab, setTab] = useState<Tab>("overview");
   const [saving, setSaving] = useState(false);
   const mount = entry.mount ?? "";
@@ -177,18 +179,32 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
   const disguised = isDisguised(entry);
   const marked = isBookmarked(mount, entry.path);
   const isFile = entry.kind === "file";
+  const walk = useWalk(mount);
+  // Export, hashing and preview read this exact record through its pinned
+  // selector. Only a row without exact identity falls back to its path, and
+  // then a path that may name another row is refused (FSS-665).
+  const selector = entrySelector(entry);
+  const source = selector ?? entry.path;
+  const walkComplete = walkProvesPaths(walk);
+  const unreadable = useMemo(
+    () => selector ? null : planPathExports([entry], materializeWalk(walk.entries), walkComplete).skipped[0]?.reason ?? null,
+    [selector, entry, walk.entries, walkComplete],
+  );
 
   const recover = async () => {
+    if (unreadable) return;
+    // Record the export in the case it started in, even if it finishes later (BUG-022).
+    const startCase = caseId;
     setSaving(true);
     try {
-      const res = await api.saveEntry(mount, entry.path, entry.name || undefined);
+      const res = await api.saveEntry(mount, source, entry.name || undefined);
       if (res === null) return;
       addExport({
         t: Date.now(), mount, path: entry.path, name: entry.name, bytes: res.bytes ?? entry.size, sha256: res.sha256 ?? undefined,
         modified: entry.timestamps.modified.has_value ? entry.timestamps.modified.unix_nanos : undefined,
         created: entry.timestamps.created.has_value ? entry.timestamps.created.unix_nanos : undefined,
-      });
-      addLog(`Exported ${entry.path}${res.path ? ` to ${res.path}` : ""}`);
+      }, startCase);
+      addLog(`Exported ${entry.path}${res.path ? ` to ${res.path}` : ""}`, startCase);
       if (res.path) toast.push(`Saved to ${res.path}${res.sha256 ? ` · SHA-256 ${res.sha256.slice(0, 16)}…` : ""}`, "success");
     } catch (e) {
       toast.push(errMsg(e), "error");
@@ -230,6 +246,16 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
         {entry.error && <Err msg={entry.error} />}
         {tab === "overview" && (
           <>
+            {unreadable && isFile && (
+              <Notice tone="warn" title="Cannot export this record by path">
+                {`Export and hashing are unavailable: ${unreadable}.`}
+                {unreadable === WALK_INCOMPLETE && (
+                  <Button size="sm" className="mt-2" disabled={walk.running} onClick={() => void startWalk(mount)}>
+                    Finish the walk
+                  </Button>
+                )}
+              </Notice>
+            )}
             {disguised && <Notice tone="danger" title="Disguised file">{disguiseWhy(entry)}</Notice>}
             {Object.entries(entry.meta)
               .filter(([k]) => k.startsWith("recovery_note"))
@@ -251,7 +277,7 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
                   ? [["Recoverable", `${fmtBytes(entry.recovered_bytes)} of ${fmtBytes(entry.total_bytes)}`, { mono: true }] as [string, string, { mono: boolean }]]
                   : []),
                 ["Modified", ts(entry.timestamps.modified), { mono: true }],
-                ...(isFile ? [["Hashes", <Hashes key="h" mount={mount} entry={entry} />] as [string, React.ReactNode]] : []),
+                ...(isFile && !unreadable ? [["Hashes", <Hashes key="h" mount={mount} entry={entry} source={source} />] as [string, React.ReactNode]] : []),
               ]}
             />
             {entry.allocated_ranges.length > 0 && (
@@ -288,15 +314,17 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
         )}
         {tab === "times" && <TimesTab entry={entry} />}
         {tab === "hex" &&
-          (isFile ? (
-            <Preview mount={mount} path={entry.path} size={entry.size} />
+          (isFile && unreadable ? (
+            <p className="m-0 text-[var(--color-muted)]">{`Content preview is unavailable: ${unreadable}.`}</p>
+          ) : isFile ? (
+            <Preview mount={mount} path={entry.path} source={source} size={entry.size} />
           ) : (
             <p className="m-0 text-[var(--color-muted)]">Only files have content to preview.</p>
           ))}
       </div>
 
       <div className="flex flex-wrap gap-2 border-t border-[var(--color-line-soft)] px-4.5 py-3.5">
-        <Button variant="primary" className="flex-1" size="lg" onClick={recover} disabled={!isFile || saving}>
+        <Button variant="primary" className="flex-1" size="lg" onClick={recover} disabled={!isFile || saving || !!unreadable}>
           {saving ? "Exporting…" : state === "Live" ? "Export" : "Recover & export"}
         </Button>
         <Button

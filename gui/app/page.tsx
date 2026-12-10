@@ -7,7 +7,9 @@ import { useMounts } from "@/lib/mounts";
 import { useToast } from "@/lib/toast";
 import { useActivity } from "@/lib/activity";
 import { useWorkspace } from "@/lib/workspace";
-import { RECENTS_KEY } from "@/lib/case";
+import {
+  caseRecentsKey, dismissLegacyRecentsNotice, legacyRecentsCleared, loadCaseRecents, migrateLegacyKeys, removeKeys,
+} from "@/lib/case";
 import { basename, errMsg, fmtBytes } from "@/lib/format";
 import type { DeviceInfo } from "@/lib/api";
 import type { AndroidLayout, Detection, MountInfo, Partition } from "@/lib/types";
@@ -19,28 +21,28 @@ import ProbeResults, { type MountOpts } from "@/components/evidence/probe-result
 import MountedList from "@/components/evidence/mounted-list";
 import ImageFormatsNote from "@/components/evidence/image-formats-note";
 
-
-function useRecents(): [string[], (p: string) => void] {
-  const [recents, setRecents] = useState<string[]>([]);
+function useRecents(caseId: string, mounts: MountInfo[]): [string[], () => void, number, () => void] {
+  const [loaded, setLoaded] = useState<{ caseId: string; images: string[] }>({ caseId: "", images: [] });
+  const [cleared, setCleared] = useState(0);
   useEffect(() => {
-    try {
-      setRecents(JSON.parse(localStorage.getItem(RECENTS_KEY) ?? "[]"));
-    } catch {
-      /* ignore */
-    }
+    // Runs before the workspace's own (idempotent) migration on first load.
+    migrateLegacyKeys(localStorage, sessionStorage);
+    setCleared(legacyRecentsCleared());
   }, []);
-  const push = useCallback((p: string) => {
-    setRecents((prev) => {
-      const next = [p, ...prev.filter((r) => r !== p)].slice(0, 8);
-      try {
-        localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  }, []);
-  return [recents, push];
+  useEffect(() => {
+    setLoaded({ caseId, images: loadCaseRecents(caseId) });
+  }, [caseId, mounts]);
+  const dismiss = () => {
+    dismissLegacyRecentsNotice();
+    setCleared(0);
+  };
+  const clear = () => {
+    if (!caseId) return;
+    removeKeys([caseRecentsKey(caseId)]);
+    setLoaded({ caseId, images: [] });
+  };
+  // The previous case must not render while this case's storage is loading.
+  return [loaded.caseId === caseId ? loaded.images : [], clear, cleared, dismiss];
 }
 
 const STEPS = ["Source", "Protect", "Identify", "Mount"];
@@ -80,8 +82,8 @@ export default function EvidencePage() {
   const { mounts, add } = useMounts();
   const toast = useToast();
   const { setStatus } = useActivity();
-  const { setVolume, addLog } = useWorkspace();
-  const [recents, pushRecent] = useRecents();
+  const { setVolume, addLog, caseId } = useWorkspace();
+  const [recents, clearRecents, legacyCleared, dismissLegacy] = useRecents(caseId, mounts);
 
   const [path, setPath] = useState("");
   const [draft, setDraft] = useState("");
@@ -157,7 +159,6 @@ export default function EvidencePage() {
       if (d.status === "fulfilled") {
         const results: Detection[] = d.value.results ?? [];
         setDetections(results);
-        pushRecent(path);
         const best = results.find((r) => r.confidence !== "none");
         addLog(`Attached ${basename(path)} read-only${best ? `; detected ${best.parser} (${best.confidence})` : ""}`);
       } else {
@@ -288,9 +289,22 @@ export default function EvidencePage() {
             </Button>
           </form>
 
+          {legacyCleared > 0 && (
+            <div role="status" aria-label="Recent images moved to cases" className="flex items-center justify-between gap-2 text-[12px] text-[var(--color-muted)]">
+              <span>
+                Recent images are now kept per case. The old shared list ({legacyCleared} recent image{legacyCleared === 1 ? "" : "s"}) was
+                cleared because it could not tell which case each image belonged to.
+              </span>
+              <Button size="sm" variant="ghost" onClick={dismissLegacy}>Dismiss</Button>
+            </div>
+          )}
+
           {recents.length > 0 && (
             <div>
-              <div className="mb-1.5 text-[12px] font-semibold text-[var(--color-muted)]">Recent</div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="text-[12px] font-semibold text-[var(--color-muted)]">Recent in this case</div>
+                <Button size="sm" variant="ghost" onClick={clearRecents}>Clear recent images</Button>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {recents.map((r) => (
                   <button
