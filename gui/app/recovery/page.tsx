@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, isTauri, type ExportProgress, type RebuildRow } from "@/lib/api";
 import { useMounts } from "@/lib/mounts";
 import { useToast } from "@/lib/toast";
@@ -71,8 +71,11 @@ function DeletedFiles() {
     });
   }, [gone, only, query]);
   const visible = useMemo(() => rows.slice(0, shown), [rows, shown]);
+  // "Select all" acts on the shown page; an export acts on every checked row
+  // that passes the filter, and the button states that exact count.
   const recoverable = useMemo(() => visible.filter((e) => recoveryBucket(e) !== "Lost"), [visible]);
-  const selected = useMemo(() => selectedVisible(recoverable, sel), [recoverable, sel]);
+  const filteredRecoverable = useMemo(() => rows.filter((e) => recoveryBucket(e) !== "Lost"), [rows]);
+  const selected = useMemo(() => selectedVisible(filteredRecoverable, sel), [filteredRecoverable, sel]);
   // Rows whose path also names another row cannot be read by path (FSS-665).
   const walkComplete = walkProvesPaths(walk);
   const plan = useMemo(
@@ -81,9 +84,13 @@ function DeletedFiles() {
   );
   const chosen = plan.exportable;
 
+  // Re-validate the selection when the filter changes, against every row it
+  // keeps. Streaming rows re-sort the page and must not uncheck anything.
+  const filteredRef = useRef(filteredRecoverable);
+  filteredRef.current = filteredRecoverable;
   useEffect(() => {
-    setSel((checked) => pruneSelection(checked, recoverable));
-  }, [recoverable]);
+    setSel((checked) => pruneSelection(checked, filteredRef.current));
+  }, [only, query]);
 
   const recover = async () => {
     if (!chosen.length) return;
