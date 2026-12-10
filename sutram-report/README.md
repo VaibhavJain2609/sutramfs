@@ -69,8 +69,9 @@ arrays, not omitted keys. Readers should tolerate new fields. Removing a stable
 field or changing its type requires a new major version; preserve the
 [stable-field baseline](../docs/schemas/report.v1.stable-fields.json) for v1.
 
-The schema integration tests run from a source checkout, where the published
-schema and fixtures are available. The report crate checks compatibility with
+The schema and stable-field baseline are published in the source repository,
+not bundled with the standalone crate archive. The schema integration tests
+run from a source checkout, where the schema and fixtures are available. The report crate checks compatibility with
 its FAT corpus; `sutram-cli`'s smoke tests validate reports from all ten mounted
 fixtures. Keeping those tests in the CLI avoids raising the report crate's
 Rust 1.85 MSRV: the CLI already uses the BTRFS parser, which requires Rust 1.87
@@ -78,10 +79,10 @@ for `ruzstd` 0.9.
 
 ## Deleted / recovery semantics
 
-Inherited verbatim from the parser layer — the report *classifies*, it
-does not re-judge: `allocated_ranges` for a deleted entry already lists
-only surviving extents, so `recovered_bytes`/`total_bytes` and the
-`intact`/`partial`/`lost` split are exactly what the parser proved.
+The report uses each parser's recovery classification to calculate
+`recovered_bytes`/`total_bytes` and the `intact`/`partial`/`lost` split.
+`allocated_ranges` reports the parser's source offsets; for a deleted entry,
+an extent is not by itself evidence that its bytes remain recoverable.
 
 ## Known limitations
 

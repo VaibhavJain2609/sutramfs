@@ -122,7 +122,7 @@
           "disk_offset": { "type": "integer", "minimum": 0, "description": "Byte offset of the metadata record on the mounted source." },
           "allocated_ranges": {
             "type": "array",
-            "description": "Data extents as [absolute source byte offset, byte length] pairs. For deleted entries these describe surviving extents.",
+            "description": "Parser-reported data extents as [absolute source byte offset, byte length] pairs. For deleted entries these are provenance, not a guarantee that the bytes are recoverable; see recovery and the deleted section.",
             "items": {
               "type": "array",
               "minItems": 2,

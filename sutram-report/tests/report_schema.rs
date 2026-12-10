@@ -98,7 +98,10 @@ fn check_stable_fields(schema: &Value) -> Result<(), String> {
     // Independent, append-only baseline of the properties promised to v1 consumers.
     // Keys are JSON pointers to the parent object definition in the schema.
     let baseline: Value = serde_json::from_str(STABLE_FIELDS_JSON).expect("parse v1 stable fields");
-    for (parent, fields) in baseline.as_object().expect("baseline groups") {
+    for (parent, fields) in baseline["required_fields"]
+        .as_object()
+        .expect("baseline groups")
+    {
         let object = schema
             .pointer(parent)
             .ok_or_else(|| format!("missing v1 object at {parent}"))?;
@@ -123,6 +126,17 @@ fn check_stable_fields(schema: &Value) -> Result<(), String> {
             {
                 return Err(format!("v1 field has no description: {path}"));
             }
+        }
+    }
+    // The outer array/object types alone do not protect their contents.
+    for (path, expected) in baseline["value_shapes"]
+        .as_object()
+        .expect("baseline value shapes")
+    {
+        if schema.pointer(path) != Some(expected) {
+            return Err(format!(
+                "v1 field value shape changed: {path}; expected {expected}"
+            ));
         }
     }
     Ok(())
@@ -163,6 +177,29 @@ fn v1_stable_fields_detect_coordinated_removal() {
     assert_eq!(
         check_stable_fields(&modified_schema).unwrap_err(),
         "v1 field is no longer required: /properties/files/items/properties/disk_offset"
+    );
+}
+
+#[test]
+fn v1_stable_field_shapes_detect_coordinated_extent_type_change() {
+    const OFFSET_TYPE: &str =
+        "/properties/files/items/properties/allocated_ranges/items/prefixItems/0/type";
+    let mut modified_schema = schema();
+    *modified_schema
+        .pointer_mut(OFFSET_TYPE)
+        .expect("v1 offset type") = json!("string");
+    let mut modified_report = render(common::image_a(), &ReportOptions::default());
+    for file in modified_report["files"].as_array_mut().unwrap() {
+        for extent in file["allocated_ranges"].as_array_mut().unwrap() {
+            let offset = extent[0].as_u64().expect("numeric extent offset");
+            extent[0] = json!(offset.to_string());
+        }
+    }
+    let validator = jsonschema::validator_for(&modified_schema).expect("compile weakened schema");
+    assert_valid(&validator, "FAT12 with string offsets", &modified_report);
+    assert_eq!(
+        check_stable_fields(&modified_schema).unwrap_err(),
+        format!("v1 field value shape changed: {OFFSET_TYPE}; expected \"integer\"")
     );
 }
 
