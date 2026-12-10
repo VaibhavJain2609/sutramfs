@@ -46,6 +46,8 @@ const MAX_DESCRIPTORS: usize = 512;
 const MAX_DESCRIPTOR_BYTES: u64 = 1 << 20;
 /// Cap on the whole vbmeta blob read.
 const MAX_VBMETA_BYTES: u64 = 16 << 20;
+// AOSP's AVB_PART_NAME_MAX_SIZE is 32 bytes, including its terminating NUL.
+const MAX_PARTITION_NAME_BYTES: usize = 31;
 
 /// dm-verity enforcement state as declared by the vbmeta flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,6 +448,15 @@ fn parse_descriptors(
             ));
             VbmetaDescriptor::Unknown { tag, len: nbytes }
         });
+        if strict
+            && descriptor.partition_name().is_some_and(|name| {
+                name.len() > MAX_PARTITION_NAME_BYTES || name.contains(char::is_control)
+            })
+        {
+            warnings.push(format!(
+                "vbmeta descriptor {tag} at {offset:#x}: invalid partition name (at most {MAX_PARTITION_NAME_BYTES} bytes, no control characters)"
+            ));
+        }
         out.push(descriptor);
         pos = desc_off + nbytes as usize;
     }

@@ -6,7 +6,7 @@ use sutram_io::{le, ByteSource};
 
 use super::{
     decode_footer_tail, parse_descriptors, VbmetaDescriptor, FOOTER_SCAN_BYTES, FOOTER_SIZE,
-    MAX_VBMETA_BYTES, VBMETA_HEADER_SIZE, VBMETA_MAGIC,
+    MAX_PARTITION_NAME_BYTES, MAX_VBMETA_BYTES, VBMETA_HEADER_SIZE, VBMETA_MAGIC,
 };
 use crate::{FsError, Result};
 
@@ -75,7 +75,8 @@ pub struct VbmetaHashReport {
 }
 
 impl VbmetaHashReport {
-    /// Whether at least one hash was checked, every hash matched and no unknown tags were seen.
+    /// Whether at least one whole-image hash was checked, every such hash matched
+    /// and no unknown tags were seen. Skipped hashtrees do not affect this verdict.
     pub fn all_hashes_match(&self) -> bool {
         !self.hashes.is_empty()
             && self.unknown_descriptors == 0
@@ -92,6 +93,8 @@ impl VbmetaHashReport {
 /// partition-relative views. The selected slot applies only to nonempty descriptor
 /// names without `DO_NOT_USE_AB`. Empty hash names bind to the originating partition
 /// only if it contains footer-located vbmeta; an empty chain name is invalid.
+/// The root, bindings, and descriptor partition names are limited to 31 UTF-8
+/// bytes, including any slot suffix applied when resolving a name.
 ///
 /// Metadata is resolved from a recognized footer or, if no footer is found, from
 /// offset zero. A malformed footer never falls back to offset zero. Each child
@@ -109,13 +112,10 @@ pub fn verify_vbmeta_hashes(
     partitions: &[(&str, &dyn ByteSource)],
     slot: AvbSlot,
 ) -> Result<VbmetaHashReport> {
+    validate_binding_name(root)?;
     let mut sources = BTreeMap::new();
     for &(name, source) in partitions {
-        if name.is_empty() || name.contains(char::is_control) {
-            return Err(FsError::InvalidInput {
-                msg: format!("invalid partition name {name:?}"),
-            });
-        }
+        validate_binding_name(name)?;
         if sources.insert(name, source).is_some() {
             return Err(FsError::InvalidInput {
                 msg: format!("duplicate partition binding {name:?}"),
@@ -140,6 +140,15 @@ pub fn verify_vbmeta_hashes(
     Ok(walk.report)
 }
 
+fn validate_binding_name(name: &str) -> Result<()> {
+    if name.is_empty() || name.len() > MAX_PARTITION_NAME_BYTES || name.contains(char::is_control) {
+        return Err(FsError::InvalidInput {
+            msg: format!("partition names must be nonempty, at most {MAX_PARTITION_NAME_BYTES} UTF-8 bytes, and contain no control characters"),
+        });
+    }
+    Ok(())
+}
+
 struct Walker<'a> {
     sources: BTreeMap<&'a str, &'a dyn ByteSource>,
     slot: AvbSlot,
@@ -160,7 +169,7 @@ impl<'a> Walker<'a> {
             })
     }
 
-    fn resolve_name(&self, name: &str, flags: u32) -> Result<String> {
+    fn resolve_name(&self, name: &str, flags: u32, vbmeta_offset: u64) -> Result<String> {
         if flags & !DO_NOT_USE_AB != 0 {
             return Err(FsError::unsupported(format!(
                 "{name:?}: AVB descriptor flags {flags:#x}"
@@ -175,6 +184,12 @@ impl<'a> Walker<'a> {
                 AvbSlot::B => "_b",
             }
         };
+        if name.len() + suffix.len() > MAX_PARTITION_NAME_BYTES {
+            return Err(FsError::corrupt(
+                vbmeta_offset,
+                format!("resolved partition name exceeds {MAX_PARTITION_NAME_BYTES} bytes: {name:?}{suffix}"),
+            ));
+        }
         Ok(format!("{name}{suffix}"))
     }
 
@@ -222,7 +237,7 @@ impl<'a> Walker<'a> {
                     if partition_name.is_empty() || public_key.is_empty() {
                         return Err(FsError::corrupt(node.offset, format!("{name:?}: chain descriptor lacks a partition name or delegated key")));
                     }
-                    let target = self.resolve_name(&partition_name, flags)?;
+                    let target = self.resolve_name(&partition_name, flags, node.offset)?;
                     self.visit(&target, Some(&public_key))?;
                 }
                 VbmetaDescriptor::Hash {
@@ -234,7 +249,7 @@ impl<'a> Walker<'a> {
                     flags,
                     ..
                 } => {
-                    let target = self.resolve_name(&partition_name, flags)?;
+                    let target = self.resolve_name(&partition_name, flags, node.offset)?;
                     if target.is_empty() && node.original_size.is_none() {
                         return Err(FsError::unsupported(format!(
                             "{name:?}: unnamed hash needs a footer-bearing partition image"
@@ -276,8 +291,9 @@ impl<'a> Walker<'a> {
                         status,
                     });
                 }
+                VbmetaDescriptor::Hashtree { .. } => self.report.skipped_hashtrees += 1,
                 VbmetaDescriptor::Unknown { .. } => self.report.unknown_descriptors += 1,
-                _ => {}
+                VbmetaDescriptor::Property { .. } | VbmetaDescriptor::KernelCmdline { .. } => {}
             }
         }
         self.ancestors.pop();

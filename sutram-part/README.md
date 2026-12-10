@@ -147,13 +147,17 @@ hash descriptor in that build. Use exact names; the example does not search
 the filesystem for partitions. For a capture with physical `_a` or `_b`
 partition names, specify `--slot=a` or `--slot=b` and give the root's exact
 name (e.g. `vbmeta_a`). Descriptors that set `DO_NOT_USE_AB` still use their
-unsuffixed name. An unnamed hash applies only to its own footer-bearing
+unsuffixed name. The root and explicit bindings must be nonempty; partition
+names in descriptors and bindings are limited to 31 UTF-8 bytes, including
+any selected slot suffix. An unnamed hash applies only to its own footer-bearing
 partition image.
 
-The example lists the visited vbmeta offsets and depths, then prints `Match`
-or `Mismatch` for each partition. Exit status is `0` if at least one hash
+The example lists the visited vbmeta offsets and depths, prints `Match`
+or `Mismatch` for each whole-image hash, and reports how many hashtree
+descriptors it skipped. Exit status is `0` if at least one hash
 was compared, all comparisons matched, and no unknown descriptor tags were
-seen; `1` for a completed check that did not meet those conditions; and `2`
+seen. Skipped hashtrees do not affect this hash-only result. Exit status is `1`
+for a completed check that did not meet those conditions, and `2`
 for an error that prevented completion, such as an unreadable partition,
 malformed metadata, or a digest stored only on the device. The verifier reads
 exactly the number of image bytes protected by each descriptor, using salted
@@ -167,7 +171,9 @@ separately for supported hashtrees. The walk visits at most eight chain edges
 from the root, 64 vbmeta nodes, and 32 MiB of metadata. It rejects duplicate
 named bindings, duplicate resolved hash or chain targets, cycles, and invalid
 footer ranges. The existing parse and probe APIs remain available for lenient
-inspection without a verification verdict.
+inspection without a verification verdict. If a framed hash or chain descriptor
+has a malformed payload, those APIs emit a warning and retain it as `Unknown`;
+the verifier rejects it.
 
 `VbmetaDescriptor::Hash` now exposes `salt` and `digest`, and `ChainPartition`
 exposes `public_key`, in addition to the existing length fields. Use `..` in

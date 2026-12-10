@@ -64,6 +64,7 @@ fn check() -> Result<bool, Box<dyn std::error::Error>> {
             hash.status, hash.partition_name, hash.image_size, hash.vbmeta_partition
         );
     }
+    println!("Hashtree descriptors skipped: {}", report.skipped_hashtrees);
     if report.unknown_descriptors > 0 {
         eprintln!(
             "unrecognized descriptors not checked: {}",
@@ -73,9 +74,7 @@ fn check() -> Result<bool, Box<dyn std::error::Error>> {
     if report.hashes.is_empty() {
         eprintln!("no whole-image hash descriptors compared");
     }
-    eprintln!(
-        "Hash consistency only; vbmeta was not authenticated and hashtrees were not checked."
-    );
+    eprintln!("Whole-image hash consistency only; vbmeta was not authenticated.");
     Ok(report.all_hashes_match())
 }
 
