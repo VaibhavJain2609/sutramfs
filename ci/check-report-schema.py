@@ -34,16 +34,18 @@ def major(schema):
     return int(version.split(".")[0])
 
 
-def required_paths(schema, parent=""):
+def field_paths(schema, parent=""):
     # The current contract describes records inline, including array items.
     # Open metadata maps have no fixed children to check.
-    for key in schema.get("required", []):
+    if not isinstance(schema, dict):
+        return
+    required = set(schema.get("required", []))
+    for key, property_schema in schema.get("properties", {}).items():
         escaped = key.replace("~", "~0").replace("/", "~1")
         path = f"{parent}/properties/{escaped}"
-        yield path
-        yield from required_paths(schema["properties"][key], path)
-    if isinstance(schema.get("items"), dict):
-        yield from required_paths(schema["items"], f"{parent}/items")
+        yield path, key in required
+        yield from field_paths(property_schema, path)
+    yield from field_paths(schema.get("items"), f"{parent}/items")
 
 
 def check(base, head):
@@ -52,11 +54,18 @@ def check(base, head):
     if not head or max(head) < max(base):
         raise ValueError("latest published report schema major was removed")
     for version in sorted(base.keys() & head.keys()):
-        removed = sorted(set(required_paths(base[version])) - set(required_paths(head[version])))
-        if removed:
+        old_fields = dict(field_paths(base[version]))
+        new_fields = dict(field_paths(head[version]))
+        changes = [f"{path} removed" for path in sorted(old_fields.keys() - new_fields.keys())]
+        changes += [
+            f"{path} no longer required"
+            for path in sorted(old_fields.keys() & new_fields.keys())
+            if old_fields[path] and not new_fields[path]
+        ]
+        if changes:
             raise ValueError(
-                f"required report paths removed without a major version bump (v{version}):\n"
-                + "\n".join(f"  {path}" for path in removed)
+                f"report field paths changed incompatibly without a major version bump (v{version}):\n"
+                + "\n".join(f"  {change}" for change in changes)
             )
 
 

@@ -27,12 +27,17 @@ class SchemaCompatibility(unittest.TestCase):
             cwd=self.repo, text=True,
         ).strip()
 
-    def commit_schema(self, version, fields):
+    def commit_schema(self, version, required, optional=()):
         schema = {
             "required": ["schema_version", "files"],
             "properties": {
                 "schema_version": {"const": f"{version}.0.0"},
-                "files": {"items": {"required": fields, "properties": {key: {} for key in fields}}},
+                "files": {
+                    "items": {
+                        "required": required,
+                        "properties": {key: {} for key in [*required, *optional]},
+                    },
+                },
             },
         }
         path = self.repo / f"docs/schemas/report.v{version}.schema.json"
@@ -57,6 +62,20 @@ class SchemaCompatibility(unittest.TestCase):
         head = self.commit_schema(1, ["path"])
         result = self.check(self.base, head)
         self.assertEqual(result.returncode, 1)
+        self.assertIn("/properties/files/items/properties/disk_offset", result.stderr)
+
+    def test_removing_optional_path_under_same_major_fails(self):
+        base = self.commit_schema(1, ["path", "disk_offset"], optional=["extra"])
+        head = self.commit_schema(1, ["path", "disk_offset"])
+        result = self.check(base, head)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("/properties/files/items/properties/extra", result.stderr)
+
+    def test_making_a_required_path_optional_fails(self):
+        head = self.commit_schema(1, ["path"], optional=["disk_offset"])
+        result = self.check(self.base, head)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no longer required", result.stderr)
         self.assertIn("/properties/files/items/properties/disk_offset", result.stderr)
 
     def test_new_major_can_omit_old_path(self):

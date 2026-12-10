@@ -72,12 +72,12 @@ The sets of enumerated labels are closed in v1: introducing, removing or
 renaming a label also requires a new major version. Parser-defined `meta` keys
 are open and may be added without a version bump.
 
-On pull requests, CI compares the required schema paths in the merge commit
-with its base parent. To run the same guard locally from the repository root,
-use `python3 -I ci/check-report-schema.py <base-ref> HEAD`. Run
-`python3 -I ci/test-check-report-schema.py` for synthetic Git cases that check
-first publication, additive changes, rejection of a same-major removal, and
-acceptance of a new major.
+On pull requests, CI compares declared schema fields in the merge commit
+with its base parent. For an unchanged major it rejects removing required or
+optional fields, or making a required field optional. To run the guard locally
+from the repository root, use `python3 -I ci/check-report-schema.py <base-ref> HEAD`.
+Run `python3 -I ci/test-check-report-schema.py` to exercise these checks with
+synthetic Git histories.
 
 The schema and stable-field baseline are published in the source repository,
 not bundled with the standalone crate archive. The schema integration tests
