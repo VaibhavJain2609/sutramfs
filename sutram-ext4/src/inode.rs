@@ -175,19 +175,16 @@ impl Inode {
 
     /// Decode MACB + birth + deletion timestamps.
     ///
-    /// ext4 stores `u32` seconds plus an extension field carrying 30 bits
-    /// of nanoseconds and 2 high epoch bits (`extra = nsec<<2 | sec>>32`).
+    /// ext4 stores signed 32-bit seconds plus an extension field carrying
+    /// 30 bits of nanoseconds and 2 epoch bits (`extra = nsec<<2 | epoch`).
+    /// Every time field the inode stores is reported, including all-zero
+    /// ones (the epoch, a common wiped-time signal); only the deletion time
+    /// uses 0 to mean "not deleted".
     /// Without the extension fields (ext2/rev0 or small inodes) the
     /// granularity is whole seconds.
     pub(crate) fn timestamps(&self) -> Timestamps {
-        let mut modified = ext4_ts(self.mtime, self.mtime_extra, "ext4-mtime");
-        // The inode's mtime field is present even when its stored bits are
-        // zero. Preserve that forensic signal, rather than reporting it unset.
-        if modified.raw_value == 0 {
-            modified.value = Some(0);
-        }
         Timestamps {
-            modified: Some(modified),
+            modified: Some(ext4_ts(self.mtime, self.mtime_extra, "ext4-mtime")),
             accessed: Some(ext4_ts(self.atime, self.atime_extra, "ext4-atime")),
             changed: Some(ext4_ts(self.ctime, self.ctime_extra, "ext4-ctime")),
             created: self
@@ -276,18 +273,16 @@ impl Inode {
 
 /// Decode one timestamp pair `(sec, extra)`.
 ///
-/// `extra` low 2 bits extend the epoch to 34 bits; upper 30 bits are
-/// nanoseconds. `sec == 0 && extra == 0` → unset (`value: None`), never
-/// fabricate the epoch.
+/// As in the kernel (`ext4_decode_extra_time`), `sec` is signed 32-bit
+/// seconds and `extra & 3` adds that many 2^32-second epochs; the upper 30
+/// bits of `extra` are nanoseconds. A stored zero decodes to the Unix epoch:
+/// the field exists, so its value is reported rather than hidden.
 pub(crate) fn ext4_ts(sec: u32, extra: u32, enc: &'static str) -> FsTimestamp {
-    let secs = (sec as i64) | (((extra & 0x3) as i64) << 32);
+    let secs = (sec as i32 as i64) + (((extra & 0x3) as i64) << 32);
     let nanos = (extra >> 2) as i64;
-    let value = if sec == 0 && extra == 0 {
-        None
-    } else {
-        secs.checked_mul(1_000_000_000)
-            .and_then(|v| v.checked_add(nanos))
-    };
+    let value = secs
+        .checked_mul(1_000_000_000)
+        .and_then(|v| v.checked_add(nanos));
     FsTimestamp {
         value,
         raw_value: (sec as u64) | ((extra as u64) << 32),
