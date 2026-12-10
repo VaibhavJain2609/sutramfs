@@ -28,7 +28,7 @@ const normalizeSearch = (value: string) => value.trim().toLowerCase();
 function DeletedFiles() {
   const { mounts } = useMounts();
   const toast = useToast();
-  const { volume, setVolume, ensureWalk, addLog, addExport } = useWorkspace();
+  const { volume, setVolume, ensureWalk, addLog, addExport, caseId } = useWorkspace();
   const walk = useWalk(volume);
   const mount = mounts.find((m) => m.id === volume);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -84,6 +84,8 @@ function DeletedFiles() {
   const recover = async () => {
     if (!chosen.length) return;
     const { skipped } = plan;
+    // Record the export in the case it started in, even if it finishes later (BUG-022).
+    const startCase = caseId;
     setErr(null);
     setLastSkipped([]);
     setProgress({ done: 0, total: chosen.length, current: "" });
@@ -104,7 +106,7 @@ function DeletedFiles() {
           sha256: f.sha256 ?? undefined,
           modified: e?.timestamps.modified.has_value ? e?.timestamps.modified.unix_nanos : undefined,
           created: e?.timestamps.created.has_value ? e?.timestamps.created.unix_nanos : undefined,
-        });
+        }, startCase);
       }
       if (times) {
         const head = "path,state,recovery,size,created_utc,modified_utc,accessed_utc,changed_utc,deleted_utc\n";
@@ -119,8 +121,8 @@ function DeletedFiles() {
       }
       const ok = res.files.length - failed.length;
       const protocolNote = protocolErrors.length ? " (batch protocol error)" : "";
-      addLog(`Recovered ${ok} file${ok === 1 ? "" : "s"}${manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}${skipped.length ? `; skipped ${skipped.length}` : ""}${protocolNote}`);
-      for (const s of skipped) addLog(`Skipped ${describeSkip(s)}`);
+      addLog(`Recovered ${ok} file${ok === 1 ? "" : "s"}${manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}${skipped.length ? `; skipped ${skipped.length}` : ""}${protocolNote}`, startCase);
+      for (const s of skipped) addLog(`Skipped ${describeSkip(s)}`, startCase);
       setLastSkipped(skipped);
       if (errors.length) setErr(errors.join("\n"));
       toast.push(

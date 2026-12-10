@@ -129,7 +129,12 @@ interface Ctx {
    */
   addLog: (what: string, forCase?: string) => void;
   exports: ExportRecord[];
-  addExport: (r: ExportRecord) => void;
+  /**
+   * Record an export in the current case, or in `forCase` (the caseId when
+   * the export started) so one that finishes after a case switch stays with
+   * the case it came from.
+   */
+  addExport: (r: ExportRecord, forCase?: string) => void;
   /** Last carve result, or null when it belongs to another volume. */
   carve: CarveResult | null;
   setCarve: (r: CarveResult | null) => void;
@@ -298,8 +303,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const addExport = useCallback((r: ExportRecord) => {
-    const target = caseRef.current;
+  const addExport = useCallback((r: ExportRecord, forCase?: string) => {
+    const target = forCase ?? caseRef.current;
+    if (target !== caseRef.current) {
+      // Another case is open now: file the record with its own case.
+      if (!target) {
+        pendingExports.current = [r, ...pendingExports.current].slice(0, 500);
+      } else {
+        const key = sessionExportsKey(target);
+        save(sessionStorage, key, [r, ...load<ExportRecord[]>(sessionStorage, key, [])].slice(0, 500));
+      }
+      return;
+    }
     if (!target) pendingExports.current = [r, ...pendingExports.current].slice(0, 500);
     setExports((prev) => {
       const next = [r, ...prev].slice(0, 500);

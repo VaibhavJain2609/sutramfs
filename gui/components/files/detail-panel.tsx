@@ -170,7 +170,7 @@ function TimesTab({ entry }: { entry: FsEntry }) {
 
 export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClose: () => void }) {
   const toast = useToast();
-  const { toggleBookmark, isBookmarked, addLog, addExport } = useWorkspace();
+  const { toggleBookmark, isBookmarked, addLog, addExport, caseId } = useWorkspace();
   const [tab, setTab] = useState<Tab>("overview");
   const [saving, setSaving] = useState(false);
   const mount = entry.mount ?? "";
@@ -188,6 +188,8 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
 
   const recover = async () => {
     if (unreadable) return;
+    // Record the export in the case it started in, even if it finishes later (BUG-022).
+    const startCase = caseId;
     setSaving(true);
     try {
       const res = await api.saveEntry(mount, entry.path, entry.name || undefined);
@@ -196,8 +198,8 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
         t: Date.now(), mount, path: entry.path, name: entry.name, bytes: res.bytes ?? entry.size, sha256: res.sha256 ?? undefined,
         modified: entry.timestamps.modified.has_value ? entry.timestamps.modified.unix_nanos : undefined,
         created: entry.timestamps.created.has_value ? entry.timestamps.created.unix_nanos : undefined,
-      });
-      addLog(`Exported ${entry.path}${res.path ? ` to ${res.path}` : ""}`);
+      }, startCase);
+      addLog(`Exported ${entry.path}${res.path ? ` to ${res.path}` : ""}`, startCase);
       if (res.path) toast.push(`Saved to ${res.path}${res.sha256 ? ` · SHA-256 ${res.sha256.slice(0, 16)}…` : ""}`, "success");
     } catch (e) {
       toast.push(errMsg(e), "error");
