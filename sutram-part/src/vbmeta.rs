@@ -20,6 +20,12 @@ use sutram_io::ByteSource;
 
 use crate::Result;
 
+mod verify;
+pub use verify::{
+    verify_vbmeta_hashes, AvbSlot, HashDescriptorReport, HashDescriptorStatus, VbmetaHashReport,
+    VbmetaNode,
+};
+
 /// `AvbVBMetaImageHeader.magic`.
 pub const VBMETA_MAGIC: &[u8; 4] = b"AVB0";
 /// `AvbFooter.magic` — footer sits in the last 64 bytes of its partition.
