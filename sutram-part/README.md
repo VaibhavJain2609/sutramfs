@@ -111,13 +111,23 @@ partition-relative byte offset; its descendants are skipped. Compare
 `data_blocks_checked` with `data_blocks_total` to determine whether the
 mismatch count covers the whole protected range. A `Truncated`, `Io`,
 `Corrupt`, or `Unsupported` error is not a mismatch verdict. FEC presence is
-reported from the descriptor without reading or correcting parity data.
+reported from the descriptor. The verifier checks that any declared FEC
+range fits inside the source and starts at or after the end of the tree. It
+never reads parity bytes or uses them to correct data.
 
 The verifier reads up to 1 MiB of data per chunk and keeps one hash block per
-level per worker. Large scans use up to four workers on disjoint subtrees with
-one authenticated root, using RustCrypto `sha2` for portable SHA-256 with
-hardware dispatch where supported by its default backend and no C or external
-assembly build dependencies. Results are merged in partition traversal order.
+level per worker. Large scans can read the supplied `ByteSource` concurrently
+from up to four workers on disjoint subtrees. Results and read errors are
+selected in partition traversal order rather than by worker completion time.
+An I/O error does not cancel other workers: all launched workers are joined
+before the call returns, and a blocking read can delay it. RustCrypto `sha2`
+provides portable SHA-256, with hardware dispatch where supported by its
+default backend and no C or external assembly build dependencies.
+
+**API compatibility:** `VbmetaDescriptor::Hashtree` now includes `salt` and
+`root_digest` alongside the existing length fields. Callers constructing the
+variant must populate both byte vectors. Callers matching only selected
+fields can use `..` as shown above.
 
 ### Reproduce the avbtool vector and performance check
 

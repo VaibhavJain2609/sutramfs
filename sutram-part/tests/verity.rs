@@ -123,7 +123,7 @@ fn avbtool_vector() -> (Vec<u8>, Vec<u8>) {
 }
 
 #[test]
-fn avbtool_system_vector_matches_and_localizes_one_changed_4k_block() {
+fn verity_avbtool_system_vector_matches_and_localizes_one_changed_4k_block() {
     let (mut source, vbmeta) = avbtool_vector();
     let info = parse_vbmeta(&vbmeta.as_slice()).unwrap();
     assert!(info.warnings.is_empty());
@@ -151,7 +151,7 @@ fn avbtool_system_vector_matches_and_localizes_one_changed_4k_block() {
 }
 
 #[test]
-fn reports_first_and_count_across_leaf_blocks() {
+fn verity_reports_first_and_count_across_leaf_blocks() {
     let (mut source, descriptor) = synthetic(35);
     for i in [9, 15, 16, 34] {
         source[i * DATA + 1] ^= 1;
@@ -165,7 +165,7 @@ fn reports_first_and_count_across_leaf_blocks() {
 }
 
 #[test]
-fn rejects_root_block_corruption_without_using_its_children() {
+fn verity_rejects_root_block_corruption_without_using_its_children() {
     let (mut source, descriptor) = synthetic(20);
     let tree = 20 * DATA;
     source[tree + HASH - 1] ^= 1; // authenticated padding
@@ -180,7 +180,7 @@ fn rejects_root_block_corruption_without_using_its_children() {
 }
 
 #[test]
-fn skips_unauthenticated_leaf_but_checks_authenticated_sibling() {
+fn verity_skips_unauthenticated_leaf_but_checks_authenticated_sibling() {
     let (mut source, descriptor) = synthetic(20);
     let leaf = 20 * DATA + HASH;
     source[leaf] ^= 1;
@@ -196,7 +196,7 @@ fn skips_unauthenticated_leaf_but_checks_authenticated_sibling() {
 }
 
 #[test]
-fn skips_unauthenticated_intermediate_subtree() {
+fn verity_skips_unauthenticated_intermediate_subtree() {
     let (mut source, descriptor) = synthetic(257);
     let intermediate = 257 * DATA + HASH;
     source[intermediate] ^= 1;
@@ -210,7 +210,7 @@ fn skips_unauthenticated_intermediate_subtree() {
 }
 
 #[test]
-fn large_scan_keeps_first_and_count_across_subtrees() {
+fn verity_large_scan_keeps_first_and_count_across_subtrees() {
     const BLOCKS: usize = 1025;
     let (mut source, descriptor) = synthetic(BLOCKS);
     // Failing the second child of the root leaves 256 data blocks unchecked.
@@ -237,7 +237,7 @@ fn large_scan_keeps_first_and_count_across_subtrees() {
 }
 
 #[test]
-fn single_block_uses_avbtool_direct_salted_root_without_a_partition_name() {
+fn verity_single_block_uses_avbtool_direct_salted_root_without_a_partition_name() {
     let mut source: Vec<u8> = (0..DATA).map(|i| i as u8).collect();
     let (_, mut vbmeta) = avbtool_vector();
     // Exact differences in AOSP output for a single block with no --partition_name.
@@ -312,7 +312,7 @@ impl ByteSource for Unreadable<'_> {
 }
 
 #[test]
-fn unreadable_data_or_tree_is_an_io_error_not_a_mismatch() {
+fn verity_unreadable_data_or_tree_is_an_io_error_not_a_mismatch() {
     let (source, descriptor) = synthetic(20);
     for start in [3 * DATA, 20 * DATA] {
         let unreadable = Unreadable {
@@ -328,7 +328,7 @@ fn unreadable_data_or_tree_is_an_io_error_not_a_mismatch() {
 }
 
 #[test]
-fn fec_is_reported_and_never_read_or_used_to_correct_a_mismatch() {
+fn verity_fec_is_reported_and_never_read_or_used_to_correct_a_mismatch() {
     let (mut source, mut descriptor) = synthetic(20);
     let VbmetaDescriptor::Hashtree {
         fec_num_roots,
@@ -358,7 +358,7 @@ fn fec_is_reported_and_never_read_or_used_to_correct_a_mismatch() {
 }
 
 #[test]
-fn refuses_malformed_hashtree_descriptor_without_trusting_default_fields() {
+fn verity_refuses_malformed_hashtree_descriptor_without_trusting_default_fields() {
     let (_, vbmeta) = avbtool_vector();
     let malformed = [
         (104, 168u64.to_be_bytes().to_vec()), // contradicts descriptor framing
@@ -387,7 +387,7 @@ fn refuses_malformed_hashtree_descriptor_without_trusting_default_fields() {
 }
 
 #[test]
-fn refuses_unsupported_or_persistent_root_instead_of_mismatch() {
+fn verity_refuses_unsupported_or_persistent_root_instead_of_mismatch() {
     let (source, descriptor) = synthetic(2);
     for mode in 0..4 {
         let mut invalid = descriptor.clone();
@@ -424,7 +424,7 @@ fn refuses_unsupported_or_persistent_root_instead_of_mismatch() {
 }
 
 #[test]
-fn rejects_malformed_or_overflowing_geometry() {
+fn verity_rejects_malformed_or_overflowing_geometry() {
     let (source, descriptor) = synthetic(2);
     for mode in 0..14 {
         let mut invalid = descriptor.clone();
@@ -507,7 +507,26 @@ fn rejects_malformed_or_overflowing_geometry() {
 }
 
 #[test]
-fn reports_truncation_before_reading_data_or_tree() {
+fn verity_empty_tree_may_start_at_but_not_past_partition_end() {
+    let (source, mut descriptor) = synthetic(1);
+    assert_eq!(
+        verify_verity(&source.as_slice(), &descriptor)
+            .unwrap()
+            .status,
+        VerityStatus::Match
+    );
+    let VbmetaDescriptor::Hashtree { tree_offset, .. } = &mut descriptor else {
+        unreachable!()
+    };
+    *tree_offset = source.len() as u64 + 1;
+    assert!(matches!(
+        verify_verity(&source.as_slice(), &descriptor),
+        Err(FsError::Truncated { offset, needed: 0, available: 0 }) if offset == source.len() as u64 + 1
+    ));
+}
+
+#[test]
+fn verity_reports_truncation_before_reading_data_or_tree() {
     let (source, descriptor) = synthetic(2);
     for len in [DATA, source.len() - 1] {
         assert!(matches!(

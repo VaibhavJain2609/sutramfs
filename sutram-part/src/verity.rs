@@ -50,12 +50,25 @@ pub struct VerityReport {
 /// key, the descriptor, or the partition name.** A caller making authenticity
 /// claims must establish trust in the descriptor separately. Supply a stable,
 /// partition-relative view (sparse-decoded if needed); names are not used to
-/// locate or open a source. No bytes are changed, and FEC is not used.
+/// locate or open a source. Declared FEC extents are validated; parity bytes
+/// are never read. No bytes are changed.
+///
+/// Large scans may read disjoint ranges concurrently. An error does not cancel
+/// other workers; all are joined before returning, so a blocked read can delay
+/// an error result. Read errors are returned in subtree traversal order.
 ///
 /// Returns [`VerityStatus::Mismatch`] only for a digest comparison that failed.
 /// Unsupported algorithms/versions, persistent roots, invalid geometry, and
 /// incomplete reads are errors rather than mismatch verdicts.
 pub fn verify_verity(src: &dyn ByteSource, descriptor: &VbmetaDescriptor) -> Result<VerityReport> {
+    verify_verity_with_workers(src, descriptor, worker_count)
+}
+
+fn verify_verity_with_workers(
+    src: &dyn ByteSource,
+    descriptor: &VbmetaDescriptor,
+    choose_workers: impl FnOnce(u64) -> usize,
+) -> Result<VerityReport> {
     let VbmetaDescriptor::Hashtree {
         dm_verity_version,
         image_size,
@@ -209,7 +222,7 @@ pub fn verify_verity(src: &dyn ByteSource, descriptor: &VbmetaDescriptor) -> Res
     };
     if let Some((root, children)) = levels.split_first_mut() {
         if let Some((_, digests)) = verifier.read_tree(root, 0, root_digest)? {
-            let workers = worker_count(*image_size).min(digests.len() / DIGEST_SIZE);
+            let workers = choose_workers(*image_size).min(digests.len() / DIGEST_SIZE);
             if children.is_empty() {
                 verifier.check_data(0, digests)?;
             } else if workers > 1 {
@@ -394,3 +407,6 @@ impl Verifier<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
