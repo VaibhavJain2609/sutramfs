@@ -364,6 +364,17 @@ pub struct SaveEntryArgs {
     pub suggested_name: Option<String>,
 }
 
+/// Validate a save request and choose the file name offered in the dialog.
+fn save_entry_name(args: &SaveEntryArgs) -> Result<String, String> {
+    check_handle(&args.handle)?;
+    check_fs_path(&args.path)?;
+    Ok(safe_file_name(
+        args.suggested_name
+            .as_deref()
+            .unwrap_or_else(|| args.path.rsplit('/').next().unwrap_or("file")),
+    ))
+}
+
 /// Download replacement: native save dialog, then a Rust-side write.
 /// Returns null if the user cancelled.
 #[tauri::command]
@@ -372,13 +383,7 @@ pub async fn save_entry(
     app: AppHandle,
     daemon: State<'_, Daemon>,
 ) -> Result<Option<SaveResult>, String> {
-    check_handle(&args.handle)?;
-    check_fs_path(&args.path)?;
-    let name = safe_file_name(
-        args.suggested_name
-            .as_deref()
-            .unwrap_or_else(|| args.path.rsplit('/').next().unwrap_or("file")),
-    );
+    let name = save_entry_name(&args)?;
     let Some(dest) = dialogs::save_file(&app, &name).await? else {
         return Ok(None);
     };
@@ -1084,6 +1089,18 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"abc");
         assert!(EntryOutput::open(&target, false, &daemon).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_entry_accepts_a_record_selector_for_a_maximum_length_path() {
+        // The path inside a selector gets the full path limit, as in export.
+        let path = format!("/{}", "a".repeat(super::super::MAX_PATH_LEN - 1));
+        let args = |path: String| SaveEntryArgs { handle: "mh-test".into(), path, suggested_name: None };
+        let selector = format!("entry:9223372036854775809:512:deleted:{path}");
+        assert_eq!(save_entry_name(&args(selector)).unwrap(), safe_file_name(&path[1..]));
+        assert!(save_entry_name(&args(format!("entry:1:2:deleted:{path}a"))).is_err());
+        assert!(save_entry_name(&args(format!("entry:{}:2:deleted:/x", "1".repeat(80)))).is_err());
+        assert!(save_entry_name(&args("entry:1:2:deleted:/x\0".into())).is_err());
     }
 
     #[test]
