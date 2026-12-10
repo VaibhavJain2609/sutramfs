@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use sutram_io::ByteSource;
-use sutram_part::*;
 use sutram_part::fbe::find_crypt_footer;
+use sutram_part::*;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
