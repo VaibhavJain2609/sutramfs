@@ -53,9 +53,20 @@ describe("Evidence page case-scoped recent images (BUG-018)", () => {
   it("does not disclose legacy recents or persist an attached-but-unmounted image", async () => {
     const old = "sutramfs.recent-images";
     localStorage.setItem(old, JSON.stringify(["/old/legacy.dd"]));
-    renderEvidence();
+    const view = renderEvidence();
     expect(screen.queryByRole("button", { name: "legacy.dd" })).toBeNull();
     expect(localStorage.getItem(old)).toBeNull();
+    // The one-time migration says what happened instead of silently
+    // dropping the list, without repeating any of its paths.
+    const notice = await screen.findByRole("status", { name: "Recent images moved to cases" });
+    expect(notice.textContent).toMatch(/1 recent image/);
+    expect(notice.textContent).not.toContain("legacy");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("status", { name: "Recent images moved to cases" })).toBeNull();
+    view.unmount();
+    renderEvidence();
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Image or device path" })).toBeTruthy());
+    expect(screen.queryByRole("status", { name: "Recent images moved to cases" })).toBeNull();
 
     await attach("/cases/unmounted.dd");
     expect(screen.queryByRole("button", { name: "unmounted.dd" })).toBeNull();
@@ -79,6 +90,21 @@ describe("Evidence page case-scoped recent images (BUG-018)", () => {
     expect(localStorage.getItem(caseKey(caseIdFor([a]), "recent-images"))).toBe(JSON.stringify([a]));
     expect(localStorage.getItem(caseKey(caseIdFor([b]), "recent-images"))).toBe(JSON.stringify([b]));
     expect(localStorage.getItem("sutramfs.recent-images")).toBeNull();
+  });
+
+  it("lists every image of a case that a second image joined, and keeps each case's history", async () => {
+    const a = "/cases/A.dd";
+    const b = "/cases/B.dd";
+    renderEvidence();
+    fireEvent.click(await attach(a));
+    await screen.findByRole("button", { name: "A.dd" });
+    fireEvent.click(await attach(b));
+    await screen.findByRole("button", { name: "B.dd" });
+    // A + B is one case: both of its images are recent in it.
+    expect(screen.getByRole("button", { name: "A.dd" })).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(caseKey(caseIdFor([a, b]), "recent-images"))!).sort()).toEqual([a, b]);
+    // Case A alone keeps its own history.
+    expect(localStorage.getItem(caseKey(caseIdFor([a]), "recent-images"))).toBe(JSON.stringify([a]));
   });
 
   it("loads an existing case's recent images without exposing them before its mounts are restored", async () => {
