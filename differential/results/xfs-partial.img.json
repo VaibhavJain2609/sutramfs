@@ -1,0 +1,547 @@
+{
+ "image": "xfs-partial.img",
+ "path": "images/xfs-partial.img",
+ "config": {
+  "name": "xfs-partial.img",
+  "path": "images/xfs-partial.img",
+  "fs": "xfs",
+  "id_mode": "inode",
+  "case_insensitive": false,
+  "generated_by": "make_xfs_partial.py",
+  "generate_note": "generate with the Docker command in differential/README.md",
+  "truth": "images/xfs-partial.truth.json",
+  "tsk_skip": "XFS is not supported by the TSK reference"
+ },
+ "generated_at": "2026-12-09T17:46:07Z",
+ "image_sha256": "6fa481a5aa21c54d3750a1bf647542488659eff90559a907650f18fa3b71a20e",
+ "image_bytes": 402653184,
+ "sutram_detect": {
+  "best": "xfs",
+  "rc": 0,
+  "stderr": ""
+ },
+ "sutram": {
+  "entries": 7,
+  "walk_errors": [
+   "ERROR corrupt structure at 0x200: AGF CRC mismatch",
+   "ERROR corrupt structure at 0x400: AGI CRC mismatch",
+   "ERROR corrupt structure at 0x6000200: AGF CRC mismatch",
+   "ERROR corrupt structure at 0x6000400: AGI CRC mismatch",
+   "ERROR corrupt structure at 0xc000200: AGF CRC mismatch",
+   "ERROR corrupt structure at 0xc000400: AGI CRC mismatch",
+   "ERROR corrupt structure at 0x12000200: AGF CRC mismatch",
+   "ERROR corrupt structure at 0x12000400: AGI CRC mismatch"
+  ],
+  "rc": 0,
+  "info": {
+   "rc": 0,
+   "stderr": "",
+   "type": "XFS v5",
+   "uuid": "10731073-1073-4073-8073-107310731073",
+   "block_size": "4096",
+   "blocks": "98304",
+   "free_blocks": "11669",
+   "nodes": "64",
+   "meta.features_log_incompat": "0x0",
+   "meta.sb_crc_ok": "true",
+   "meta.icount": "64",
+   "meta.sectsize": "512",
+   "meta.agcount": "4",
+   "meta.dirblklog": "0",
+   "meta.version": "5",
+   "meta.features_compat": "0x0",
+   "meta.features2": "0x18a",
+   "meta.spinodes": "true",
+   "meta.meta_uuid": "00000000-0000-0000-0000-000000000000",
+   "meta.log": "internal log at fsblock 0x10006 (16384 blocks); log region present; parsed via journal_events(), replay not implemented",
+   "meta.agf_freeblks_total": "11653",
+   "meta.versionnum": "0xb4b5",
+   "meta.xlog_ops": "0",
+   "meta.features_ro_compat": "0xd",
+   "meta.finobt": "true",
+   "meta.sb_lsn": "0x100000029",
+   "meta.agblocks": "24576",
+   "meta.bigtime": "true",
+   "meta.features_incompat": "0xb",
+   "meta.xlog_records": "0",
+   "meta.inodesize": "512",
+   "meta.rootino": "0x80",
+   "meta.ifree": "58",
+   "meta.agi_freecount_total": "58",
+   "meta.inopblock": "8"
+  },
+  "hash_notes": []
+ },
+ "truth": {
+  "status": "scored",
+  "version": 1,
+  "coordinate_space": {
+   "stream": "decoded",
+   "scope": "whole-image"
+  },
+  "generation": {
+   "container": "debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e",
+   "command": "python3 /fixture/make_xfs_partial.py --output-dir /output",
+   "kernel": "6.12.76-linuxkit",
+   "architecture": "aarch64",
+   "xfsprogs": "xfs_db version 6.1.0",
+   "e2fsprogs": "1.47.0-2+b2",
+   "python": "Python 3.11.2",
+   "mkfs_geometry": "meta-data=<loop>             isize=512    agcount=4, agsize=24576 blks\n         =                       sectsz=512   attr=2, projid32bit=1\n         =                       crc=1        finobt=1, sparse=1, rmapbt=0\n         =                       reflink=1    bigtime=1 inobtcount=1 nrext64=0\ndata     =                       bsize=4096   blocks=98304, imaxpct=25\n         =                       sunit=0      swidth=0 blks\nnaming   =version 2              bsize=4096   ascii-ci=0, ftype=1\nlog      =internal log           bsize=4096   blocks=16384, version=2\n         =                       sectsz=512   sunit=0 blks, lazy-count=1\nrealtime =none                   extsz=4096   blocks=0, rtextents=0\nDiscarding blocks...Done.",
+   "filefrag": {
+    "/control.bin": "Filesystem type is: 58465342\nFile size of control.bin is 4096 (1 block of 4096 bytes)\n ext:     logical_offset:        physical_offset: length:   expected: flags:\n   0:        0..       0:         10..        10:      1:             last,eof\ncontrol.bin: 1 extent found\n",
+    "/target-a.bin": "Filesystem type is: 58465342\nFile size of target-a.bin is 33554432 (8192 blocks of 4096 bytes)\n ext:     logical_offset:        physical_offset: length:   expected: flags:\n   0:        0..    8191:         24..      8215:   8192:             last,eof\ntarget-a.bin: 1 extent found\n",
+    "/reuse-b.bin": "Filesystem type is: 58465342\nFile size of reuse-b.bin is 8388608 (2048 blocks of 4096 bytes)\n ext:     logical_offset:        physical_offset: length:   expected: flags:\n   0:        0..    2047:         24..      2071:   2048:             last,eof\nreuse-b.bin: 1 extent found\n"
+   }
+  },
+  "files": [
+   {
+    "truth": {
+     "path": "/control.bin",
+     "deleted": false,
+     "size": 4096,
+     "original_sha256": "dc612167e7ebeb092d34fee605bc996a076fa047691a75fe8e4579a3286d671f",
+     "disk_offset": 67072,
+     "original_extents": [
+      {
+       "logical_offset": 0,
+       "offset": 40960,
+       "length": 4096
+      }
+     ],
+     "surviving_ranges": [
+      {
+       "logical_offset": 0,
+       "offset": 40960,
+       "length": 4096,
+       "sha256": "dc612167e7ebeb092d34fee605bc996a076fa047691a75fe8e4579a3286d671f"
+      }
+     ],
+     "overwritten_ranges": [],
+     "recovery_state": "live",
+     "recovered_bytes": 4096,
+     "recovered_sha256": "dc612167e7ebeb092d34fee605bc996a076fa047691a75fe8e4579a3286d671f"
+    },
+    "matched_by": "disk_offset",
+    "sutram": {
+     "path": "/control.bin",
+     "id": "131",
+     "type": "file",
+     "size": 4096,
+     "allocated": true,
+     "status": "live",
+     "times": {
+      "m": 1704153600.0,
+      "a": 1704153600.0,
+      "c": 1796835625.45731,
+      "b": 1796835625.44931
+     },
+     "addr": 67072,
+     "sha256": "dc612167e7ebeb092d34fee605bc996a076fa047691a75fe8e4579a3286d671f",
+     "hash_bytes": 4096,
+     "meta": {
+      "dirent_offset": "0x100b6",
+      "nblocks": "1",
+      "flags2": "0x8",
+      "inode": "131",
+      "uid": "0",
+      "gid": "0",
+      "mode": "0o100644",
+      "next_unlinked": "0xffffffff",
+      "dirent_ftype": "1",
+      "flags": "0x0",
+      "nlink": "1",
+      "inode_crc_ok": "true",
+      "inode_offset": "0x10600",
+      "di_format": "extents",
+      "inode_version": "3",
+      "generation": "2394709956"
+     },
+     "time_raw": {
+      "m": {
+       "raw": 3851637248000000000,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1704153600000000000
+      },
+      "a": {
+       "raw": 3851637248000000000,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1704153600000000000
+      },
+      "c": {
+       "raw": 3944319273457310001,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1796835625457310001
+      },
+      "b": {
+       "raw": 3944319273449310001,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1796835625449310001
+      }
+     },
+     "allocated_ranges": [
+      [
+       40960,
+       4096
+      ]
+     ]
+    },
+    "checks": {
+     "entry": "pass",
+     "kind": "pass",
+     "allocation": "pass",
+     "size": "pass",
+     "disk_offset": "pass",
+     "state": "pass",
+     "claimed_bytes": "pass",
+     "ranges": "pass",
+     "content": "pass"
+    },
+    "failures": [],
+    "unscored": {},
+    "claim": {
+     "state": "live",
+     "recovered_bytes": 4096,
+     "total_bytes": 4096
+    },
+    "range_counts": {
+     "surviving_bytes": 4096,
+     "cited_bytes": 4096,
+     "extra_cited_bytes": 0,
+     "missing_cited_bytes": 0
+    },
+    "observed_recovered_bytes": 4096
+   },
+   {
+    "truth": {
+     "path": "/target-a.bin",
+     "deleted": true,
+     "size": 33554432,
+     "original_sha256": "145444526b65724d5a9b0d9e38cb24fd6b3151acb26ff2d2fb598ca0ca2fb160",
+     "disk_offset": 67584,
+     "original_extents": [
+      {
+       "logical_offset": 0,
+       "offset": 98304,
+       "length": 33554432
+      }
+     ],
+     "surviving_ranges": [
+      {
+       "logical_offset": 8388608,
+       "offset": 8486912,
+       "length": 25165824,
+       "sha256": "f38859ab7f611745e2c5c611943e875e2ac346dd7ab2e79d2f04ebb955aa5c05"
+      }
+     ],
+     "overwritten_ranges": [
+      {
+       "logical_offset": 0,
+       "offset": 98304,
+       "length": 8388608
+      }
+     ],
+     "recovery_state": "partial",
+     "recovered_bytes": 25165824,
+     "recovered_sha256": "f38859ab7f611745e2c5c611943e875e2ac346dd7ab2e79d2f04ebb955aa5c05"
+    },
+    "matched_by": "disk_offset",
+    "sutram": {
+     "path": "/$ORPHANED/0x84",
+     "id": "132",
+     "type": "other",
+     "size": 0,
+     "allocated": false,
+     "status": "deleted:intact",
+     "times": {
+      "m": 1704153600.0,
+      "a": 1704153600.0,
+      "c": 1796835625.76931,
+      "b": 1796835625.45731
+     },
+     "addr": 67584,
+     "meta": {
+      "next_unlinked": "0xffffffff",
+      "flags": "0x0",
+      "inode_source": "inobt+finobt (recently freed chunk)",
+      "mode": "0o0",
+      "uid": "0",
+      "generation": "4261416416",
+      "inode": "132",
+      "inode_crc_ok": "true",
+      "nlink": "0",
+      "inode_version": "3",
+      "nblocks": "0",
+      "flags2": "0x8",
+      "di_format": "extents",
+      "inode_offset": "0x10800",
+      "gid": "0"
+     },
+     "time_raw": {
+      "m": {
+       "raw": 3851637248000000000,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1704153600000000000
+      },
+      "a": {
+       "raw": 3851637248000000000,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1704153600000000000
+      },
+      "c": {
+       "raw": 3944319273769310001,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1796835625769310001
+      },
+      "b": {
+       "raw": 3944319273457310001,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1796835625457310001
+      }
+     },
+     "allocated_ranges": []
+    },
+    "checks": {
+     "entry": "pass",
+     "kind": "fail",
+     "allocation": "pass",
+     "size": "fail",
+     "disk_offset": "pass",
+     "state": "fail",
+     "claimed_bytes": "fail",
+     "ranges": "fail",
+     "content": "fail"
+    },
+    "failures": [
+     "false_intact",
+     "wrong_kind",
+     "wrong_size",
+     "wrong_state",
+     "wrong_claimed_bytes",
+     "missing_cited_bytes",
+     "no_recovered_stream"
+    ],
+    "unscored": {},
+    "claim": {
+     "state": "intact",
+     "recovered_bytes": 0,
+     "total_bytes": 0
+    },
+    "range_counts": {
+     "surviving_bytes": 25165824,
+     "cited_bytes": 0,
+     "extra_cited_bytes": 0,
+     "missing_cited_bytes": 25165824
+    },
+    "observed_recovered_bytes": 0
+   },
+   {
+    "truth": {
+     "path": "/reuse-b.bin",
+     "deleted": false,
+     "size": 8388608,
+     "original_sha256": "b6a7ecadb3d98e2e0dd57f2666e6e24b7f818ff05b586a67342b93d9bac4764d",
+     "disk_offset": 68096,
+     "original_extents": [
+      {
+       "logical_offset": 0,
+       "offset": 98304,
+       "length": 8388608
+      }
+     ],
+     "surviving_ranges": [
+      {
+       "logical_offset": 0,
+       "offset": 98304,
+       "length": 8388608,
+       "sha256": "b6a7ecadb3d98e2e0dd57f2666e6e24b7f818ff05b586a67342b93d9bac4764d"
+      }
+     ],
+     "overwritten_ranges": [],
+     "recovery_state": "live",
+     "recovered_bytes": 8388608,
+     "recovered_sha256": "b6a7ecadb3d98e2e0dd57f2666e6e24b7f818ff05b586a67342b93d9bac4764d"
+    },
+    "matched_by": "disk_offset",
+    "sutram": {
+     "path": "/reuse-b.bin",
+     "id": "133",
+     "type": "file",
+     "size": 8388608,
+     "allocated": true,
+     "status": "live",
+     "times": {
+      "m": 1704153600.0,
+      "a": 1704153600.0,
+      "c": 1796835626.53131,
+      "b": 1796835625.76031
+     },
+     "addr": 68096,
+     "sha256": "b6a7ecadb3d98e2e0dd57f2666e6e24b7f818ff05b586a67342b93d9bac4764d",
+     "hash_bytes": 8388608,
+     "meta": {
+      "inode": "133",
+      "inode_crc_ok": "true",
+      "flags": "0x0",
+      "next_unlinked": "0xffffffff",
+      "flags2": "0x8",
+      "dirent_offset": "0x100c9",
+      "uid": "0",
+      "nlink": "1",
+      "generation": "3762464606",
+      "di_format": "extents",
+      "gid": "0",
+      "inode_version": "3",
+      "nblocks": "2048",
+      "inode_offset": "0x10a00",
+      "mode": "0o100644",
+      "dirent_ftype": "1"
+     },
+     "time_raw": {
+      "m": {
+       "raw": 3851637248000000000,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1704153600000000000
+      },
+      "a": {
+       "raw": 3851637248000000000,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1704153600000000000
+      },
+      "c": {
+       "raw": 3944319274531310001,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1796835626531310001
+      },
+      "b": {
+       "raw": 3944319273760310001,
+       "enc": "xfs-bigtime-ns",
+       "gran_s": 1e-09,
+       "value_ns": 1796835625760310001
+      }
+     },
+     "allocated_ranges": [
+      [
+       98304,
+       8388608
+      ]
+     ]
+    },
+    "checks": {
+     "entry": "pass",
+     "kind": "pass",
+     "allocation": "pass",
+     "size": "pass",
+     "disk_offset": "pass",
+     "state": "pass",
+     "claimed_bytes": "pass",
+     "ranges": "pass",
+     "content": "pass"
+    },
+    "failures": [],
+    "unscored": {},
+    "claim": {
+     "state": "live",
+     "recovered_bytes": 8388608,
+     "total_bytes": 8388608
+    },
+    "range_counts": {
+     "surviving_bytes": 8388608,
+     "cited_bytes": 8388608,
+     "extra_cited_bytes": 0,
+     "missing_cited_bytes": 0
+    },
+    "observed_recovered_bytes": 8388608
+   }
+  ],
+  "metrics": {
+   "truth_files": 3,
+   "matched_files": 3,
+   "files_with_failures": 1,
+   "files_with_unscored_checks": 0,
+   "checks": {
+    "entry": {
+     "pass": 3,
+     "fail": 0,
+     "unscored": 0
+    },
+    "kind": {
+     "pass": 2,
+     "fail": 1,
+     "unscored": 0
+    },
+    "allocation": {
+     "pass": 3,
+     "fail": 0,
+     "unscored": 0
+    },
+    "size": {
+     "pass": 2,
+     "fail": 1,
+     "unscored": 0
+    },
+    "state": {
+     "pass": 2,
+     "fail": 1,
+     "unscored": 0
+    },
+    "claimed_bytes": {
+     "pass": 2,
+     "fail": 1,
+     "unscored": 0
+    },
+    "ranges": {
+     "pass": 2,
+     "fail": 1,
+     "unscored": 0
+    },
+    "disk_offset": {
+     "pass": 3,
+     "fail": 0,
+     "unscored": 0
+    },
+    "content": {
+     "pass": 2,
+     "fail": 1,
+     "unscored": 0
+    }
+   },
+   "failure_counts": {
+    "false_intact": 1,
+    "wrong_kind": 1,
+    "wrong_size": 1,
+    "wrong_state": 1,
+    "wrong_claimed_bytes": 1,
+    "missing_cited_bytes": 1,
+    "no_recovered_stream": 1
+   },
+   "surviving_bytes": 33558528,
+   "cited_bytes": 8392704,
+   "extra_cited_bytes": 0,
+   "missing_cited_bytes": 25165824
+  }
+ },
+ "references": {
+  "tsk": {
+   "tool": "tsk",
+   "skipped": "XFS is not supported by the TSK reference"
+  }
+ },
+ "tool_versions": {
+  "sutram": "sutramfs @ 4154ea4",
+  "tsk": "The Sleuth Kit ver 4.15.0",
+  "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
+  "hashwalk": "built"
+ }
+}

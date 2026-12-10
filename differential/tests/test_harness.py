@@ -1,0 +1,125 @@
+"""Regression tests for tool output handling and truth CLI gating."""
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import run as harness_run
+from harness import compare, report, truth
+from harness.sutram import Sutram
+
+
+def live_file():
+    return Sutram._record({"path": "/test", "name": "test", "entry_id": 1, "disk_offset": 20,
+                           "kind": "file", "size": 1, "status": "live", "allocated_ranges": [[100, 1]]})
+
+
+class HashWalkTests(unittest.TestCase):
+    def test_duplicate_listing_identity_cannot_share_one_hash(self):
+        sut = Sutram(Path("cli"), None, None)
+        sut.hashwalk = Path("hashwalk")
+        recs = [live_file(), live_file()]
+        item = {"path": "/test", "entry_id": 1, "disk_offset": 20, "status": "live",
+                "sha256": "9" * 64, "bytes": 1, "error": None}
+        proc = subprocess.CompletedProcess([], 0, stdout=json.dumps(item), stderr="")
+        with patch("harness.sutram.run", return_value=proc):
+            notes, outage = sut.hash_entries(Path("disk"), [], recs, 10)
+        self.assertIsNone(outage)
+        self.assertTrue(notes)
+        for rec in recs:
+            self.assertIsNone(rec.sha256)
+            self.assertIn("ambiguous", rec.hash_note)
+
+    def test_failed_hashwalk_is_a_global_outage(self):
+        sut = Sutram(Path("cli"), None, None)
+        sut.hashwalk = Path("hashwalk")
+        proc = subprocess.CompletedProcess([], 1, stdout="", stderr="helper failed")
+        with patch("harness.sutram.run", return_value=proc):
+            _, outage = sut.hash_entries(Path("disk"), [], [live_file()], 10)
+        self.assertIn("helper failed", outage)
+
+    def test_legacy_comparison_counts_open_and_read_errors_without_a_sutram_hash(self):
+        s = live_file()
+        ref = replace(s, tool="tsk", sha256="9" * 64, hash_bytes=1)
+        matching = compare.Matching(pairs=[compare.Pair(ref, s, "path")])
+        cfg = {"fs": "fat"}
+        for allocated in (True, False):
+            ref.allocated = s.allocated = allocated
+            ref.status = "live" if allocated else "deleted"
+            s.status = "live" if allocated else "deleted:partially overwritten (0/1 bytes recoverable)"
+            for note in ("open: permission denied", "read: unexpected end", "truncated:max-bytes"):
+                with self.subTest(allocated=allocated, note=note):
+                    s.hash_note = note
+                    diffs = compare.diff(matching, cfg, "inode")
+                    metric = "content_allocated" if allocated else "content_deleted"
+                    metrics = compare.metrics(matching, diffs, cfg)[metric]
+                    expected = int(not note.startswith("truncated:"))
+                    self.assertEqual(len(diffs), expected)
+                    self.assertEqual(metrics["compared"], expected)
+                    self.assertEqual(metrics["mismatch"], expected)
+
+
+class TruthCliTests(unittest.TestCase):
+    def invoke(self, provenance, *flags):
+        cfg = {"name": "sample.img", "truth": "missing.truth.json"}
+        result = {"image": "sample.img", "config": cfg, "truth": provenance}
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()) as stderr:
+            here = Path(tmp)
+            cli = here / "sutramfs"
+            cli.touch()
+            missing = here / "missing"
+            args = ["run.py", "--tools", "", "--cli", str(cli), *flags]
+            with patch.object(harness_run, "HERE", here), patch.object(harness_run, "HASHWALK", missing), \
+                 patch.object(harness_run, "DECODE", missing), patch.object(harness_run.Sutram, "version"), \
+                 patch.object(harness_run, "load_manifest", return_value=[cfg]), \
+                 patch.object(harness_run, "process", return_value=result), \
+                 patch.object(harness_run.report, "summary", return_value="summary"), \
+                 patch.object(sys, "argv", args):
+                code = harness_run.main()
+            self.assertTrue((here / "results/sample.img.json").is_file())
+            self.assertTrue((here / "results/SUMMARY.md").is_file())
+            return code, stderr.getvalue()
+
+    def test_fail_on_truth_gates_failed_checks_and_unscored_sidecar_but_writes_reports(self):
+        failed = {"status": "scored", "metrics": {"files_with_failures": 1, "files_with_unscored_checks": 0}}
+        partial = {"status": "scored", "metrics": {"files_with_failures": 0, "files_with_unscored_checks": 1}}
+        clean = {"status": "scored", "metrics": {"files_with_failures": 0, "files_with_unscored_checks": 0}}
+        unscored = {"status": "unscored", "reason": "sidecar missing"}
+        self.assertEqual(self.invoke(failed)[0], 0)
+        self.assertEqual(self.invoke(partial)[0], 0)
+        self.assertEqual(self.invoke(failed, "--fail-on-truth")[0], 1)
+        self.assertEqual(self.invoke(partial, "--fail-on-truth")[0], 1)
+        self.assertEqual(self.invoke(unscored, "--fail-on-truth")[0], 1)
+        self.assertEqual(self.invoke(clean, "--fail-on-truth")[0], 0)
+
+    def test_missing_helpers_warn_on_stderr(self):
+        _, stderr = self.invoke({"status": "unscored"})
+        self.assertIn("[warning]", stderr)
+        self.assertIn("content checks will be unscored", stderr)
+        self.assertIn("decoded-image truth and container checks will be unscored", stderr)
+        self.assertIn("--build", stderr)
+
+
+class TruthReportTests(unittest.TestCase):
+    def test_report_describes_and_counts_survival_for_a_missing_entry(self):
+        sidecar = {"version": 1, "coordinate_space": truth.coordinates([]), "files": [
+            {"path": "/absent", "deleted": True,
+             "surviving_ranges": [{"logical_offset": 0, "offset": 100, "length": 8}]},
+        ]}
+        result = {"image": "sample.img", "truth": truth.score(sidecar, [])}
+        summary = report.summary([result], {}, "sutram")
+        self.assertIn("Byte totals cover every truth file with known surviving ranges, including missing entries.",
+                      summary)
+        self.assertIn("| sample.img | 1 | 0 | 1 | 1 | 8 | 0 | 8 |", summary)
+
+
+if __name__ == "__main__":
+    unittest.main()

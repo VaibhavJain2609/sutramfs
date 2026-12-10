@@ -146,6 +146,15 @@ def _content_comparable(p: Pair) -> bool:
             and p.sut.status == "deleted:intact" and p.ref.status == "deleted")
 
 
+def _content_matches(p: Pair) -> bool | None:
+    """None means not compared; an explicit file read/open error is a mismatch."""
+    if not p.ref.sha256 or p.ref.allocated != p.sut.allocated:
+        return None
+    if (p.sut.hash_note or "").startswith(("read:", "open:")):
+        return False
+    return p.sut.sha256 == p.ref.sha256 if p.sut.sha256 and _content_comparable(p) else None
+
+
 def _floor(x: float) -> int:
     return math.floor(x + 1e-9)
 
@@ -199,11 +208,9 @@ def diff(m: Matching, cfg: dict, id_mode: str) -> list[dict[str, Any]]:
             if abs(delta) > tol.get(f, 1):
                 d("time", p, field=f, ref_value=tv, sutram_value=sv, delta_s=delta,
                   tolerance_s=tol.get(f, 1), sutram_raw=s.time_raw.get(f))
-        if t.type == "file" and s.type == "file" and _content_comparable(p):
-            if t.sha256 and s.sha256:
-                if t.sha256 != s.sha256:
-                    d("content", p, ref_sha256=t.sha256, ref_bytes=t.hash_bytes,
-                      sutram_sha256=s.sha256, sutram_bytes=s.hash_bytes)
+        if t.type == "file" and s.type == "file" and _content_matches(p) is False:
+            d("content", p, ref_sha256=t.sha256, ref_bytes=t.hash_bytes,
+              sutram_sha256=s.sha256, sutram_bytes=s.hash_bytes)
     return out
 
 
@@ -234,8 +241,8 @@ def metrics(m: Matching, diffs: list[dict[str, Any]], cfg: dict) -> dict[str, An
     def content(alloc: bool) -> dict[str, int]:
         sel = [p for p in pairs if p.ref.type == "file" and p.sut.type == "file"
                and p.ref.allocated == alloc and p.sut.allocated == alloc]
-        cmp_ = [p for p in sel if p.ref.sha256 and p.sut.sha256 and _content_comparable(p)]
-        eq = sum(1 for p in cmp_ if p.ref.sha256 == p.sut.sha256)
+        cmp_ = [equal for p in sel if (equal := _content_matches(p)) is not None]
+        eq = sum(cmp_)
         return {"pairs": len(sel), "compared": len(cmp_), "equal": eq, "mismatch": len(cmp_) - eq,
                 "not_comparable": len(sel) - len(cmp_)}
 

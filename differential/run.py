@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -24,21 +25,22 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
-from harness import compare, report  # noqa: E402
+from harness import compare, report, truth  # noqa: E402
 from harness.classify import classify  # noqa: E402
 from harness.common import is_all_zero, run, sha256_file, sha256_stream  # noqa: E402
 from harness.reference import REGISTRY, Tsk  # noqa: E402
 from harness.sutram import Sutram  # noqa: E402
 
-CLI = ROOT / "sutram-cli" / "target" / "release" / "sutramfs"
-HASHWALK = HERE / "tools" / "sutram-hashwalk" / "target" / "release" / "sutram-hashwalk"
-DECODE = HERE / "tools" / "sutram-decode" / "target" / "release" / "sutram-decode"
+TARGET = ROOT / "sutram-cli" / "target"
+CLI = TARGET / "release" / "sutramfs"
+HASHWALK = TARGET / "release" / "sutram-hashwalk"
+DECODE = TARGET / "release" / "sutram-decode"
 
 
 def build() -> None:
     for d in (ROOT / "sutram-cli", HERE / "tools" / "sutram-hashwalk", HERE / "tools" / "sutram-decode"):
         print(f"[build] cargo build --release in {d.relative_to(ROOT)}", file=sys.stderr)
-        r = run(["cargo", "build", "--release"], cwd=d, timeout=3600)
+        r = run(["cargo", "build", "--release", "--target-dir", str(TARGET)], cwd=d, timeout=3600)
         if r.returncode != 0:
             sys.exit(f"build failed in {d}:\n{r.stderr[-2000:]}")
 
@@ -50,7 +52,8 @@ def load_manifest(only: list[str]) -> list[dict[str, Any]]:
     # Auto-discover unlisted images with conservative defaults.
     for p in sorted((HERE / "images").glob("*")):
         rel = str(p.relative_to(HERE))
-        if p.is_file() and rel not in known and not p.name.startswith("."):
+        if (p.is_file() and rel not in known and not p.name.startswith(".")
+                and not p.name.endswith(".truth.json")):
             imgs.append({"name": p.name, "path": rel, "fs": "auto", "id_mode": "inode",
                          "case_insensitive": False, "autodiscovered": True})
     if only:
@@ -68,7 +71,9 @@ def process(cfg: dict[str, Any], sut: Sutram, refs: list, args) -> dict[str, Any
     if not img.exists():
         res["status"] = "missing"
         if cfg.get("generated_by"):
-            res["note"] = f"generate with: python3 differential/{cfg['generated_by']}"
+            res["note"] = cfg.get("generate_note", f"generate with: python3 differential/{cfg['generated_by']}")
+        if cfg.get("truth"):
+            res["truth"] = {"status": "unscored", "reason": "fixture image missing"}
         return res
     res["image_sha256"] = sha256_file(img)
     res["image_bytes"] = img.stat().st_size
@@ -94,8 +99,11 @@ def process(cfg: dict[str, Any], sut: Sutram, refs: list, args) -> dict[str, Any
         cont["sutram_decode_sha256"], err = sut.decode_sha256(img)
         if err:
             cont["sutram_decode_error"] = err
-        if shutil.which("img_cat"):
-            cont["tsk_img_cat_sha256"], _, e2 = sha256_stream(["img_cat", str(img)])
+        if any(isinstance(ref, Tsk) for ref in refs) and shutil.which("img_cat"):
+            try:
+                cont["tsk_img_cat_sha256"], _, e2 = sha256_stream(["img_cat", str(img)])
+            except OSError as err:
+                e2 = str(err)
             if e2:
                 cont["tsk_img_cat_error"] = e2
         if cfg.get("raw_twin"):
@@ -114,20 +122,43 @@ def process(cfg: dict[str, Any], sut: Sutram, refs: list, args) -> dict[str, Any
     if not res.get("all_zero_sample"):
         for e in serrs:
             diffs.append({"kind": "walk_error", "rule": "WALK_ERROR", "detail": e})
+    hash_unavailable = ("disabled by --no-hash" if args.no_hash else
+                        "sutram-hashwalk not built" if not sut.hashwalk else None)
     if not args.no_hash and srecs:
-        res["sutram"]["hash_notes"] = sut.hash_entries(img, sopts, srecs, args.max_hash_bytes)
+        res["sutram"]["hash_notes"], hash_unavailable = sut.hash_entries(img, sopts, srecs, args.max_hash_bytes)
     (raw_dir / "sutram.records.json").write_text(json.dumps([r.brief() for r in srecs], indent=1))
+
+    # -- independent fixture ground truth ----------------------------------
+    if cfg.get("truth"):
+        try:
+            if cfg.get("container") == "ewf":
+                digest, decode_error = cont["sutram_decode_sha256"], cont.get("sutram_decode_error")
+            else:
+                digest, decode_error = sut.decode_sha256(img)
+            if not digest:
+                raise ValueError(f"cannot verify decoded image identity: {decode_error}")
+            evidence = truth.load(HERE / cfg["truth"], digest, sopts)
+        except (OSError, ValueError, IndexError) as err:
+            res["truth"] = {"status": "unscored", "reason": str(err)}
+        else:
+            res["truth"] = truth.score(evidence, srecs, case_insensitive=cfg.get("case_insensitive", False),
+                                       hash_unavailable=hash_unavailable)
 
     # -- each reference -----------------------------------------------------
     res["references"] = {}
     for ref in refs:
-        ok, why = ref.supports_image(img, cfg)
         rr: dict[str, Any] = {"tool": ref.name}
         res["references"][ref.name] = rr
-        if not ok:
-            rr["skipped"] = why
+        try:
+            ok, why = ref.supports_image(img, cfg)
+            if not ok:
+                rr["skipped"] = why
+                continue
+            got = ref.collect(img, cfg, raw_dir)
+        except (OSError, subprocess.TimeoutExpired) as err:
+            rr["skipped"] = "reference tool could not collect records"
+            rr["errors"] = [str(err)]
             continue
-        got = ref.collect(img, cfg, raw_dir)
         rr["errors"] = got["errors"]
         rr["volume"] = got["volume"]
         rrecs = got["records"]
@@ -144,13 +175,20 @@ def process(cfg: dict[str, Any], sut: Sutram, refs: list, args) -> dict[str, Any
         if not args.no_hash and "content" in ref.capabilities:
             for p in m.pairs:
                 if p.ref.type == "file" and p.sut.type == "file":
-                    ref.hash_record(img, cfg, p.ref, args.max_hash_bytes)
+                    try:
+                        ref.hash_record(img, cfg, p.ref, args.max_hash_bytes)
+                    except (OSError, subprocess.TimeoutExpired) as err:
+                        p.ref.hash_note = str(err)
+                        rr["errors"].append(f"{p.ref.path}: {err}")
         d = compare.diff(m, cfg, cfg.get("id_mode", "inode"))
         # Evidence for unexplained sutram-only entries (inode filesystems).
         if isinstance(ref, Tsk) and cfg.get("id_mode") == "inode":
             for x in d:
                 if x["kind"] == "only_sutram" and x["sutram"]["id"].isdigit():
-                    x["ref_alloc_state"] = ref.istat_alloc(img, cfg, x["sutram"]["id"])
+                    try:
+                        x["ref_alloc_state"] = ref.istat_alloc(img, cfg, x["sutram"]["id"])
+                    except (OSError, subprocess.TimeoutExpired) as err:
+                        rr["errors"].append(f"istat {x['sutram']['id']}: {err}")
         # Volume-level comparison.
         vol = got["volume"]
         if vol.get("block_size") and sinfo.get("block_size") and str(vol["block_size"]) != sinfo["block_size"]:
@@ -177,6 +215,8 @@ def main() -> int:
     ap.add_argument("--only", action="append", default=[], help="image name (repeatable)")
     ap.add_argument("--build", action="store_true", help="cargo build --release the CLI and helpers first")
     ap.add_argument("--no-hash", action="store_true", help="skip content hashing")
+    ap.add_argument("--fail-on-truth", action="store_true",
+                    help="exit 1 for any failed or unscored truth check or configured sidecar")
     ap.add_argument("--max-hash-bytes", type=int, default=256 << 20)
     ap.add_argument("--tools", default="tsk,plaso", help="reference tools to try (comma list)")
     ap.add_argument("--cli", default=str(CLI), help="path to sutramfs binary")
@@ -188,25 +228,36 @@ def main() -> int:
     if not cli.exists():
         sys.exit(f"{cli} missing: run with --build (or cargo build --release in sutram-cli)")
     sut = Sutram(cli, HASHWALK, DECODE)
+    for path, available, impact in (
+        (HASHWALK, sut.hashwalk, "content checks will be unscored"),
+        (DECODE, sut.decode, "decoded-image truth and container checks will be unscored"),
+    ):
+        if not available:
+            print(f"[warning] {path} missing; {impact}; run with --build", file=sys.stderr)
 
     refs, tool_status = [], {}
-    for t in args.tools.split(","):
-        cls = REGISTRY.get(t.strip())
+    for t in filter(None, map(str.strip, args.tools.split(","))):
+        cls = REGISTRY.get(t)
         if not cls:
             tool_status[t] = "unknown tool"
             continue
         inst = cls()
-        ok, why = inst.available()
-        tool_status[t] = inst.version() if ok else f"unavailable: {why}"
+        try:
+            ok, why = inst.available()
+            tool_status[t] = inst.version() if ok else f"unavailable: {why}"
+        except (OSError, subprocess.TimeoutExpired) as err:
+            tool_status[t] = f"unavailable: {err}"
+            continue
         if ok:
             refs.append(inst)
-    if not refs:
+    configs = load_manifest(args.only)
+    if not refs and not any(cfg.get("truth") for cfg in configs):
         sys.exit(f"no reference tool available: {tool_status}")
 
     out = HERE / "results"
     out.mkdir(exist_ok=True)
     results = []
-    for cfg in load_manifest(args.only):
+    for cfg in configs:
         print(f"[run] {cfg['name']}", file=sys.stderr)
         r = process(cfg, sut, refs, args)
         r["tool_versions"] = {"sutram": sut.version(), **tool_status,
@@ -215,6 +266,18 @@ def main() -> int:
         results.append(r)
     (out / "SUMMARY.md").write_text(report.summary(results, tool_status, sut.version()))
     print(f"[done] wrote {out}/SUMMARY.md", file=sys.stderr)
+    if args.fail_on_truth:
+        failed = []
+        for r in results:
+            if not r["config"].get("truth"):
+                continue
+            outcome = r["truth"]
+            if (outcome["status"] != "scored" or outcome["metrics"]["files_with_failures"]
+                    or outcome["metrics"]["files_with_unscored_checks"]):
+                failed.append(r["image"])
+        if failed:
+            print(f"[truth] failed or unscored truth checks or sidecars: {', '.join(failed)}", file=sys.stderr)
+            return 1
     return 0
 
 

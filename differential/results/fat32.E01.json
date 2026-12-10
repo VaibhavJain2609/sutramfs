@@ -11,7 +11,7 @@
   "container": "ewf",
   "raw_twin": "images/fat32.dd"
  },
- "generated_at": "2026-12-07T06:11:06Z",
+ "generated_at": "2026-12-09T17:46:01Z",
  "image_sha256": "14c8fc19e24a4301756de6c9b51960e573775937f61694487c29dab41ba63a96",
  "image_bytes": 41961882,
  "sutram_detect": {
@@ -38,16 +38,16 @@
    "block_size": "512",
    "blocks": "80628",
    "free_blocks": "80550",
-   "meta.num_fats": "2",
-   "meta.oem": "BSD  4.4",
    "meta.fat_variant": "FAT32",
    "meta.reserved_sectors": "32",
-   "meta.root_entries": "0",
-   "meta.bytes_per_sector": "512",
-   "meta.total_sectors": "81920",
-   "meta.sectors_per_cluster": "1",
    "meta.media": "0xf0",
-   "meta.fat_size_sectors": "630"
+   "meta.bytes_per_sector": "512",
+   "meta.fat_size_sectors": "630",
+   "meta.num_fats": "2",
+   "meta.sectors_per_cluster": "1",
+   "meta.total_sectors": "81920",
+   "meta.root_entries": "0",
+   "meta.oem": "BSD  4.4"
   },
   "hash_notes": []
  },
@@ -144,11 +144,10 @@
      "not_comparable": 2
     },
     "diff_categories": {
-     "sutram_bug_suspected": 14,
-     "representational": 3
+     "representational": 3,
+     "sutram_bug_suspected": 13
     },
     "diff_kinds": {
-     "cli": 1,
      "size": 3,
      "name": 13
     }
@@ -161,13 +160,6 @@
     "/$OrphanFiles"
    ],
    "diffs": [
-    {
-     "kind": "cli",
-     "rule": "EWF_RELATIVE_PATH",
-     "detail": "`sutramfs detect fat32.E01` (cwd=images/) failed: error: open: No such file or directory (os error 2); absolute path works",
-     "category": "sutram_bug_suspected",
-     "explanation": "sutramfs cannot open an E01 given as a bare relative filename (works with ./name or an absolute path)."
-    },
     {
      "kind": "size",
      "ref": {
@@ -204,11 +196,11 @@
       },
       "addr": 661568,
       "meta": {
-       "attributes": "0x12",
-       "lfn": ".fseventsd",
-       "dos_name": "FSEVEN~1",
        "hidden": "true",
-       "lfn_checksum_ok": "true"
+       "lfn_checksum_ok": "true",
+       "dos_name": "FSEVEN~1",
+       "attributes": "0x12",
+       "lfn": ".fseventsd"
       },
       "time_raw": {
        "m": {
@@ -279,10 +271,10 @@
       "sha256": "27975b9851a6da55af27496211544fc8c89c0db3fff3bf6d3aa78ef8c1b41a72",
       "hash_bytes": 37,
       "meta": {
-       "attributes": "0x20",
-       "dos_name": "HELLO.TXT",
        "slack_offset": "0xa2e25",
-       "slack_len": "475"
+       "slack_len": "475",
+       "attributes": "0x20",
+       "dos_name": "HELLO.TXT"
       },
       "time_raw": {
        "m": {
@@ -354,9 +346,9 @@
       "hash_bytes": 19,
       "meta": {
        "attributes": "0x20",
+       "dos_name": "FAKE.EXE",
        "slack_offset": "0xa4013",
-       "slack_len": "493",
-       "dos_name": "FAKE.EXE"
+       "slack_len": "493"
       },
       "time_raw": {
        "m": {
@@ -423,8 +415,8 @@
       },
       "addr": 661792,
       "meta": {
-       "attributes": "0x10",
-       "dos_name": "SUBDIR"
+       "dos_name": "SUBDIR",
+       "attributes": "0x10"
       },
       "time_raw": {
        "m": {
@@ -491,8 +483,8 @@
       },
       "addr": 661792,
       "meta": {
-       "attributes": "0x10",
-       "dos_name": "SUBDIR"
+       "dos_name": "SUBDIR",
+       "attributes": "0x10"
       },
       "time_raw": {
        "m": {
@@ -699,9 +691,9 @@
       "sha256": "370a8c04b8a65bb4494275eec227f1b694db04c76da6b0b8ae88ed1ab19790a3",
       "hash_bytes": 7,
       "meta": {
-       "attributes": "0x20",
        "dos_name": "NESTED.MD",
        "slack_len": "505",
+       "attributes": "0x20",
        "slack_offset": "0xa9a07"
       },
       "time_raw": {
@@ -773,10 +765,10 @@
       "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
       "hash_bytes": 4096,
       "meta": {
-       "lfn": "._nested.md",
-       "attributes": "0x22",
        "hidden": "true",
+       "attributes": "0x22",
        "dos_name": "_NESTE~3.MD",
+       "lfn": "._nested.md",
        "lfn_checksum_ok": "true"
       },
       "time_raw": {
@@ -848,11 +840,11 @@
       "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
       "hash_bytes": 4096,
       "meta": {
-       "attributes": "0x22",
-       "dos_name": "_DEE~3",
-       "lfn": "._deep",
        "lfn_checksum_ok": "true",
-       "hidden": "true"
+       "hidden": "true",
+       "attributes": "0x22",
+       "lfn": "._deep",
+       "dos_name": "_DEE~3"
       },
       "time_raw": {
        "m": {
@@ -923,10 +915,10 @@
       "sha256": "bf2321469469ab0936ac8563f3c01753e9916a63c685ae8b67982eae7fe88709",
       "hash_bytes": 5001,
       "meta": {
-       "slack_offset": "0xa8989",
        "attributes": "0x20",
+       "dos_name": "BIG.BIN",
        "slack_len": "119",
-       "dos_name": "BIG.BIN"
+       "slack_offset": "0xa8989"
       },
       "time_raw": {
        "m": {
@@ -997,11 +989,11 @@
       "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
       "hash_bytes": 4096,
       "meta": {
-       "lfn_checksum_ok": "true",
        "hidden": "true",
-       "attributes": "0x22",
        "dos_name": "_BI~3.BIN",
-       "lfn": "._big.bin"
+       "lfn": "._big.bin",
+       "attributes": "0x22",
+       "lfn_checksum_ok": "true"
       },
       "time_raw": {
        "m": {
@@ -1073,10 +1065,10 @@
       "hash_bytes": 10,
       "meta": {
        "attributes": "0x20",
-       "slack_offset": "0xabe0a",
-       "deleted_marker": "0xe5",
        "dos_name": "_ELETED2.DAT",
-       "slack_len": "502"
+       "slack_offset": "0xabe0a",
+       "slack_len": "502",
+       "deleted_marker": "0xe5"
       },
       "time_raw": {
        "m": {
@@ -1147,11 +1139,11 @@
       "sha256": "e83b60886c9ebe3ac99d1c61cac7e379c67e0dbb6330b736ff57a434c077a492",
       "hash_bytes": 16,
       "meta": {
-       "slack_offset": "0xaac10",
-       "dos_name": "_ELETEME.TXT",
        "attributes": "0x20",
+       "deleted_marker": "0xe5",
+       "slack_offset": "0xaac10",
        "slack_len": "496",
-       "deleted_marker": "0xe5"
+       "dos_name": "_ELETEME.TXT"
       },
       "time_raw": {
        "m": {
@@ -1222,14 +1214,14 @@
       "sha256": "25b80f4ea8e758daa49a2c1612a9147427ee66b15ab43df0bfeddc54b0f1a791",
       "hash_bytes": 512,
       "meta": {
-       "lfn_partial": "true",
+       "lfn": "t",
        "dos_name": "_DELET~4.DAT",
        "deleted_marker": "0xe5",
-       "attributes": "0x22",
-       "hidden": "true",
        "lfn_checksum_ok": "false",
+       "lfn_partial": "true",
+       "hidden": "true",
        "recovery_note_0": "cluster chain truncated: 1 of 8 expected clusters linked",
-       "lfn": "t"
+       "attributes": "0x22"
       },
       "time_raw": {
        "m": {
@@ -1300,15 +1292,15 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "hash_bytes": 0,
       "meta": {
-       "dos_name": "_DELET~4.TXT",
-       "lfn_checksum_ok": "false",
        "recovery_note_0": "cluster chain truncated: 1 of 8 expected clusters linked",
-       "recovery_note_1": "1 cluster(s) reallocated to live file(s): 68→/FSEVEN~1/000000~2",
-       "hidden": "true",
-       "attributes": "0x22",
-       "lfn_partial": "true",
        "lfn": "t",
-       "deleted_marker": "0xe5"
+       "recovery_note_1": "1 cluster(s) reallocated to live file(s): 68→/FSEVEN~1/000000~2",
+       "deleted_marker": "0xe5",
+       "dos_name": "_DELET~4.TXT",
+       "attributes": "0x22",
+       "lfn_checksum_ok": "false",
+       "lfn_partial": "true",
+       "hidden": "true"
       },
       "time_raw": {
        "m": {
@@ -1499,7 +1491,7 @@
   }
  },
  "tool_versions": {
-  "sutram": "sutramfs @ a3fc6159+dirty",
+  "sutram": "sutramfs @ 4154ea4",
   "tsk": "The Sleuth Kit ver 4.15.0",
   "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
   "hashwalk": "built"
