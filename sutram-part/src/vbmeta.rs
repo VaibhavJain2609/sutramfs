@@ -438,7 +438,7 @@ fn parse_descriptors(
             1 => parse_hashtree_descriptor(d),
             2 => parse_hash_descriptor(d),
             4 => parse_chain_descriptor(d),
-            _ => Some(parse_other_descriptor(tag, d)),
+            _ => parse_other_descriptor(tag, d, strict),
         };
         let descriptor = parsed.unwrap_or_else(|| {
             warnings.push(format!(
@@ -576,10 +576,32 @@ fn descriptor_name(raw: &[u8]) -> Option<&str> {
     (!name.contains(char::is_control)).then_some(name)
 }
 
-fn parse_other_descriptor(tag: u64, d: &[u8]) -> VbmetaDescriptor {
-    match tag {
+fn parse_other_descriptor(tag: u64, d: &[u8], strict: bool) -> Option<VbmetaDescriptor> {
+    Some(match tag {
         // PROPERTY: key_num_bytes u64, value_num_bytes u64, then key bytes +
         // NUL, then value bytes + NUL (lengths exclude the terminators).
+        0 if strict => {
+            let key_len = usize::try_from(le::u64_be(d, 0)?).ok()?;
+            let value_len = usize::try_from(le::u64_be(d, 8)?).ok()?;
+            let key_end = 16usize.checked_add(key_len)?;
+            let value_start = key_end.checked_add(1)?;
+            let value_end = value_start.checked_add(value_len)?;
+            let total = value_end.checked_add(1)?;
+            if total.checked_add(7)? & !7 != d.len()
+                || d.get(key_end) != Some(&0)
+                || d.get(value_end) != Some(&0)
+            {
+                return None;
+            }
+            let key = std::str::from_utf8(d.get(16..key_end)?).ok()?;
+            if key.contains('\0') {
+                return None;
+            }
+            VbmetaDescriptor::Property {
+                key: key.to_owned(),
+                value: d.get(value_start..value_end)?.to_vec(),
+            }
+        }
         0 => {
             let key_len = le::u64_be(d, 0).unwrap_or(0) as usize;
             let value_len = le::u64_be(d, 8).unwrap_or(0) as usize;
@@ -598,15 +620,22 @@ fn parse_other_descriptor(tag: u64, d: &[u8]) -> VbmetaDescriptor {
         3 => {
             let flags = le::u32_be(d, 0).unwrap_or(0);
             let len = le::u32_be(d, 4).unwrap_or(0) as usize;
-            let cmdline = d
-                .get(8..8 + len)
-                .map(|b| String::from_utf8_lossy(b).into_owned())
-                .unwrap_or_default();
+            let end = 8usize.checked_add(len);
+            if strict && end?.checked_add(7)? & !7 != d.len() {
+                return None;
+            }
+            let raw = end.and_then(|end| d.get(8..end));
+            let cmdline = if strict {
+                std::str::from_utf8(raw?).ok()?.to_owned()
+            } else {
+                raw.map(|b| String::from_utf8_lossy(b).into_owned())
+                    .unwrap_or_default()
+            };
             VbmetaDescriptor::KernelCmdline { flags, cmdline }
         }
         other => VbmetaDescriptor::Unknown {
             tag: other,
             len: d.len() as u64,
         },
-    }
+    })
 }

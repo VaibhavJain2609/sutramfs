@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use sha2::{Digest, Sha256, Sha512};
 use sutram_io::{le, ByteSource};
@@ -356,6 +357,14 @@ fn read_node(
             format!("{name:?}: no vbmeta AVB0 magic"),
         ));
     }
+    let major = le::u32_be(&header, 4).unwrap_or(0);
+    let minor = le::u32_be(&header, 8).unwrap_or(0);
+    // AVB_VERSION_MAJOR/MINOR from AOSP android-15.0.0_r1 (1.3).
+    if major != 1 || minor > 3 {
+        return Err(FsError::unsupported(format!(
+            "{name:?}: vbmeta requires libavb version {major}.{minor}"
+        )));
+    }
     let field = |at| le::u64_be(&header, at).unwrap_or(0);
     let auth = field(12);
     let aux = field(20);
@@ -378,29 +387,46 @@ fn read_node(
         return Err(FsError::truncated(offset, total, extent));
     }
     charge(metadata_left, total - VBMETA_HEADER_SIZE)?;
-    let aux_base = offset + VBMETA_HEADER_SIZE + auth;
-    let desc_offset = field(96);
-    let desc_size = field(104);
-    let key_offset = field(64);
-    let key_size = field(72);
-    let desc_end = checked_end(desc_offset, desc_size, aux).ok_or_else(|| {
-        FsError::corrupt(
-            aux_base,
-            format!("{name:?}: descriptors exceed auxiliary block"),
-        )
-    })?;
-    let key_end = checked_end(key_offset, key_size, aux).ok_or_else(|| {
-        FsError::corrupt(aux_base, format!("{name:?}: key exceeds auxiliary block"))
-    })?;
-    if desc_size > 0 && key_size > 0 && desc_offset < key_end && key_offset < desc_end {
+    // Validate layout only; the authentication block and key metadata are
+    // never interpreted, and no signature is checked.
+    let region = |at, extent, label| {
+        let start = field(at);
+        let size = field(at + 8);
+        start
+            .checked_add(size)
+            .filter(|&end| end <= extent)
+            .map(|end| start..end)
+            .ok_or_else(|| {
+                FsError::corrupt(
+                    offset + at as u64,
+                    format!("{name:?}: {label} exceeds its vbmeta block"),
+                )
+            })
+    };
+    let hash = region(32, auth, "authentication hash")?;
+    let sig = region(48, auth, "signature")?;
+    if ranges_overlap(&hash, &sig) {
         return Err(FsError::corrupt(
-            aux_base,
-            format!("{name:?}: public key overlaps descriptors"),
+            offset + 48,
+            format!("{name:?}: signature overlaps authentication hash"),
         ));
     }
+    let key = region(64, aux, "public key")?;
+    let key_metadata = region(80, aux, "public key metadata")?;
+    let desc = region(96, aux, "descriptors")?;
+    if ranges_overlap(&key, &desc)
+        || ranges_overlap(&key_metadata, &desc)
+        || ranges_overlap(&key, &key_metadata)
+    {
+        return Err(FsError::corrupt(
+            offset + 64,
+            format!("{name:?}: overlapping auxiliary block regions"),
+        ));
+    }
+    let aux_base = offset + VBMETA_HEADER_SIZE + auth;
     if let Some(expected) = delegated_key {
-        let at = aux_base + key_offset;
-        if key_size == 0 || key_size != expected.len() as u64 {
+        let at = aux_base + key.start;
+        if key.is_empty() || key.end - key.start != expected.len() as u64 {
             return Err(FsError::corrupt(
                 at,
                 format!("{name:?}: missing public key or key size differs from delegation"),
@@ -415,15 +441,13 @@ fn read_node(
             ));
         }
     }
-    let mut bytes = vec![0; desc_size as usize];
-    source.read_exact_at(aux_base + desc_offset, &mut bytes)?;
+    let desc_at = aux_base + desc.start;
+    let mut bytes = vec![0; (desc.end - desc.start) as usize];
+    source.read_exact_at(desc_at, &mut bytes)?;
     let mut warnings = Vec::new();
-    let descriptors = parse_descriptors(&bytes, aux_base + desc_offset, &mut warnings, true);
+    let descriptors = parse_descriptors(&bytes, desc_at, &mut warnings, true);
     if let Some(issue) = warnings.into_iter().next() {
-        return Err(FsError::corrupt(
-            aux_base + desc_offset,
-            format!("{name:?}: {issue}"),
-        ));
+        return Err(FsError::corrupt(desc_at, format!("{name:?}: {issue}")));
     }
     Ok(Node {
         offset,
@@ -432,8 +456,8 @@ fn read_node(
     })
 }
 
-fn checked_end(start: u64, size: u64, extent: u64) -> Option<u64> {
-    start.checked_add(size).filter(|&end| end <= extent)
+fn ranges_overlap(a: &Range<u64>, b: &Range<u64>) -> bool {
+    !a.is_empty() && !b.is_empty() && a.start < b.end && b.start < a.end
 }
 
 fn compare_hash(
