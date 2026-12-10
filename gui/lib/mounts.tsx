@@ -59,7 +59,9 @@ export function MountsProvider({ children }: { children: React.ReactNode }) {
       persist(next);
       // Record successful mounts under the resulting case, not the case that
       // was open when the potentially asynchronous mount request started.
-      rememberCaseRecent(caseIdFor(next.map((x) => x.image)), m.image);
+      // Most recent first: the new image, then the case's other images.
+      const images = [m.image, ...next.map((x) => x.image)];
+      rememberCaseRecent(caseIdFor(images), images);
       return next;
     });
   }, []);

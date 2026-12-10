@@ -61,10 +61,14 @@ export function loadCaseRecents(caseId: string): string[] {
   }
 }
 
-export function rememberCaseRecent(caseId: string, image: string): void {
+/**
+ * Record the images of a case as recent in that case, newest first. Every
+ * mounted image is recorded, so a case that a second image joined lists both.
+ */
+export function rememberCaseRecent(caseId: string, images: string[]): void {
   if (!caseId) return;
   try {
-    const next = [image, ...loadCaseRecents(caseId).filter((path) => path !== image)].slice(0, 8);
+    const next = [...new Set([...images, ...loadCaseRecents(caseId)])].slice(0, 8);
     localStorage.setItem(caseRecentsKey(caseId), JSON.stringify(next));
   } catch {
     /* ignore */
@@ -73,6 +77,21 @@ export function rememberCaseRecent(caseId: string, image: string): void {
 
 const LEGACY_RECENTS_KEY = "sutramfs.recent-images";
 const RECENTS_MIGRATION_KEY = "sutramfs.migrated.case-recents.v1";
+/** Number of images in the removed global list, until the examiner dismisses the notice. */
+const RECENTS_NOTICE_KEY = "sutramfs.notice.legacy-recents-cleared";
+
+/** Images in the removed global recents list, or 0 once the notice is dismissed. */
+export function legacyRecentsCleared(): number {
+  try {
+    return Number(localStorage.getItem(RECENTS_NOTICE_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function dismissLegacyRecentsNotice(): void {
+  removeKeys([RECENTS_NOTICE_KEY]);
+}
 
 /** Pre-scoping keys that leaked across cases; removed on load. */
 export const LEGACY_KEYS = ["sutramfs.bookmarks", "sutramfs.report-summary", "sutramfs.report-off"];
@@ -99,8 +118,17 @@ export function migrateLegacyKeys(local: Storage, session: Storage): boolean {
       migrated = true;
     }
     // Profiles that already migrated their notes still have this global list.
-    // It contains no case provenance, so discard it rather than importing it.
+    // It contains no case provenance, so it cannot be imported into a case.
+    // Discard it, but keep its size (no paths) for a one-time notice.
     if (!local.getItem(RECENTS_MIGRATION_KEY)) {
+      let cleared = 0;
+      try {
+        const old: unknown = JSON.parse(local.getItem(LEGACY_RECENTS_KEY) ?? "[]");
+        cleared = Array.isArray(old) ? old.length : 0;
+      } catch {
+        cleared = 0;
+      }
+      if (cleared) local.setItem(RECENTS_NOTICE_KEY, String(cleared));
       local.removeItem(LEGACY_RECENTS_KEY);
       local.setItem(RECENTS_MIGRATION_KEY, "1");
       migrated = true;

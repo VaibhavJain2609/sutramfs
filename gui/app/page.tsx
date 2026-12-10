@@ -7,7 +7,9 @@ import { useMounts } from "@/lib/mounts";
 import { useToast } from "@/lib/toast";
 import { useActivity } from "@/lib/activity";
 import { useWorkspace } from "@/lib/workspace";
-import { caseRecentsKey, loadCaseRecents, removeKeys } from "@/lib/case";
+import {
+  caseRecentsKey, dismissLegacyRecentsNotice, legacyRecentsCleared, loadCaseRecents, migrateLegacyKeys, removeKeys,
+} from "@/lib/case";
 import { basename, errMsg, fmtBytes } from "@/lib/format";
 import type { DeviceInfo } from "@/lib/api";
 import type { AndroidLayout, Detection, MountInfo, Partition } from "@/lib/types";
@@ -19,18 +21,28 @@ import ProbeResults, { type MountOpts } from "@/components/evidence/probe-result
 import MountedList from "@/components/evidence/mounted-list";
 import ImageFormatsNote from "@/components/evidence/image-formats-note";
 
-function useRecents(caseId: string, mounts: MountInfo[]): [string[], () => void] {
+function useRecents(caseId: string, mounts: MountInfo[]): [string[], () => void, number, () => void] {
   const [loaded, setLoaded] = useState<{ caseId: string; images: string[] }>({ caseId: "", images: [] });
+  const [cleared, setCleared] = useState(0);
+  useEffect(() => {
+    // Runs before the workspace's own (idempotent) migration on first load.
+    migrateLegacyKeys(localStorage, sessionStorage);
+    setCleared(legacyRecentsCleared());
+  }, []);
   useEffect(() => {
     setLoaded({ caseId, images: loadCaseRecents(caseId) });
   }, [caseId, mounts]);
+  const dismiss = () => {
+    dismissLegacyRecentsNotice();
+    setCleared(0);
+  };
   const clear = () => {
     if (!caseId) return;
     removeKeys([caseRecentsKey(caseId)]);
     setLoaded({ caseId, images: [] });
   };
   // The previous case must not render while this case's storage is loading.
-  return [loaded.caseId === caseId ? loaded.images : [], clear];
+  return [loaded.caseId === caseId ? loaded.images : [], clear, cleared, dismiss];
 }
 
 const STEPS = ["Source", "Protect", "Identify", "Mount"];
@@ -71,7 +83,7 @@ export default function EvidencePage() {
   const toast = useToast();
   const { setStatus } = useActivity();
   const { setVolume, addLog, caseId } = useWorkspace();
-  const [recents, clearRecents] = useRecents(caseId, mounts);
+  const [recents, clearRecents, legacyCleared, dismissLegacy] = useRecents(caseId, mounts);
 
   const [path, setPath] = useState("");
   const [draft, setDraft] = useState("");
@@ -276,6 +288,16 @@ export default function EvidencePage() {
               Use path
             </Button>
           </form>
+
+          {legacyCleared > 0 && (
+            <div role="status" aria-label="Recent images moved to cases" className="flex items-center justify-between gap-2 text-[12px] text-[var(--color-muted)]">
+              <span>
+                Recent images are now kept per case. The old shared list ({legacyCleared} recent image{legacyCleared === 1 ? "" : "s"}) was
+                cleared because it could not tell which case each image belonged to.
+              </span>
+              <Button size="sm" variant="ghost" onClick={dismissLegacy}>Dismiss</Button>
+            </div>
+          )}
 
           {recents.length > 0 && (
             <div>
