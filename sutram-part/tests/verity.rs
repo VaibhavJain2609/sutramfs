@@ -237,23 +237,54 @@ fn large_scan_keeps_first_and_count_across_subtrees() {
 }
 
 #[test]
-fn single_block_uses_avbtool_direct_salted_root() {
-    let (mut source, mut descriptor) = synthetic(1);
-    let VbmetaDescriptor::Hashtree { root_digest, .. } = &mut descriptor else {
-        unreachable!()
-    };
-    for (i, b) in source.iter_mut().enumerate() {
-        *b = i as u8;
+fn single_block_uses_avbtool_direct_salted_root_without_a_partition_name() {
+    let mut source: Vec<u8> = (0..DATA).map(|i| i as u8).collect();
+    let (_, mut vbmeta) = avbtool_vector();
+    // Exact differences in AOSP output for a single block with no --partition_name.
+    for (i, group) in [
+        (
+            64,
+            "00000000000000d8000000000000000000000000000000d80000000000000000",
+        ),
+        (
+            96,
+            "000000000000000000000000000000d800000000000000000000000000000000",
+        ),
+        (
+            256,
+            "000000000000000100000000000000c800000001000000000000100000000000",
+        ),
+        (
+            288,
+            "0000100000000000000000000000100000001000000000000000000000000000",
+        ),
+        (
+            352,
+            "0000000000000000000000000000000400000020000000000000000000000000",
+        ),
+        (
+            416,
+            "0000000000000000000000000000000000000000123400fec269b120f0c0e46c",
+        ),
+        (
+            448,
+            "a69fb28a8930184d6cb4283d11c966eb81cc1c200d954e6e0000000000000000",
+        ),
+    ] {
+        vbmeta[i..i + 32].copy_from_slice(&hex(group));
     }
-    *root_digest = hex("c269b120f0c0e46ca69fb28a8930184d6cb4283d11c966eb81cc1c200d954e6e");
+    let info = parse_vbmeta(&vbmeta.as_slice()).unwrap();
+    assert!(info.warnings.is_empty(), "{:?}", info.warnings);
+    let descriptor = &info.descriptors[0];
+    assert_eq!(descriptor.partition_name(), Some(""));
     assert_eq!(
-        verify_verity(&source.as_slice(), &descriptor)
+        verify_verity(&source.as_slice(), descriptor)
             .unwrap()
             .status,
         VerityStatus::Match
     );
     source[0] ^= 1;
-    let report = verify_verity(&source.as_slice(), &descriptor).unwrap();
+    let report = verify_verity(&source.as_slice(), descriptor).unwrap();
     assert_eq!(report.status, VerityStatus::Mismatch);
     assert_eq!(report.first_data_mismatch, Some(0));
     assert_eq!(report.data_mismatch_count, 1);
