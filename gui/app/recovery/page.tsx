@@ -11,7 +11,7 @@ import { csvCell, escapeLine, saveBlob } from "@/lib/download";
 import { basename, dirname, errMsg, fmtBytes, fmtCount } from "@/lib/format";
 import { entryState, isGone, recoverPct, recoveryBucket, recoveryLocation } from "@/lib/findings";
 import { pruneSelection, rowKey, selectedVisible } from "@/lib/selection";
-import { describeSkip, planPathExports, type SkippedExport } from "@/lib/export-paths";
+import { describeSkip, planPathExports, WALK_INCOMPLETE, walkProvesPaths, type SkippedExport } from "@/lib/export-paths";
 import type { FsEntry } from "@/lib/types";
 import {
   Button, Card, Check, Empty, Err, Field, inputCls, LinkButton, PageHeader, ProgressBar,
@@ -28,7 +28,7 @@ const normalizeSearch = (value: string) => value.trim().toLowerCase();
 function DeletedFiles() {
   const { mounts } = useMounts();
   const toast = useToast();
-  const { volume, setVolume, ensureWalk, addLog, addExport, caseId } = useWorkspace();
+  const { volume, setVolume, ensureWalk, startWalk, addLog, addExport, caseId } = useWorkspace();
   const walk = useWalk(volume);
   const mount = mounts.find((m) => m.id === volume);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -74,7 +74,11 @@ function DeletedFiles() {
   const recoverable = useMemo(() => visible.filter((e) => recoveryBucket(e) !== "Lost"), [visible]);
   const selected = useMemo(() => selectedVisible(recoverable, sel), [recoverable, sel]);
   // Rows whose path also names another row cannot be read by path (FSS-665).
-  const plan = useMemo(() => planPathExports(selected, materializeWalk(walk.entries)), [selected, walk.entries]);
+  const walkComplete = walkProvesPaths(walk);
+  const plan = useMemo(
+    () => planPathExports(selected, materializeWalk(walk.entries), walkComplete),
+    [selected, walk.entries, walkComplete],
+  );
   const chosen = plan.exportable;
 
   useEffect(() => {
@@ -282,7 +286,13 @@ function DeletedFiles() {
                 : "Select files to recover"}
           </Button>
         </div>
-        <SkippedRows label="Selected rows that will be skipped" rows={plan.skipped} />
+        <SkippedRows label="Selected rows that will be skipped" rows={plan.skipped}>
+          {plan.skipped.some((s) => s.reason === WALK_INCOMPLETE) && (
+            <Button size="sm" className="mt-2" disabled={walk.running} onClick={() => void startWalk(volume)}>
+              Finish the walk
+            </Button>
+          )}
+        </SkippedRows>
         <SkippedRows label="Rows skipped from the last export" rows={lastSkipped} />
       </section>
       <Err msg={err} />
@@ -290,7 +300,7 @@ function DeletedFiles() {
   );
 }
 
-function SkippedRows({ label, rows }: { label: string; rows: SkippedExport[] }) {
+function SkippedRows({ label, rows, children }: { label: string; rows: SkippedExport[]; children?: React.ReactNode }) {
   if (!rows.length) return null;
   return (
     <div className="border-t border-[var(--color-line)] px-4 py-3 text-[12.5px]">
@@ -302,6 +312,7 @@ function SkippedRows({ label, rows }: { label: string; rows: SkippedExport[] }) 
           <li key={rowKey(s.entry)} className="mono break-all">{describeSkip(s)}</li>
         ))}
       </ul>
+      {children}
     </div>
   );
 }

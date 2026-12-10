@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useWalk, useWorkspace } from "@/lib/workspace";
-import { planPathExports } from "@/lib/export-paths";
+import { planPathExports, WALK_INCOMPLETE, walkProvesPaths } from "@/lib/export-paths";
 import { materializeWalk } from "@/lib/walk-snapshot";
 import { errMsg, fmtBytes, fmtHex, fmtTs, isEpochTs } from "@/lib/format";
 import {
@@ -170,7 +170,7 @@ function TimesTab({ entry }: { entry: FsEntry }) {
 
 export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClose: () => void }) {
   const toast = useToast();
-  const { toggleBookmark, isBookmarked, addLog, addExport, caseId } = useWorkspace();
+  const { toggleBookmark, isBookmarked, addLog, addExport, caseId, startWalk } = useWorkspace();
   const [tab, setTab] = useState<Tab>("overview");
   const [saving, setSaving] = useState(false);
   const mount = entry.mount ?? "";
@@ -181,9 +181,10 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
   const isFile = entry.kind === "file";
   const walk = useWalk(mount);
   // Export and hashing read by path; refuse a row that path does not name (FSS-665).
+  const walkComplete = walkProvesPaths(walk);
   const unreadable = useMemo(
-    () => planPathExports([entry], materializeWalk(walk.entries)).skipped[0]?.reason ?? null,
-    [entry, walk.entries],
+    () => planPathExports([entry], materializeWalk(walk.entries), walkComplete).skipped[0]?.reason ?? null,
+    [entry, walk.entries, walkComplete],
   );
 
   const recover = async () => {
@@ -244,6 +245,11 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
             {unreadable && isFile && (
               <Notice tone="warn" title="Cannot export this record by path">
                 {`Export and hashing are unavailable: ${unreadable}.`}
+                {unreadable === WALK_INCOMPLETE && (
+                  <Button size="sm" className="mt-2" disabled={walk.running} onClick={() => void startWalk(mount)}>
+                    Finish the walk
+                  </Button>
+                )}
               </Notice>
             )}
             {disguised && <Notice tone="danger" title="Disguised file">{disguiseWhy(entry)}</Notice>}

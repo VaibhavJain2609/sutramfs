@@ -2,7 +2,9 @@
 // rows only when no other row shares it: path lookup prefers the live file,
 // and several deleted rows with one path cannot be told apart. Exporting such
 // a deleted row by path would save another file's bytes under its name, so
-// these rows are skipped and the reason is stated (FSS-665).
+// these rows are skipped and the reason is stated (FSS-665). Uniqueness can
+// only be proven against a complete walk: until the walk finished without
+// errors, a deleted row's live twin may simply not have been read yet.
 
 import { isGone } from "./findings";
 import type { FsEntry } from "./types";
@@ -39,27 +41,36 @@ function countPaths(entries: Iterable<FsEntry>): Map<string, PathCount> {
   return counts;
 }
 
-function reasonFor(e: FsEntry, c: PathCount | undefined): string | null {
+export const WALK_INCOMPLETE = "walk incomplete — path uniqueness not proven";
+
+function reasonFor(e: FsEntry, c: PathCount | undefined, walkComplete: boolean): string | null {
   if (!c) return null;
   if (!isGone(e)) return c.live > 1 ? `${c.live} live files share this path` : null;
   if (c.live > 0) return "a live file has the same path, so reading by path would export the live file's bytes";
   if (c.deleted > 1) return `${c.deleted} deleted files share this path, so reading by path cannot tell which one is exported`;
-  return null;
+  return walkComplete ? null : WALK_INCOMPLETE;
+}
+
+/** True when the walk read the whole volume, so every path collision is known. */
+export function walkProvesPaths(w: { done: boolean; err: string | null }): boolean {
+  return w.done && !w.err;
 }
 
 /**
  * Split `chosen` into rows that can be exported by path and rows that cannot.
- * `walked` is every row known on the volume (live and deleted); the chosen
- * rows are counted too, so a partial walk still sees their own collisions.
+ * `walked` is every row the walk read on the volume (live and deleted), and
+ * `walkComplete` says whether that walk finished without errors. Collisions
+ * among loaded rows are always reported; a deleted row without one is still
+ * skipped unless the walk is complete. Live rows resolve to themselves.
  */
-export function planPathExports(chosen: FsEntry[], walked: Iterable<FsEntry>): ExportPlan {
+export function planPathExports(chosen: FsEntry[], walked: Iterable<FsEntry>, walkComplete: boolean): ExportPlan {
   const counts = countPaths((function* () {
     yield* walked;
     yield* chosen;
   })());
   const plan: ExportPlan = { exportable: [], skipped: [] };
   for (const e of chosen) {
-    const reason = reasonFor(e, counts.get(`${e.mount ?? ""}|${e.path}`));
+    const reason = reasonFor(e, counts.get(`${e.mount ?? ""}|${e.path}`), walkComplete);
     if (reason) plan.skipped.push({ entry: e, reason });
     else plan.exportable.push(e);
   }
