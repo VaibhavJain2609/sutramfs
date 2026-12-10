@@ -63,6 +63,26 @@ for part in open_partitions(disk)? {
 # Ok::<(), sutram_io::Error>(())
 ```
 
+## Optional read cache
+
+Wrap a read-only `FileSource` for an **immutable regular file** with
+`CachedSource::new(source)` to coalesce small reads into 1 MiB pages. The
+cache checks file length on page fills, not hits, and stops caching after a
+change is detected. The caller must prevent writes: the check cannot detect
+same-length overwrites or races with writers. Devices, EWF and split images
+pass through.
+
+The default LRU budget is 64 MiB of page data (resident and in flight);
+`CachedSource::with_limits` changes both limits. A failed or short page
+fill retries only the original request. Cross-page reads also go straight
+to the inner source so range-specific errors stay visible.
+
+Sources that advertise `ByteSource::supports_read_ahead()` can also be
+cached. For those sources, caching individual `read_at` calls requires
+`ByteSource::supports_read_at_coalescing()` as well. Neither the CLI nor the
+engine enables this cache by default; set `SUTRAM_READ_CACHE=1` for an
+immutable regular raw image in the CLI.
+
 ## EWF (E01) support
 
 `ewf::EwfSource::open` turns an EnCase/FTK `.E01` image into a
