@@ -570,6 +570,134 @@ fn vbmeta_chain_bounds_total_declared_metadata_before_reading_child_payload() {
 }
 
 #[test]
+fn hash_descriptor_verify_checks_supported_vbmeta_format_versions() {
+    let mut root = vbmeta(&[], &boot_hash("boot", 0));
+    for (major, minor, supported) in [
+        (1, 0, true),
+        (1, 1, true),
+        (1, 2, true),
+        (1, 3, true),
+        (1, 4, false),
+        (2, 0, false),
+    ] {
+        w32be(&mut root, 4, major);
+        w32be(&mut root, 8, minor);
+        let result = verify_vbmeta_hashes(
+            "root",
+            &[("root", &root), ("boot", &BOOT)],
+            AvbSlot::Unslotted,
+        );
+        if supported {
+            assert!(result.unwrap().all_hashes_match());
+        } else {
+            assert!(
+                matches!(result, Err(FsError::Unsupported { .. })),
+                "version {major}.{minor}: {result:?}"
+            );
+        }
+        assert_eq!(
+            sutram_part::parse_vbmeta(&root).unwrap().libavb_version,
+            (major, minor)
+        );
+    }
+}
+
+#[test]
+fn hash_descriptor_verify_checks_vbmeta_auth_and_key_metadata_ranges_without_authenticating() {
+    let desc = boot_hash("boot", 0);
+    let mut root = vbmeta(KEY, &desc);
+    root.splice(256..256, [0; 320]);
+    w64be(&mut root, 12, 320); // Auth block.
+    w32be(&mut root, 28, 1); // SHA256_RSA2048; auth bytes are dummy values.
+    w64be(&mut root, 40, 32); // Embedded hash.
+    w64be(&mut root, 48, 32); // Signature follows hash.
+    w64be(&mut root, 56, 256);
+    w64be(&mut root, 80, (desc.len() + KEY.len()) as u64); // Key metadata follows key.
+    w64be(&mut root, 88, 8);
+    let run = |img: &Vec<u8>| {
+        verify_vbmeta_hashes(
+            "root",
+            &[("root", img), ("boot", &BOOT)],
+            AvbSlot::Unslotted,
+        )
+    };
+    assert!(run(&root).unwrap().all_hashes_match());
+    for (field, value) in [
+        (32, 300),
+        (48, 128),
+        (48, 16),
+        (80, 250),
+        (80, 0),
+        (80, desc.len() as u64),
+        (88, u64::MAX),
+    ] {
+        let mut invalid = root.clone();
+        w64be(&mut invalid, field, value);
+        let finding = run(&invalid);
+        assert!(
+            matches!(finding, Err(FsError::Corrupt { .. })),
+            "header field {field}={value}: {finding:?}"
+        );
+        let inspected = sutram_part::parse_vbmeta(&invalid).unwrap();
+        assert!(matches!(
+            inspected.descriptors.as_slice(),
+            [sutram_part::VbmetaDescriptor::Hash { .. }]
+        ));
+    }
+}
+
+#[test]
+fn hash_descriptor_verify_checks_property_and_command_line_framing() {
+    let mut property = vec![0; 16];
+    w64be(&mut property, 0, 3);
+    w64be(&mut property, 8, 3);
+    property.extend_from_slice(b"key\0v\0z\0"); // Binary value with an embedded NUL is valid.
+    let cmdline = common::kernel_cmdline_desc("rootwait quiet");
+    let run = |descs: &[u8]| {
+        let root = vbmeta(&[], &[descs, &boot_hash("boot", 0)].concat());
+        verify_vbmeta_hashes(
+            "root",
+            &[("root", &root), ("boot", &BOOT)],
+            AvbSlot::Unslotted,
+        )
+    };
+    assert!(run(&[pack(0, property.clone()), cmdline.clone()].concat())
+        .unwrap()
+        .all_hashes_match());
+
+    for at in [19, 23] {
+        // Property separator and final terminator.
+        let mut invalid = property.clone();
+        invalid[at] = b'X';
+        let finding = run(&pack(0, invalid));
+        assert!(
+            matches!(finding, Err(FsError::Corrupt { .. })),
+            "{finding:?}"
+        );
+    }
+    let mut short_property = property;
+    w64be(&mut short_property, 8, 20);
+    let mut short_cmdline = cmdline.clone();
+    w32be(&mut short_cmdline, 20, 30);
+    let mut noncanonical_cmdline = cmdline;
+    w32be(&mut noncanonical_cmdline, 20, 1); // Declared bytes cannot account for record size.
+    for invalid in [pack(0, short_property), short_cmdline, noncanonical_cmdline] {
+        let finding = run(&invalid);
+        assert!(
+            matches!(finding, Err(FsError::Corrupt { .. })),
+            "{finding:?}"
+        );
+        let root = vbmeta(&[], &invalid);
+        let inspected = sutram_part::parse_vbmeta(&root).unwrap();
+        assert!(matches!(
+            inspected.descriptors.as_slice(),
+            [sutram_part::VbmetaDescriptor::Property { .. }
+                | sutram_part::VbmetaDescriptor::KernelCmdline { .. }]
+        ));
+    }
+}
+
+#[test]
 fn hash_descriptor_verify_rejects_descriptor_table_truncation_and_overrun() {
     let mut extra = boot_hash("boot", 0);
     extra.extend_from_slice(&[0; 8]);
