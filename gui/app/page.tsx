@@ -17,6 +17,7 @@ import FilePicker from "@/components/file-picker";
 import ProtectPanel, { protectReady, type ProtectState } from "@/components/evidence/protect-panel";
 import ProbeResults, { type MountOpts } from "@/components/evidence/probe-results";
 import MountedList from "@/components/evidence/mounted-list";
+import ImageFormatsNote from "@/components/evidence/image-formats-note";
 
 
 function useRecents(): [string[], (p: string) => void] {
@@ -266,7 +267,7 @@ export default function EvidencePage() {
             className="cursor-pointer rounded-xl border-[1.5px] border-dashed border-[var(--color-dot)] bg-white p-5.5 text-center leading-[1.6] text-[var(--color-ink-2)] hover:border-[var(--color-accent)]"
           >
             <span className="block font-semibold text-[var(--color-ink)]">Browse for an image file</span>
-            E01 / Ex01, AFF4, raw .dd / .img, VMDK / VHD(X) / QCOW2, Android sparse and super.img
+            <ImageFormatsNote />
           </button>
           <form
             className="flex gap-2"

@@ -212,6 +212,32 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_container_reports_the_limitation() {
+        // FSS-1074: an Ex01/VMDK/AFF path must fail as "unsupported" with a
+        // hint, not open as raw bytes and later look like a damaged image.
+        let path =
+            std::env::temp_dir().join(format!("sutram-fsd-ex01-{:x}.Ex01", std::process::id()));
+        let mut bytes = b"EVF2\r\n\x81\x00".to_vec();
+        bytes.resize(4096, 0);
+        std::fs::write(&path, &bytes).unwrap();
+        let img = ImageRef {
+            source: Some(ImageSource::Path(path.to_string_lossy().into_owned())),
+            offset: 0,
+            length: 0,
+        };
+        let r = resolve(&img, MAX_INLINE_BYTES);
+        std::fs::remove_file(&path).unwrap();
+        match r {
+            Err(FsError::InvalidInput { msg }) => {
+                assert!(msg.contains("unsupported: EWF2 (Ex01)"), "{msg}");
+                assert!(!msg.contains("corrupt"), "{msg}");
+            }
+            Err(e) => panic!("expected InvalidInput, got {e}"),
+            Ok(_) => panic!("expected InvalidInput, got a source"),
+        }
+    }
+
+    #[test]
     fn length_only_window() {
         // offset = 0, length set → view shorter than the source.
         let img = ImageRef {
