@@ -28,6 +28,8 @@ pub(crate) struct BlockRun {
     pub logical: u64,
     pub phys: u64,
     pub len: u64,
+    /// Allocated but not initialized with file data.
+    pub unwritten: bool,
 }
 
 /// How an inode's data is laid out.
@@ -149,7 +151,8 @@ fn walk_extents(
             if depth == 0 {
                 let logical = le::u32(&node, e).unwrap_or(0) as u64;
                 let ee_len = le::u16(&node, e + 4).unwrap_or(0);
-                let len = if ee_len > EXTENT_UNINIT {
+                let unwritten = ee_len > EXTENT_UNINIT;
+                let len = if unwritten {
                     (ee_len - EXTENT_UNINIT) as u64
                 } else {
                     ee_len as u64
@@ -157,7 +160,7 @@ fn walk_extents(
                 let phys = ((le::u16(&node, e + 6).unwrap_or(0) as u64) << 32)
                     | le::u32(&node, e + 8).unwrap_or(0) as u64;
                 if len > 0 && phys > 0 {
-                    push_run(&mut runs, logical, phys, len);
+                    push_run(&mut runs, logical, phys, len, unwritten);
                 }
             } else {
                 // Interior index entry → child node block.
@@ -215,7 +218,7 @@ fn walk_indirect(
     for i in 0..12 {
         let b = ptrs(i) as u64;
         if b != 0 {
-            push_run(&mut runs, logical, b, 1);
+            push_run(&mut runs, logical, b, 1, false);
         }
         logical += 1;
     }
@@ -277,7 +280,7 @@ fn walk_indirect_level(
         let b = le::u32(&buf, (i * 4) as usize).unwrap_or(0);
         if level == 1 {
             if b != 0 {
-                push_run(runs, *logical, b as u64, 1);
+                push_run(runs, *logical, b as u64, 1, false);
             }
             *logical += 1;
         } else {
@@ -306,12 +309,20 @@ fn walk_indirect_level(
 }
 
 /// Append `(logical, phys, len)` merging with the tail run when contiguous.
-fn push_run(runs: &mut Vec<BlockRun>, logical: u64, phys: u64, len: u64) {
+fn push_run(runs: &mut Vec<BlockRun>, logical: u64, phys: u64, len: u64, unwritten: bool) {
     if let Some(last) = runs.last_mut() {
-        if last.phys + last.len == phys && last.logical + last.len == logical {
+        if last.phys + last.len == phys
+            && last.logical + last.len == logical
+            && last.unwritten == unwritten
+        {
             last.len += len;
             return;
         }
     }
-    runs.push(BlockRun { logical, phys, len });
+    runs.push(BlockRun {
+        logical,
+        phys,
+        len,
+        unwritten,
+    });
 }

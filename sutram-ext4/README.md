@@ -41,12 +41,15 @@ cleared but inode bodies — including the extent tree root inside
   but unreferenced inodes (incl. the journal inode 8 and the
   `s_last_orphan` chain via `i_dtime` links) are emitted as orphans with
   `meta["orphan"]` / `meta["orphan_list"]` / `meta["journal"]`.
-- **Recovery assessment** — each expected logical block is checked against
-  the block bitmap and the live-claim map: free + unclaimed → survives
-  (`Intact`), allocated/reallocated → lost (`PartiallyOverwritten` names
-  the thief in `recovery_note_<n>`), extent info absent → `Unrecoverable`;
-  `allocated_ranges` narrows to surviving extents and `read_file` streams
-  only recoverable bytes.
+- **Shared blocks** — `FsInfo.meta["rocompat_shared_blocks"]` reports
+  `RO_COMPAT_SHARED_BLOCKS` (`0x4000`). On flagged volumes, allocated data
+  blocks mapped by distinct live regular-file inodes are reported in
+  `meta["shared_ranges"]` (comma-separated `0x<offset>:<length>` byte ranges).
+  Hardlink aliases do not count as independent owners. A distinct-inode
+  overlap without validated sharing is reported as walk corruption.
+- **Recovery assessment** — the surviving map, block bitmap and live
+  ownership distinguish recoverable data, reallocation, and uncertainty.
+  `allocated_ranges` lists the bytes offered by `read_file`.
 - **Timestamps** — `mtime`/`atime`/`ctime` plus the ext4 `i_*_extra`
   nanosecond fields (30-bit ns + 2-bit epoch extension → 1 ns granularity),
   `i_crtime` birth time, and `i_dtime` deletion time; `FsTimestamp`
@@ -113,14 +116,56 @@ ground truths: the **block bitmap** (is the block still free?) and the
 - `Unrecoverable` — no surviving extent maps to recoverable data (all
   reallocated, `i_block` zeroed, or the inode slot wiped); metadata-only
   entries (carved dirents with cleared/reused inodes) land here too.
-- `Unknown` — the block map itself could not be parsed, or bitmap reads
-  failed.
+- `Unknown` — the block map could not be parsed, bitmap reads failed, or
+  the available evidence does not establish survival.
 
-Honest limits: a block marked free whose contents were *overwritten in
-place* without reallocation cannot be detected — `Intact` means "the map
-says nobody claimed it", not "the bytes are provably the original file's".
-Groups flagged `BLOCK_UNINIT` produce a note that allocation status is
-unreliable.
+On a shared-blocks volume, physical overlap is validated from the block
+bitmap and initialized data mappings from at least two distinct live
+regular-file inodes. A deleted-file mapping into that range is reported
+as `Unknown` with a note when the live owners cover its bytes: today's
+shared allocation does not establish the deleted file's original content.
+If all current owners were born after an independently recorded deletion
+time, the parser treats that as evidence of reuse. Allocation alone, a
+single live owner (even with multiple names), and unreliable bitmap data
+also leave survival `Unknown`, without confirming a shared overlap.
+`read_file` returns only separately recoverable ranges. Unverified current
+bytes do not enter `allocated_ranges` or recovered-byte counts; they can
+still be examined from the live entries or the source image.
+
+`Intact` is an assessment, not a byte-for-byte verification against an
+older copy. An overwrite in place without reallocation cannot be detected
+from this metadata. The ownership index covers file data up to `i_size`
+and directory maps in the live tree, not file preallocation past EOF or
+unreferenced inodes. It is not a full consistency checker.
+
+## Opt-in validation with a real AOSP system image
+
+Use an AOSP ext4 `system.img` known to have been built with duplicate-block
+sharing. The bundled Android SDK `mke2fs` does not create shared extents;
+setting the flag alone is not a valid real-image substitute. The automated
+`shared_blocks_feature` test uses a byte-built fixture and does not replace
+this check. No qualifying AOSP image was available for this change.
+
+1. Record the build identifier and SHA-256 of the input. If `file` identifies
+   Android sparse format, use AOSP `simg2img` to make a separate raw copy:
+   `simg2img "$system_img" "$raw"`. If the input is already raw ext4, set
+   `raw` to that file. Do not mount, repair, or write to the input.
+2. Run `dumpe2fs -h "$raw"` and confirm `Filesystem features` includes
+   `shared_blocks`. If it does not, stop: the image is not a qualifying sample.
+3. Build `sutramfs` from the repository's `sutram-cli/Cargo.toml`. Run
+   `sutramfs info "$raw" -t ext4` and verify
+   `meta.rocompat_shared_blocks: true`. Run
+   `sutramfs ls "$raw" -t ext4 -o json > walk.jsonl 2> walk.err` and find
+   two records with distinct `entry_id` values whose `meta.shared_ranges`
+   intersect. `jq -c 'select(.meta.shared_ranges) | {path, entry_id, shared: .meta.shared_ranges}' walk.jsonl`
+   lists the candidates. Check `walk.err` for overlap errors affecting them.
+4. For each of the two paths, use read-only `debugfs -R "stat $path" "$raw"`
+   to confirm the distinct inodes and common physical block(s). Compare
+   `sutramfs cat "$raw" "$path" -t ext4 > sutram.bin` with the independent
+   `debugfs -R "dump $path reference.bin" "$raw"` output using
+   `cmp sutram.bin reference.bin`. Repeat for the other path. A production
+   read-only image may carry no deleted mappings; use the synthetic test for
+   deterministic recovery, flag-cleared, and reuse cases.
 
 ## Known limitations
 

@@ -161,7 +161,9 @@ ext4 keys: `inode`, `inode_offset`, `mode`, `uid`, `gid`, `generation`,
 `links_count`, `file_type`, `mapping` (`extents`/`indirect`/`inline`),
 `htree`, `encrypted`, `casefold`, `inline_data`, `xattr_count`, `xattrs`,
 `hardlink_of`, `carved_dirent`, `inode_cleared`, `inode_reused`,
-`inode_unallocated`, `orphan_list`, `journal`.
+`inode_unallocated`, `orphan_list`, `journal`, `shared_ranges`
+(comma-separated `0x<absolute byte offset>:<byte length>` ranges for
+validated ext4 live-file sharing).
 
 `FsInfo.meta`: `fat_variant`, `oem`, `num_fats`, `media`,
 `sectors_per_cluster`, `reserved_sectors`, `root_entries`,

@@ -16,7 +16,7 @@ use sutram_io::ByteSource;
 
 use crate::dirent;
 use crate::extent::{self, BlockMap, BlockRun};
-use crate::gdt::{self, GroupDesc, BG_BLOCK_UNINIT};
+use crate::gdt::{self, GroupDesc, BG_BLOCK_UNINIT, BG_INODE_UNINIT};
 use crate::inode::{self, Inode};
 use crate::journal::{self, JournalEvent, JournalInfo};
 use crate::superblock::{self, Superblock};
@@ -65,10 +65,11 @@ pub struct Ext4Fs {
     pub(crate) sb: Superblock,
     pub(crate) groups: Vec<GroupDesc>,
     pub(crate) opts: MountOptions,
-    /// Data blocks claimed by *live* files → owning path (for recovery
-    /// notes). Built at mount by a metadata-only scan; proportional to
-    /// live file extents, not image bytes.
-    pub(crate) live_blocks: HashMap<u64, String>,
+    /// Keep one claim inline per block and allocate additional claim
+    /// storage only on overlap. Paths and timestamps are stored once per inode.
+    live_blocks: HashMap<u64, LiveClaim>,
+    overlapping_claims: HashMap<u64, LiveOverlap>,
+    live_owners: HashMap<u32, LiveOwner>,
     /// Inode numbers referenced by live dirents (the live namespace).
     pub(crate) referenced: HashSet<u32>,
     /// Lazily-read bitmap blocks (block/inode), one fs block per group.
@@ -78,6 +79,36 @@ pub struct Ext4Fs {
     pub(crate) journal: Option<JournalInfo>,
     /// Inodes read so far whose `i_checksum` failed verification.
     pub(crate) inode_csum_bad: std::sync::atomic::AtomicUsize,
+}
+
+#[derive(Clone, Copy)]
+struct LiveClaim {
+    ino: u32,
+    /// Bytes of this block within i_size (directories claim their full map).
+    data_len: u32,
+    shareable: bool,
+}
+
+#[derive(Default)]
+struct LiveOverlap {
+    other_owners: Vec<LiveClaim>,
+    shared: bool,
+}
+
+struct LiveOwner {
+    path: String,
+    /// Birth time in nanoseconds, when backed by a plausible live inode.
+    created: Option<i64>,
+    shared_ranges: Vec<(u64, u64)>,
+    conflict: Option<(u64, u32)>,
+}
+
+#[derive(Clone, Copy)]
+enum BlockRecovery {
+    Free,
+    SharedUnverified,
+    Unproven,
+    Lost(Option<u32>),
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -98,6 +129,8 @@ impl Ext4Fs {
             groups,
             opts,
             live_blocks: HashMap::new(),
+            overlapping_claims: HashMap::new(),
+            live_owners: HashMap::new(),
             referenced: HashSet::new(),
             bbm_cache: Mutex::new(HashMap::new()),
             ibm_cache: Mutex::new(HashMap::new()),
@@ -263,22 +296,26 @@ impl Ext4Fs {
         }
     }
 
+    /// Run covering logical file block `l`, if mapped. Runs are sorted
+    /// by logical block number.
+    fn run_at(runs: &[BlockRun], l: u64) -> Option<&BlockRun> {
+        let i = runs
+            .binary_search_by(|r| {
+                if l < r.logical {
+                    std::cmp::Ordering::Greater
+                } else if l >= r.logical + r.len {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .ok()?;
+        runs.get(i)
+    }
+
     /// Physical block covering logical file block `l`, if mapped.
-    /// `runs` are sorted by `logical` — binary search.
-    pub(crate) fn phys_at(runs: &[BlockRun], l: u64) -> Option<u64> {
-        let i = match runs.binary_search_by(|r| {
-            if l < r.logical {
-                std::cmp::Ordering::Greater
-            } else if l >= r.logical + r.len {
-                std::cmp::Ordering::Less
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        }) {
-            Ok(i) => i,
-            Err(_) => return None,
-        };
-        let r = runs[i];
+    fn phys_at(runs: &[BlockRun], l: u64) -> Option<u64> {
+        let r = Self::run_at(runs, l)?;
         Some(r.phys + (l - r.logical))
     }
 
@@ -429,27 +466,18 @@ impl Ext4Fs {
 
     // -- mount-time live scan ------------------------------------------------
 
-    /// Metadata-only pass over the live tree: claims every data block a
-    /// live file/dir *needs* into `live_blocks` and records live dirent
-    /// inodes in `referenced`. Lenient — errors are swallowed here and
-    /// reported properly during `walk()`.
+    /// Metadata-only pass over the live tree. Record every dirent target,
+    /// but map each inode only once, regardless of how many names it has.
     fn scan_live(&mut self) {
-        let mut stack: Vec<(String, u32)> = vec![("/".into(), 2)];
-        let mut dirs_seen: HashSet<u32> = HashSet::new();
+        let mut stack = vec![("/".to_owned(), 2)];
         self.referenced.insert(2);
         while let Some((path, ino)) = stack.pop() {
-            if !dirs_seen.insert(ino) {
-                continue;
-            }
             let Ok(inode) = self.read_inode(ino) else {
                 continue;
             };
-            if let Ok(runs) = self.runs_of(&inode) {
-                for r in &runs {
-                    for b in r.phys..r.phys + r.len {
-                        self.live_blocks.entry(b).or_insert_with(|| path.clone());
-                    }
-                }
+            self.record_live_claims(&path, &inode);
+            if !inode.is_dir() {
+                continue;
             }
             let Ok((data, _)) = self.read_dir(&inode) else {
                 continue;
@@ -457,51 +485,303 @@ impl Ext4Fs {
             let blk = self.sb.block_size as usize;
             let mut pos = 0usize;
             while pos < data.len() {
-                let bend = ((pos / blk) + 1) * blk;
-                let bend = bend.min(data.len());
+                let bend = (((pos / blk) + 1) * blk).min(data.len());
                 match dirent::dirent_at(&data, pos, bend) {
                     Some(d) => {
                         if d.ino != 0 && d.name != "." && d.name != ".." {
-                            self.referenced.insert(d.ino);
-                            let child = util::join_path(&path, &d.name);
-                            if let Ok(ci) = self.read_inode(d.ino) {
-                                let expected = self.expected_blocks(&ci);
-                                if let Ok(runs) = self.runs_of(&ci) {
-                                    for r in &runs {
-                                        // Claim only blocks the file's size
-                                        // actually needs — tail blocks of a
-                                        // longer surviving map may still hold
-                                        // a deleted file's bytes.
-                                        let end = if ci.is_dir() {
-                                            r.logical + r.len
-                                        } else {
-                                            (r.logical + r.len).min(expected)
-                                        };
-                                        for l in r.logical..end {
-                                            if let Some(p) = Self::phys_at(&[*r], l) {
-                                                self.live_blocks
-                                                    .entry(p)
-                                                    .or_insert_with(|| child.clone());
-                                            }
-                                        }
+                            // Preserve directory scan order for a file's first
+                            // path; queue only dirs for later traversal.
+                            if self.referenced.insert(d.ino) {
+                                if let Ok(child) = self.read_inode(d.ino) {
+                                    let child_path = util::join_path(&path, &d.name);
+                                    if child.is_dir() {
+                                        stack.push((child_path, d.ino));
+                                    } else {
+                                        self.record_live_claims(&child_path, &child);
                                     }
-                                }
-                                if ci.is_dir() {
-                                    stack.push((child, d.ino));
                                 }
                             }
                         }
                         pos += d.rec_len.max(8) as usize;
                     }
-                    None => {
-                        pos = bend; // corrupt record — skip to next block
+                    None => pos = bend, // corrupt record — skip to next block
+                }
+            }
+        }
+        self.finish_live_overlaps();
+    }
+
+    fn record_live_claims(&mut self, path: &str, inode: &Inode) {
+        if self.shared_blocks_enabled()
+            && (self.inode_group_flags(inode.ino) & BG_INODE_UNINIT != 0
+                || !matches!(self.inode_allocated(inode.ino), Ok(true)))
+        {
+            return;
+        }
+        let Ok(runs) = self.runs_of(inode) else {
+            return;
+        };
+        if runs.is_empty() {
+            return;
+        }
+        let trustworthy =
+            inode.links_count != 0 && inode.dtime == 0 && inode.csum_ok != Some(false);
+        self.live_owners.insert(
+            inode.ino,
+            LiveOwner {
+                path: path.into(),
+                created: inode
+                    .crtime
+                    .filter(|&(sec, _)| trustworthy && sec != 0)
+                    .and_then(|(sec, extra)| inode::ext4_ts(sec, extra, "ext4-crtime").value),
+                shared_ranges: Vec::new(),
+                conflict: None,
+            },
+        );
+        let shareable = trustworthy
+            && inode.is_reg()
+            && runs
+                .windows(2)
+                .all(|r| r[0].logical + r[0].len <= r[1].logical);
+        let blk = self.sb.block_size;
+        let limit = self.sb.blocks_count.min(self.src.len() / blk);
+        let expected = self.expected_blocks(inode);
+        for run in runs {
+            // Track data used by files, not potentially huge preallocation
+            // beyond i_size. Directory maps still include dirent slack.
+            let len = if inode.is_dir() {
+                run.len
+            } else {
+                run.len.min(expected.saturating_sub(run.logical))
+            };
+            for p in run.phys.max(self.sb.first_data_block as u64)..(run.phys + len).min(limit) {
+                let logical = run.logical + p - run.phys;
+                let data_len = if inode.is_dir() {
+                    blk
+                } else {
+                    inode
+                        .size
+                        .saturating_sub(logical.saturating_mul(blk))
+                        .min(blk)
+                };
+                let claim = LiveClaim {
+                    ino: inode.ino,
+                    data_len: data_len as u32,
+                    shareable: shareable && data_len != 0 && !run.unwritten,
+                };
+                use std::collections::hash_map::Entry;
+                match self.live_blocks.entry(p) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(claim);
+                    }
+                    Entry::Occupied(mut slot) if slot.get().ino == claim.ino => {
+                        let prior = slot.get_mut();
+                        prior.shareable &= claim.shareable;
+                        prior.data_len = prior.data_len.max(claim.data_len);
+                    }
+                    Entry::Occupied(_) => {
+                        let overlap = self.overlapping_claims.entry(p).or_default();
+                        if let Some(prior) = overlap
+                            .other_owners
+                            .last_mut()
+                            .filter(|c| c.ino == claim.ino)
+                        {
+                            prior.shareable &= claim.shareable;
+                            prior.data_len = prior.data_len.max(claim.data_len);
+                        } else {
+                            overlap.other_owners.push(claim);
+                        }
                     }
                 }
             }
         }
     }
 
+    fn claims(&self, block: u64) -> impl Iterator<Item = &LiveClaim> + Clone {
+        self.live_blocks.get(&block).into_iter().chain(
+            self.overlapping_claims
+                .get(&block)
+                .into_iter()
+                .flat_map(|o| &o.other_owners),
+        )
+    }
+
+    /// Ext4-local live overlap invariant. Hardlinks share an inode, not a
+    /// second allocation. Other overlaps are corrupt unless validated as dedup.
+    fn finish_live_overlaps(&mut self) {
+        let mut overlaps = std::mem::take(&mut self.overlapping_claims);
+        let mut blocks: Vec<_> = overlaps.keys().copied().collect();
+        blocks.sort_unstable();
+        let sharing = self.shared_blocks_enabled();
+        let mut allocated = HashMap::new();
+        for block in blocks {
+            let (Some(first), Some(overlap)) =
+                (self.live_blocks.get(&block), overlaps.get_mut(&block))
+            else {
+                continue;
+            };
+            // Ordinary images don't need an inode-bitmap pass: only
+            // consult it for inodes whose data claims actually collide.
+            let claims = std::iter::once(first).chain(&overlap.other_owners);
+            if !sharing {
+                for claim in claims.clone() {
+                    allocated.entry(claim.ino).or_insert_with(|| {
+                        self.inode_group_flags(claim.ino) & BG_INODE_UNINIT == 0
+                            && matches!(self.inode_allocated(claim.ino), Ok(true))
+                    });
+                }
+            }
+            let mut claims = claims.filter(|c| sharing || allocated.get(&c.ino) == Some(&true));
+            let (Some(a), Some(b)) = (claims.next(), claims.next()) else {
+                continue;
+            };
+            let claims = [a, b].into_iter().chain(claims);
+            overlap.shared = sharing
+                && first.shareable
+                && overlap.other_owners.iter().all(|c| c.shareable)
+                && matches!(self.shared_allocation(block), Ok(Some(true)));
+            let off = self.block_off(block);
+            let blk = self.sb.block_size;
+            for claim in claims {
+                if let Some(owner) = self.live_owners.get_mut(&claim.ino) {
+                    if overlap.shared {
+                        if let Some((_, len)) =
+                            owner.shared_ranges.last_mut().filter(|r| r.0 + r.1 == off)
+                        {
+                            *len += blk;
+                        } else {
+                            owner.shared_ranges.push((off, blk));
+                        }
+                    } else {
+                        let other = if claim.ino == a.ino { b.ino } else { a.ino };
+                        owner.conflict.get_or_insert((block, other));
+                    }
+                }
+            }
+        }
+        self.overlapping_claims = overlaps;
+    }
+
+    pub(crate) fn live_overlap(&self, ino: u32) -> (Option<String>, Option<FsError>) {
+        let Some(owner) = self.live_owners.get(&ino) else {
+            return (None, None);
+        };
+        let ranges = (!owner.shared_ranges.is_empty()).then(|| {
+            owner
+                .shared_ranges
+                .iter()
+                .map(|(off, len)| format!("{off:#x}:{len}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        });
+        let error = owner.conflict.map(|(block, other)| {
+            FsError::corrupt(
+                self.block_off(block),
+                format!("live allocation overlap: block {block} claimed by inodes {ino} and {other} without validated sharing"),
+            )
+        });
+        (ranges, error)
+    }
+
+    fn shared_blocks_enabled(&self) -> bool {
+        self.sb.feature_ro_compat & superblock::RO_SHARED_BLOCKS != 0
+    }
+
+    /// Sharing needs a reliable block bitmap. In ext4 the first bitmap
+    /// bit refers to s_first_data_block, not block zero on 1 KiB volumes.
+    /// Leave the legacy recovery path's indexing unchanged.
+    fn shared_allocation(&self, block: u64) -> Result<Option<bool>> {
+        if self.sb.csum_ok == Some(false)
+            || self.sb.feature_ro_compat & superblock::RO_BIGALLOC != 0
+            || block
+                >= self
+                    .sb
+                    .blocks_count
+                    .min(self.src.len() / self.sb.block_size)
+        {
+            return Ok(None);
+        }
+        let Some(relative) = block.checked_sub(self.sb.first_data_block as u64) else {
+            return Ok(None);
+        };
+        let bpg = self.sb.blocks_per_group as u64;
+        let group = relative / bpg;
+        let Some(gd) = self.groups.get(group as usize) else {
+            return Ok(None);
+        };
+        if gd.flags & BG_BLOCK_UNINIT != 0 || gd.csum_ok == Some(false) {
+            return Ok(None);
+        }
+        let bit = relative % bpg;
+        let bitmap = self.block_bitmap(group as u32)?;
+        Ok(bitmap
+            .get((bit / 8) as usize)
+            .map(|byte| byte & (1 << (bit % 8)) != 0))
+    }
+
     // -- recovery analysis ---------------------------------------------------
+
+    /// Current allocation and ownership cannot establish a deleted file's
+    /// history. On a shared volume, distinguish current shared overlap from
+    /// uncertainty without a validated overlap and evidence of reuse.
+    fn assess_block(
+        &self,
+        inode: &Inode,
+        block: u64,
+        take: u64,
+        unwritten: bool,
+    ) -> Result<BlockRecovery> {
+        let mut claims = self.claims(block).filter(|c| c.ino != inode.ino);
+        if !self.shared_blocks_enabled() {
+            return Ok(if self.block_allocated(block)? {
+                BlockRecovery::Lost(claims.find(|c| c.data_len != 0).map(|c| c.ino))
+            } else {
+                BlockRecovery::Free
+            });
+        }
+        let allocated = self.shared_allocation(block)?;
+        let first = claims.next();
+        if allocated == Some(false) && first.is_none() && !unwritten {
+            return Ok(BlockRecovery::Free);
+        }
+        if allocated == Some(true) {
+            if let Some(first) = first {
+                // dtime has second resolution (or is an orphan-list link).
+                // Don't infer an ordering for timestamps in the same second.
+                let next_second = (i64::from(inode.dtime) + 1) * 1_000_000_000;
+                if inode.dtime > self.sb.inodes_count
+                    && inode.csum_ok != Some(false)
+                    && std::iter::once(first).chain(claims.clone()).all(|c| {
+                        c.shareable
+                            && self
+                                .live_owners
+                                .get(&c.ino)
+                                .and_then(|o| o.created)
+                                .is_some_and(|t| t >= next_second)
+                    })
+                {
+                    return Ok(BlockRecovery::Lost(Some(first.ino)));
+                }
+                if inode.is_reg()
+                    && inode.csum_ok != Some(false)
+                    && !unwritten
+                    && self
+                        .overlapping_claims
+                        .get(&block)
+                        .is_some_and(|o| o.shared)
+                    && std::iter::once(first)
+                        .chain(claims)
+                        .filter(|c| u64::from(c.data_len) >= take)
+                        .take(2)
+                        .count()
+                        == 2
+                {
+                    return Ok(BlockRecovery::SharedUnverified);
+                }
+            }
+        }
+        Ok(BlockRecovery::Unproven)
+    }
 
     /// Recovery assessment for a *deleted* inode: map its surviving extent
     /// info against the block bitmap and the live-claim map.
@@ -561,28 +841,52 @@ impl Ext4Fs {
                 let mut recovered_bytes = 0u64;
                 let mut lost_alloc = 0u64;
                 let mut lost_nomap = 0u64;
+                let sharing = self.shared_blocks_enabled();
+                let mut confirmed = 0u64;
+                let mut unproven = 0u64;
+                let mut bitmap_failed = false;
                 for l in 0..expected {
-                    match Self::phys_at(&runs, l) {
-                        Some(p) => match self.block_allocated(p) {
-                            Ok(false) => {
-                                let take = (inode.size - l * blk).min(blk);
-                                recovered_bytes += take;
-                                surviving.push((self.block_off(p), blk));
+                    let Some(run) = Self::run_at(&runs, l) else {
+                        lost_nomap += 1;
+                        continue;
+                    };
+                    let p = run.phys + (l - run.logical);
+                    let take = (inode.size - l * blk).min(blk);
+                    match self.assess_block(inode, p, take, run.unwritten) {
+                        Ok(BlockRecovery::Free) => {
+                            recovered_bytes += take;
+                            surviving.push((self.block_off(p), blk));
+                        }
+                        // The reader contract only exposes recoverable
+                        // deleted data, not present-day candidate bytes.
+                        Ok(BlockRecovery::SharedUnverified) => confirmed += 1,
+                        Ok(BlockRecovery::Unproven) => unproven += 1,
+                        Ok(BlockRecovery::Lost(owner)) => {
+                            lost_alloc += 1;
+                            if let Some(owner) = owner.and_then(|ino| self.live_owners.get(&ino)) {
+                                let why = if sharing {
+                                    " (live owners born after deletion)"
+                                } else {
+                                    ""
+                                };
+                                notes.push(format!("block {p} reallocated to {}{why}", owner.path));
                             }
-                            Ok(true) => {
-                                lost_alloc += 1;
-                                if let Some(owner) = self.live_blocks.get(&p) {
-                                    notes.push(format!(
-                                        "block {p} reallocated to {owner}"
-                                    ));
-                                }
-                            }
-                            Err(e) => {
-                                notes.push(format!("block bitmap read failed: {e}"));
-                            }
-                        },
-                        None => lost_nomap += 1,
+                        }
+                        Err(e) => {
+                            bitmap_failed = true;
+                            notes.push(format!("block bitmap read failed: {e}"));
+                        }
                     }
+                }
+                if confirmed > 0 {
+                    notes.push(format!(
+                        "{confirmed} block(s) overlap confirmed shared live data; historical bytes unverified and omitted from recovery"
+                    ));
+                }
+                if unproven > 0 {
+                    notes.push(format!(
+                        "{unproven} block(s) with survival unproven by allocation and live ownership"
+                    ));
                 }
                 if lost_nomap > 0 {
                     notes.push(format!(
@@ -602,7 +906,9 @@ impl Ext4Fs {
                             .into(),
                     );
                 }
-                let state = if lost_alloc + lost_nomap == 0 {
+                let state = if confirmed > 0 || unproven > 0 || bitmap_failed {
+                    RecoveryState::Unknown
+                } else if lost_alloc + lost_nomap == 0 {
                     RecoveryState::Intact
                 } else if recovered_bytes == 0 {
                     RecoveryState::Unrecoverable
@@ -851,6 +1157,7 @@ impl FileSystem for Ext4Fs {
             (superblock::RO_EXTRA_ISIZE, "rocompat_extra_isize", "r"),
             (superblock::RO_BIGALLOC, "rocompat_bigalloc", "r"),
             (superblock::RO_METADATA_CSUM, "rocompat_metadata_csum", "r"),
+            (superblock::RO_SHARED_BLOCKS, "rocompat_shared_blocks", "r"),
         ] {
             let v = match mask {
                 "i" => sb.feature_incompat & bit,

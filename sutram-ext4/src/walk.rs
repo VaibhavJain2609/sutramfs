@@ -258,6 +258,14 @@ impl<'m> Walk<'m> {
                 Vec::new()
             }
         };
+        let (shared, overlap_error) = self.fs.live_overlap(inode.ino);
+        if !self.live_paths.contains_key(&inode.ino) {
+            if let Some(e) = overlap_error {
+                if let r @ Some(_) = self.fail(e) {
+                    return r;
+                }
+            }
+        }
         let mut entry = self.base_entry(
             &inode,
             path.clone(),
@@ -270,6 +278,9 @@ impl<'m> Walk<'m> {
         entry
             .meta
             .insert("file_type".into(), de.file_type.to_string());
+        if let Some(shared) = shared {
+            entry.meta.insert("shared_ranges".into(), shared);
+        }
         if !allocated {
             // Dirent is live but the inode slot is free — the inode contents
             // may be a stale deleted file. Report, don't hide it.
@@ -647,7 +658,12 @@ impl Iterator for Walk<'_> {
                                     }
                                 };
                                 if path == "/" {
-                                    // Emit the root inode itself.
+                                    // The root has no dirent processed by emit_live.
+                                    if let (_, Some(error)) = self.fs.live_overlap(ino) {
+                                        if let r @ Some(_) = self.fail(error) {
+                                            return r;
+                                        }
+                                    }
                                     let ranges = self.fs.entry_ranges(&inode);
                                     let e = self.base_entry(
                                         &inode,
