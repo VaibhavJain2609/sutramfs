@@ -859,9 +859,20 @@ fn log_variants() {
     let mut img2 = weird_image();
     img2[48..56].copy_from_slice(&60u64.to_be_bytes());
     fix_sb_crc(&mut img2);
-    let m2 = mount(img2).info().meta;
+    let m2 = mount(img2.clone()).info().meta;
     let log = m2.get("log").map(String::as_str).unwrap_or("");
     assert!(log.contains("log region present"), "log meta: {log}");
+    assert!(!log.contains("acquisition truncated"), "log meta: {log}");
+
+    img2.truncate(64 * BS);
+    let partial = mount(img2).info().meta;
+    let log = partial.get("log").map(String::as_str).unwrap_or("");
+    let expected = format!(
+        "acquisition truncated ({} of {} journal bytes available)",
+        4 * BS,
+        8 * BS,
+    );
+    assert!(log.contains(&expected), "log meta: {log}");
 }
 
 #[test]
