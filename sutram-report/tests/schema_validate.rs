@@ -3,29 +3,19 @@
 mod common;
 #[path = "../../sutram-fat/tests/common/mod.rs"]
 mod fat_img;
+mod schema_support;
 
 use std::sync::Arc;
 
-use jsonschema::Validator;
+use common::{stub_entry, StubFs, StubItem};
+use schema_support::{assert_valid, closed_validator, schema};
 use serde_json::{json, Value};
-use sutram_fs::FsParser;
+use sutram_fs::{
+    EntryKind, FsEntryStatus, FsParser, MagicType, MagicVerdict, RecoveryState, Severity,
+};
 use sutram_report::{generate, ReportOptions};
 
-const SCHEMA_JSON: &str = include_str!("../../docs/schemas/report.v1.schema.json");
 const STABLE_FIELDS_JSON: &str = include_str!("../../docs/schemas/report.v1.stable-fields.json");
-
-fn schema() -> Value {
-    serde_json::from_str(SCHEMA_JSON).expect("parse report schema")
-}
-
-fn assert_valid(validator: &Validator, label: &str, value: &Value) {
-    if let Err(error) = validator.validate(value) {
-        panic!(
-            "{label}: report does not match v1 schema at {}: {error}",
-            error.instance_path
-        );
-    }
-}
 
 fn render(image: Vec<u8>, opts: &ReportOptions) -> Value {
     let fs = sutram_fat::FatParser
@@ -38,7 +28,7 @@ fn render(image: Vec<u8>, opts: &ReportOptions) -> Value {
 
 #[test]
 fn populated_and_empty_sections_and_nullable_values_validate() {
-    let validator = jsonschema::validator_for(&schema()).expect("compile report v1 schema");
+    let validator = closed_validator(schema());
     let populated = render(common::image_a(), &ReportOptions::default());
     assert_valid(&validator, "FAT12 populated sections", &populated);
     for pointer in [
@@ -92,6 +82,80 @@ fn populated_and_empty_sections_and_nullable_values_validate() {
     assert_eq!(no_details["deleted"]["rows"], json!([]));
     assert_eq!(no_details["magic_mismatches"], json!([]));
     assert_eq!(no_details["anomalies"], json!([]));
+}
+
+#[test]
+fn emitted_enum_labels_validate() {
+    let mut fs = StubFs::new();
+    for (id, kind, name) in [
+        (0, EntryKind::Symlink, "/link"),
+        (1, EntryKind::Other, "/other"),
+    ] {
+        fs.push(stub_entry(id, name, kind, 0));
+    }
+    for (id, recovery) in [
+        RecoveryState::Intact,
+        RecoveryState::PartiallyOverwritten {
+            recovered_bytes: 5,
+            total_bytes: 10,
+        },
+        RecoveryState::Unrecoverable,
+        RecoveryState::Unknown,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut entry = stub_entry(
+            2 + id as u64,
+            &format!("/deleted_{id}"),
+            EntryKind::File,
+            10,
+        );
+        entry.status = FsEntryStatus::Deleted { recovery };
+        if let Some(severity) = [Severity::Info, Severity::Suspicious, Severity::High].get(id) {
+            entry.magic = Some(MagicVerdict {
+                declared: Some(MagicType::Pdf),
+                detected: Some(MagicType::Pe),
+                mismatch: true,
+                severity: *severity,
+                reasons: vec!["content disagrees with extension".into()],
+            });
+        }
+        if id == 0 {
+            entry.meta.insert("orphan".into(), "true".into());
+            entry.meta.insert("beyond_eod".into(), "true".into());
+        }
+        fs.push(entry);
+    }
+    fs.items
+        .push(StubItem::Error("synthetic walk error".into()));
+    let report = generate(&fs, &ReportOptions::default());
+    let value: Value = serde_json::from_str(&report.to_json()).expect("parse stub report");
+    assert_eq!(report.deleted.rows.len(), 4);
+    assert_eq!(report.magic_mismatches.len(), 3);
+    assert_eq!(report.anomalies.len(), 3);
+    assert_valid(
+        &closed_validator(schema()),
+        "stub report with enum labels",
+        &value,
+    );
+}
+
+#[test]
+fn closed_schema_rejects_undocumented_fields_but_preserves_metadata() {
+    let schema = schema();
+    let public = jsonschema::validator_for(&schema).expect("compile public report v1 schema");
+    let closed = closed_validator(schema);
+    let mut value = render(common::image_a(), &ReportOptions::default());
+    value["volume"]["meta"]["new_parser_meta"] = json!("value");
+    value["files"][0]["meta"]["new_entry_meta"] = json!("value");
+    assert_valid(&closed, "extra parser metadata", &value);
+    value["files"][0]["extra_field"] = json!("value");
+    assert_valid(&public, "additive change accepted by consumers", &value);
+    assert!(
+        !closed.is_valid(&value),
+        "undocumented fields must fail producer validation"
+    );
 }
 
 fn check_stable_fields(schema: &Value) -> Result<(), String> {
@@ -205,7 +269,7 @@ fn v1_stable_field_shapes_detect_coordinated_extent_type_change() {
 
 #[test]
 fn v1_schema_rejects_invalid_extent_tuples() {
-    let validator = jsonschema::validator_for(&schema()).expect("compile report v1 schema");
+    let validator = closed_validator(schema());
     let mut report = render(common::image_a(), &ReportOptions::default());
     let file = report["files"]
         .as_array_mut()

@@ -10,7 +10,7 @@ description = "Forensic report generator and image differ for SUTRAM-FS filesyst
 keywords = ["forensics", "filesystem", "report", "diff", "dfir"]
 categories = ["filesystem", "parsing"]
 # The schema test reads the published schema from the repository's docs.
-exclude = ["/tests/report_schema.rs"]
+exclude = ["/tests/schema_validate.rs", "/tests/schema_support/"]
 
 [dependencies]
 sutram-io      = { path = "../sutram-io",      version = "0.1" }

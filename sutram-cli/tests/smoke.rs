@@ -29,6 +29,8 @@ mod ntfs_img;
 mod apfs_img;
 #[path = "../../sutram-part/tests/common/mod.rs"]
 mod part_img;
+#[path = "../../sutram-report/tests/schema_support/mod.rs"]
+mod schema_support;
 
 use std::process::{Command, Output};
 
@@ -290,9 +292,7 @@ fn generated_reports_for_ten_fixtures_validate() {
     use sutram_io::ByteSource;
     use sutram_report::{generate, ReportOptions};
 
-    const SCHEMA: &str = include_str!("../../docs/schemas/report.v1.schema.json");
-    let schema = serde_json::from_str(SCHEMA).expect("parse report v1 schema");
-    let validator = jsonschema::validator_for(&schema).expect("compile report v1 schema");
+    let validator = schema_support::closed_validator(schema_support::schema());
     let validate =
         |fs_type: &str, path: &str, parser: &dyn FsParser, image: Arc<dyn ByteSource>| {
             let image_size = image.len();
@@ -306,21 +306,27 @@ fn generated_reports_for_ten_fixtures_validate() {
                 report.census.files > 0,
                 "{fs_type}: fixture must contain files"
             );
+            assert_eq!(
+                report.census.walk_errors, 0,
+                "{fs_type}: unexpected walk errors: {:?}",
+                report.anomalies
+            );
             let value: serde_json::Value =
                 serde_json::from_str(&report.to_json()).expect("parse report JSON");
-            if let Err(error) = validator.validate(&value) {
-                panic!(
-                    "{fs_type}: invalid v1 report at {}: {error}",
-                    error.instance_path
-                );
-            }
+            schema_support::assert_valid(&validator, fs_type, &value);
+            let file = value["files"]
+                .as_array()
+                .expect("file detail rows")
+                .iter()
+                .find(|file| file["path"] == path && file["status"] == "live")
+                .unwrap_or_else(|| panic!("{fs_type}: missing live file detail for {path}"));
             assert!(
-                value["files"]
-                    .as_array()
-                    .expect("file detail rows")
-                    .iter()
-                    .any(|file| file["path"] == path && file["status"] == "live"),
-                "{fs_type}: missing live file detail for {path}"
+                file["sha256"].is_string(),
+                "{fs_type}: missing hash for {path}"
+            );
+            assert_eq!(
+                file["hashed_bytes"], file["size"],
+                "{fs_type}: incomplete hash for {path}"
             );
         };
     validate(
@@ -371,11 +377,15 @@ fn generated_reports_for_ten_fixtures_validate() {
         &sutram_hfs::HfsParser,
         Arc::new(hfs_img::build_hfsplus()),
     );
+    let mut ntfs = ntfs_img::build_ntfs();
+    // This corpus deliberately tears the first sector trailer of FILE 72
+    // for lenient-walk tests. Undo that mutation for the clean report case.
+    ntfs[ntfs_img::rec_off(72) + ntfs_img::BPS - 2] ^= 0xFF;
     validate(
         "NTFS",
         "/HELLO.TXT",
         &sutram_ntfs::NtfsParser,
-        Arc::new(ntfs_img::build_ntfs()),
+        Arc::new(ntfs),
     );
     validate(
         "APFS",

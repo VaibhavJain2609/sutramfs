@@ -68,6 +68,16 @@ values that allow `null` use it explicitly; disabled or empty sections are empty
 arrays, not omitted keys. Readers should tolerate new fields. Removing a stable
 field or changing its type requires a new major version; preserve the
 [stable-field baseline](../docs/schemas/report.v1.stable-fields.json) for v1.
+The sets of enumerated labels are closed in v1: introducing, removing or
+renaming a label also requires a new major version. Parser-defined `meta` keys
+are open and may be added without a version bump.
+
+On pull requests, CI compares the required schema paths in the merge commit
+with its base parent. To run the same guard locally from the repository root,
+use `python3 -I ci/check-report-schema.py <base-ref> HEAD`. Run
+`python3 -I ci/test-check-report-schema.py` for synthetic Git cases that check
+first publication, additive changes, rejection of a same-major removal, and
+acceptance of a new major.
 
 The schema and stable-field baseline are published in the source repository,
 not bundled with the standalone crate archive. The schema integration tests

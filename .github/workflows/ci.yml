@@ -57,6 +57,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Fetch the synthetic merge commit and its base parent for the PR schema check.
+          fetch-depth: ${{ github.event_name == 'pull_request' && matrix.target == 'x86_64-unknown-linux-gnu' && 2 || 1 }}
+      - name: Check report schema compatibility with the PR base
+        if: github.event_name == 'pull_request' && matrix.target == 'x86_64-unknown-linux-gnu'
+        run: python3 -I ci/check-report-schema.py 'HEAD^1' HEAD
       - name: Read and validate the canonical crate list
         id: crates
         run: |
