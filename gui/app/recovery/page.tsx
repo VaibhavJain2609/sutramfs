@@ -11,6 +11,7 @@ import { csvCell, escapeLine, saveBlob } from "@/lib/download";
 import { basename, dirname, errMsg, fmtBytes, fmtCount } from "@/lib/format";
 import { entryState, isGone, recoverPct, recoveryBucket, recoveryLocation } from "@/lib/findings";
 import { pruneSelection, rowKey, selectedVisible } from "@/lib/selection";
+import { describeSkip, planPathExports, type SkippedExport } from "@/lib/export-paths";
 import type { FsEntry } from "@/lib/types";
 import {
   Button, Card, Check, Empty, Err, Field, inputCls, LinkButton, PageHeader, ProgressBar,
@@ -38,10 +39,12 @@ function DeletedFiles() {
   const [shown, setShown] = useState(PAGE);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [lastSkipped, setLastSkipped] = useState<SkippedExport[]>([]);
 
   useEffect(() => {
     if (volume) ensureWalk(volume);
     setSel(new Set());
+    setLastSkipped([]);
   }, [volume, ensureWalk]);
 
   const gone = useMemo(
@@ -69,7 +72,10 @@ function DeletedFiles() {
   }, [gone, only, query]);
   const visible = useMemo(() => rows.slice(0, shown), [rows, shown]);
   const recoverable = useMemo(() => visible.filter((e) => recoveryBucket(e) !== "Lost"), [visible]);
-  const chosen = selectedVisible(recoverable, sel);
+  const selected = useMemo(() => selectedVisible(recoverable, sel), [recoverable, sel]);
+  // Rows whose path also names another row cannot be read by path (FSS-665).
+  const plan = useMemo(() => planPathExports(selected, materializeWalk(walk.entries)), [selected, walk.entries]);
+  const chosen = plan.exportable;
 
   useEffect(() => {
     setSel((checked) => pruneSelection(checked, recoverable));
@@ -77,7 +83,9 @@ function DeletedFiles() {
 
   const recover = async () => {
     if (!chosen.length) return;
+    const { skipped } = plan;
     setErr(null);
+    setLastSkipped([]);
     setProgress({ done: 0, total: chosen.length, current: "" });
     try {
       const res = await api.recoverEntries(volume, chosen, { manifest, onProgress: setProgress });
@@ -109,10 +117,16 @@ function DeletedFiles() {
           .join("\n");
         saveBlob("original-timestamps.csv", head + body, "text/csv");
       }
+      const ok = res.files.length - failed.length;
       const protocolNote = protocolErrors.length ? " (batch protocol error)" : "";
-      addLog(`Recovered ${res.files.length - failed.length} files${manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}${protocolNote}`);
+      addLog(`Recovered ${ok} file${ok === 1 ? "" : "s"}${manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}${skipped.length ? `; skipped ${skipped.length}` : ""}${protocolNote}`);
+      for (const s of skipped) addLog(`Skipped ${describeSkip(s)}`);
+      setLastSkipped(skipped);
       if (errors.length) setErr(errors.join("\n"));
-      toast.push(`Recovered ${res.files.length - failed.length} of ${res.files.length} files${protocolNote}`, errors.length ? "error" : "success");
+      toast.push(
+        `Recovered ${ok} of ${res.files.length} files${skipped.length ? ` · ${skipped.length} skipped` : ""}${protocolNote}`,
+        errors.length || skipped.length ? "error" : "success",
+      );
       setSel(new Set());
     } catch (e) {
       setErr(errMsg(e));
@@ -266,9 +280,27 @@ function DeletedFiles() {
                 : "Select files to recover"}
           </Button>
         </div>
+        <SkippedRows label="Selected rows that will be skipped" rows={plan.skipped} />
+        <SkippedRows label="Rows skipped from the last export" rows={lastSkipped} />
       </section>
       <Err msg={err} />
     </>
+  );
+}
+
+function SkippedRows({ label, rows }: { label: string; rows: SkippedExport[] }) {
+  if (!rows.length) return null;
+  return (
+    <div className="border-t border-[var(--color-line)] px-4 py-3 text-[12.5px]">
+      <div className="mb-1 font-semibold text-[var(--color-ink-2)]">
+        {label} ({fmtCount(rows.length)}): exports read by path, and these paths do not name only the selected row.
+      </div>
+      <ul aria-label={label} className="m-0 list-disc pl-5 text-[var(--color-muted)]">
+        {rows.map((s) => (
+          <li key={rowKey(s.entry)} className="mono break-all">{describeSkip(s)}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

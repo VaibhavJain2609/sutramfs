@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useToast } from "@/lib/toast";
-import { useWorkspace } from "@/lib/workspace";
+import { useWalk, useWorkspace } from "@/lib/workspace";
+import { planPathExports } from "@/lib/export-paths";
+import { materializeWalk } from "@/lib/walk-snapshot";
 import { errMsg, fmtBytes, fmtHex, fmtTs, isEpochTs } from "@/lib/format";
 import {
   disguiseWhy, entryState, isDisguised, isStomped, recoverLabel, siFn, STATE_STYLE,
@@ -177,8 +179,15 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
   const disguised = isDisguised(entry);
   const marked = isBookmarked(mount, entry.path);
   const isFile = entry.kind === "file";
+  const walk = useWalk(mount);
+  // Export and hashing read by path; refuse a row that path does not name (FSS-665).
+  const unreadable = useMemo(
+    () => planPathExports([entry], materializeWalk(walk.entries)).skipped[0]?.reason ?? null,
+    [entry, walk.entries],
+  );
 
   const recover = async () => {
+    if (unreadable) return;
     setSaving(true);
     try {
       const res = await api.saveEntry(mount, entry.path, entry.name || undefined);
@@ -230,6 +239,11 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
         {entry.error && <Err msg={entry.error} />}
         {tab === "overview" && (
           <>
+            {unreadable && isFile && (
+              <Notice tone="warn" title="Cannot export this record by path">
+                {`Export and hashing are unavailable: ${unreadable}.`}
+              </Notice>
+            )}
             {disguised && <Notice tone="danger" title="Disguised file">{disguiseWhy(entry)}</Notice>}
             {Object.entries(entry.meta)
               .filter(([k]) => k.startsWith("recovery_note"))
@@ -251,7 +265,7 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
                   ? [["Recoverable", `${fmtBytes(entry.recovered_bytes)} of ${fmtBytes(entry.total_bytes)}`, { mono: true }] as [string, string, { mono: boolean }]]
                   : []),
                 ["Modified", ts(entry.timestamps.modified), { mono: true }],
-                ...(isFile ? [["Hashes", <Hashes key="h" mount={mount} entry={entry} />] as [string, React.ReactNode]] : []),
+                ...(isFile && !unreadable ? [["Hashes", <Hashes key="h" mount={mount} entry={entry} />] as [string, React.ReactNode]] : []),
               ]}
             />
             {entry.allocated_ranges.length > 0 && (
@@ -288,7 +302,9 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
         )}
         {tab === "times" && <TimesTab entry={entry} />}
         {tab === "hex" &&
-          (isFile ? (
+          (isFile && unreadable ? (
+            <p className="m-0 text-[var(--color-muted)]">{`Content preview is unavailable: ${unreadable}.`}</p>
+          ) : isFile ? (
             <Preview mount={mount} path={entry.path} size={entry.size} />
           ) : (
             <p className="m-0 text-[var(--color-muted)]">Only files have content to preview.</p>
@@ -296,7 +312,7 @@ export default function DetailPanel({ entry, onClose }: { entry: FsEntry; onClos
       </div>
 
       <div className="flex flex-wrap gap-2 border-t border-[var(--color-line-soft)] px-4.5 py-3.5">
-        <Button variant="primary" className="flex-1" size="lg" onClick={recover} disabled={!isFile || saving}>
+        <Button variant="primary" className="flex-1" size="lg" onClick={recover} disabled={!isFile || saving || !!unreadable}>
           {saving ? "Exporting…" : state === "Live" ? "Export" : "Recover & export"}
         </Button>
         <Button

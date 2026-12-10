@@ -178,7 +178,7 @@ describe("Recovery bulk export (FSS-665)", () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     await act(async () => fireEvent.click(recoverButton()));
 
-    expect(hash.mock.calls.map(([, path]) => path)).toEqual([otherPdf.path]);
+    expect(hash.mock.calls.map(([, path]) => path)).toEqual([`entry:${otherPdf.entry_id}:${otherPdf.disk_offset}:deleted:${otherPdf.path}`]);
     expect(downloads).toEqual([otherPdf.name, "SHA256SUMS.txt"]);
     const [[manifest]] = DownloadUrl.createObjectURL.mock.calls;
     const lines = (await readBlob(manifest)).trimEnd().split("\n").filter((line) => !line.startsWith("#"));
