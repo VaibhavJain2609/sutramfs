@@ -75,7 +75,9 @@ fn lfn_assembly() {
         }
         LfnPart {
             seq,
+            last: seq == 2,
             deleted: false,
+            reserved_fields_clear: true,
             checksum: 0,
             units: u,
         }

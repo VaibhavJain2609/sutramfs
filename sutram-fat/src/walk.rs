@@ -134,6 +134,10 @@ impl<'m> Walk<'m> {
             display_override,
             lfn,
             lfn_checksum_ok,
+            lfn_partial,
+            lfn_overflow,
+            lfn_first_byte_inferred,
+            lfn_no_terminator,
         } = pending_lfn.resolve(&e);
         let name = display_override.unwrap_or_else(|| short.clone());
         let path = util::join_path(cur_path, &name);
@@ -152,12 +156,21 @@ impl<'m> Walk<'m> {
         }
         if let Some(l) = lfn {
             meta.insert("lfn".into(), l);
-            if let Some(ok) = lfn_checksum_ok {
-                meta.insert("lfn_checksum_ok".into(), ok.to_string());
-            }
         }
-        if pending_lfn.partial {
+        if let Some(ok) = lfn_checksum_ok {
+            meta.insert("lfn_checksum_ok".into(), ok.to_string());
+        }
+        if lfn_partial {
             meta.insert("lfn_partial".into(), "true".into());
+        }
+        if lfn_overflow {
+            meta.insert("lfn_overflow".into(), "true".into());
+        }
+        if lfn_first_byte_inferred {
+            meta.insert("lfn_first_byte_inferred".into(), "true".into());
+        }
+        if lfn_no_terminator {
+            meta.insert("lfn_no_terminator".into(), "true".into());
         }
         if beyond_eod {
             meta.insert("beyond_eod".into(), "true".into());
