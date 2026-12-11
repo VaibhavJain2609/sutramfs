@@ -216,11 +216,20 @@ def main() -> int:
     ap.add_argument("--build", action="store_true", help="cargo build --release the CLI and helpers first")
     ap.add_argument("--no-hash", action="store_true", help="skip content hashing")
     ap.add_argument("--fail-on-truth", action="store_true",
-                    help="exit 1 for any failed or unscored truth check or configured sidecar")
+                    help="require selected truth fixtures; exit 1 for any failed or unscored truth check or sidecar")
     ap.add_argument("--max-hash-bytes", type=int, default=256 << 20)
     ap.add_argument("--tools", default="tsk,plaso", help="reference tools to try (comma list)")
     ap.add_argument("--cli", default=str(CLI), help="path to sutramfs binary")
     args = ap.parse_args()
+
+    configs = load_manifest(args.only)
+    has_truth = any(cfg.get("truth") for cfg in configs)
+    if args.fail_on_truth:
+        unknown = sorted(set(args.only) - {cfg["name"] for cfg in configs})
+        if unknown:
+            ap.error(f"unknown image name(s): {', '.join(unknown)}")
+        if not has_truth:
+            ap.error("--fail-on-truth requires at least one selected truth fixture")
 
     if args.build:
         build()
@@ -250,8 +259,7 @@ def main() -> int:
             continue
         if ok:
             refs.append(inst)
-    configs = load_manifest(args.only)
-    if not refs and not any(cfg.get("truth") for cfg in configs):
+    if not refs and not has_truth:
         sys.exit(f"no reference tool available: {tool_status}")
 
     out = HERE / "results"

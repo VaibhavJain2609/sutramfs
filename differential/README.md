@@ -131,7 +131,11 @@ the bundled images, other files in the fixtures, and other formats have no truth
 coverage. By default a completed run exits successfully even when scores fail.
 Use `python3 differential/run.py --fail-on-truth` to write the same reports but
 exit 1 if any configured sidecar is unscored or any per-file truth check fails
-or is unscored.
+or is unscored. With this flag, selecting an unknown `--only` image name or
+selecting no truth fixture exits 2 without replacing existing reports. The full
+fixture run currently completes and writes reports but exits 1 for the two known
+recovery findings documented in [results/SUMMARY.md](results/SUMMARY.md#recovery-provenance-vs-ground-truth),
+not because the harness failed to run.
 
 ### Sidecar schema, version 1
 

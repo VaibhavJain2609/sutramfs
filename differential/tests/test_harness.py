@@ -100,6 +100,39 @@ class TruthCliTests(unittest.TestCase):
         self.assertEqual(self.invoke(unscored, "--fail-on-truth")[0], 1)
         self.assertEqual(self.invoke(clean, "--fail-on-truth")[0], 0)
 
+    def test_truth_gate_rejects_invalid_fixture_selection(self):
+        # Even when a reference is available, an empty or reference-only
+        # selection must not look like a successful fixture truth run.
+        configs = [{"name": "reference.img", "path": "reference.img"},
+                   {"name": "fixture.img", "path": "fixture.img", "truth": "fixture.truth.json"}]
+        for names, message in (
+            (["typo.img"], "unknown image name(s): typo.img"),
+            (["fixture.img", "typo.img"], "unknown image name(s): typo.img"),
+            (["reference.img"], "--fail-on-truth requires at least one selected truth fixture"),
+        ):
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as tmp:
+                here = Path(tmp)
+                cli = here / "sutramfs"
+                cli.touch()
+                (here / "images.json").write_text(json.dumps({"images": configs}))
+                args = ["run.py", "--cli", str(cli), "--tools", "tsk", "--fail-on-truth",
+                        *(arg for name in names for arg in ("--only", name))]
+                stderr = io.StringIO()
+                with patch.object(harness_run, "HERE", here), patch.object(sys, "argv", args), \
+                     patch.object(harness_run.Tsk, "available", return_value=(True, None)), \
+                     patch.object(harness_run.Tsk, "version", return_value="TSK"), \
+                     patch.object(harness_run.Sutram, "version", return_value="sutram"), \
+                     patch.object(harness_run.report, "summary", return_value="summary"), \
+                     patch.object(harness_run, "process", side_effect=lambda cfg, *_: {
+                         "image": cfg["name"], "config": cfg, "truth": {"status": "unscored"},
+                     }) as process, contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as raised:
+                        harness_run.main()
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
+                process.assert_not_called()
+                self.assertFalse((here / "results").exists())
+
     def test_missing_helpers_warn_on_stderr(self):
         _, stderr = self.invoke({"status": "unscored"})
         self.assertIn("[warning]", stderr)
