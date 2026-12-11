@@ -144,7 +144,36 @@ Use an AOSP ext4 `system.img` known to have been built with duplicate-block
 sharing. The bundled Android SDK `mke2fs` does not create shared extents;
 setting the flag alone is not a valid real-image substitute. The automated
 `shared_blocks_feature` test uses a byte-built fixture and does not replace
-this check. No qualifying AOSP image was available for this change.
+this check. No image built from an exact, identified AOSP build was
+available for this change; that gap remains open. The procedure below is
+the AOSP-image check and is unchanged.
+
+### Recorded production result (Pixel factory image)
+
+One production image was checked with the steps below, read-only. It is a
+vendor factory image, not an exact AOSP build, so it does not close the gap
+above.
+
+- Build: `google/redfin/redfin:11/RD1A.200810.020/6792687:user/release-keys`
+- Public factory zip SHA-256:
+  `c3ea1715c2f96254cc279b4602f967a57fc2a94bb464d296445b9928eec0e974`
+- Sparse `system.img` SHA-256:
+  `54bfc6ecdb0a05fc7e8073d641cc58170c592fbd77d606a802337238383f274f`
+- Raw copy SHA-256, identical before and after the read-only checks:
+  `f99d338a22b7a64a790b6f3fc6b418852b6453d67aeef59c0731b5bc7346ab43`
+- `dumpe2fs` 1.47.4 reported the `shared_blocks` feature and a 4096-byte
+  block size.
+- `sutramfs info RAW -t ext4` (plain text) printed
+  `meta.rocompat_shared_blocks: true`.
+- `sutramfs ls RAW -t ext4 -o json` produced 2610 lines, 575 of them with
+  `shared_ranges`, and nothing on stderr.
+- `/system/framework/oat/arm/com.android.mediadrm.signer.vdex` and
+  `/system/framework/oat/arm64/com.android.mediadrm.signer.vdex` are
+  distinct inodes (1281 and 1344) that share block 132444 per read-only
+  `debugfs stat`. `sutramfs cat` output for each matched `debugfs dump`
+  byte-for-byte (76 bytes each).
+
+This is a read-only listing and read check. The image was not mounted.
 
 1. Record the build identifier and SHA-256 of the input. If `file` identifies
    Android sparse format, use AOSP `simg2img` to make a separate raw copy:
