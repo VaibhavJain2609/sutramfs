@@ -4,9 +4,10 @@
 //! This is a safe-Rust port of the decoder half of Apple's BSD-licensed
 //! reference implementation (`lzfse_decode_base.c`, `lzfse_fse.c`,
 //! `lzfse_internal.h`, github.com/lzfse/lzfse — Copyright (c) 2015-2016,
-//! Apple Inc.). Block layout and FSE (tANS) table construction follow the
-//! reference exactly; what differs is that every read is bounds-checked and
-//! every malformed stream produces [`CompError`] instead of UB.
+//! Apple Inc.). See the crate's `NOTICE` for the full BSD 3-Clause license.
+//! Block layout and FSE (tANS) table construction follow the reference exactly;
+//! what differs is that every read is bounds-checked and every malformed stream
+//! produces [`CompError`] instead of UB.
 //!
 //! ## Stream layout
 //!
