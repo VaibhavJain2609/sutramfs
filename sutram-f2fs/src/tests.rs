@@ -322,6 +322,17 @@ fn superblock_validation_arms() {
 }
 
 #[test]
+fn superblock_rejects_overflowing_sector_geometry() {
+    let mut sb = sb_buf();
+    w32(&mut sb, 12, u32::MAX);
+    let src = sb_src(&sb, None);
+    assert!(matches!(
+        SuperBlock::parse(&src.as_slice()),
+        Err(sutram_fs::FsError::Corrupt { .. })
+    ));
+}
+
+#[test]
 fn superblock_backup_and_crc() {
     // Primary corrupt → backup at 0x1400 parses.
     let mut bad = sb_buf();
