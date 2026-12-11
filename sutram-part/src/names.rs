@@ -196,13 +196,10 @@ pub fn classify_name(name: &str) -> PartitionRole {
     PartitionRole::Other
 }
 
-/// Android GPT partitions whose presence implies a feature an examiner
-/// should note. Returns a short tag or `None`.
+/// Short notes on noteworthy Android partition labels, or `None`.
 pub fn notable_flag(name: &str) -> Option<&'static str> {
     match classify_name(name) {
-        PartitionRole::Metadata => {
-            Some("metadata partition present — FBE metadata encryption in use")
-        }
+        PartitionRole::Metadata => Some("metadata partition present; encryption not assessed"),
         PartitionRole::Frp => Some("frp partition — factory-reset protection"),
         _ => None,
     }

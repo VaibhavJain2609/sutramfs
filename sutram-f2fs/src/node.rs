@@ -39,7 +39,6 @@ pub(crate) mod inode_flag {
     pub const NODUMP: u32 = 0x0000_0040;
     pub const NOATIME: u32 = 0x0000_0080;
     pub const NOCOMP: u32 = 0x0000_0400;
-    pub const ENCRYPT: u32 = 0x0000_0800;
     pub const INDEX: u32 = 0x0000_1000;
     pub const DIRSYNC: u32 = 0x0001_0000;
     pub const VERITY: u32 = 0x0010_0000;
@@ -47,6 +46,9 @@ pub(crate) mod inode_flag {
     pub const CASEFOLD: u32 = 0x4000_0000;
     pub const SNOCOW: u32 = 0x0080_0000;
 }
+
+/// Encryption is stored in `i_advise` (Linux FADVISE_ENCRYPT_BIT).
+pub(crate) const ADVISE_ENCRYPT: u8 = 0x04;
 
 /// On-disk `file_type` values (shared `FT_*` numbering).
 #[allow(dead_code)]
@@ -75,6 +77,8 @@ pub(crate) const XATTR_INDEX_VERITY: u8 = 11;
 
 /// The 24-byte node footer sits at the end of every node block.
 pub(crate) const FOOTER_LEN: usize = 24;
+/// XATTR_NODE_OFFSET occupies all bits above the three low node flags.
+pub(crate) const XATTR_NODE_FLAG: u32 = u32::MAX << 3;
 
 /// Decoded node footer.
 #[derive(Debug, Clone, Copy)]
@@ -290,17 +294,21 @@ impl Inode {
 
     /// Byte range of the inline-xattr region inside the node block, if any.
     pub fn inline_xattr_region(&self, blksize: usize) -> Option<(usize, usize)> {
-        if self.inline_xattr_size == 0 {
+        if self.inline_flags & inline_flag::INLINE_XATTR == 0 || self.inline_xattr_size == 0 {
             return None;
         }
         let def_addrs = (blksize - Self::I_ADDR_OFF - 20 - FOOTER_LEN) / 4;
-        let start = Self::I_ADDR_OFF + (def_addrs - self.inline_xattr_size as usize) * 4;
+        let start_addr = def_addrs.checked_sub(self.inline_xattr_size as usize)?;
+        if start_addr < self.extra_isize as usize / 4 {
+            return None;
+        }
+        let start = Self::I_ADDR_OFF + start_addr * 4;
         Some((start, self.inline_xattr_size as usize * 4))
     }
 
     /// `true` when the inode carries the fscrypt flag.
     pub fn is_encrypted(&self) -> bool {
-        self.flags & inode_flag::ENCRYPT != 0
+        self.advise & ADVISE_ENCRYPT != 0
     }
 }
 
@@ -349,55 +357,65 @@ pub(crate) fn looks_like_node(b: &[u8], max_nid: u64, latest_cp_ver: u64) -> Opt
 pub(crate) struct Xattrs {
     /// fscrypt context present (index 9, name "c").
     pub encrypt_ctx: Option<Vec<u8>>,
-    /// fs-verity descriptor present (index 11, name "v").
     pub verity: bool,
-    /// Names/indices seen (name_index:name pairs) for meta notes.
     pub list: Vec<String>,
+    pub invalid: bool,
+    pub incomplete: bool,
 }
 
-/// Parse a sequence of `f2fs_xattr_entry` records (header already consumed
-/// for block xattrs; the inline region starts directly at the first entry).
+/// F2FS aligns the *whole* record, not the value offset. The name and
+/// value are adjacent, including when an entry straddles the inline boundary.
 pub(crate) fn parse_xattr_entries(b: &[u8]) -> Xattrs {
     let mut out = Xattrs::default();
     let mut pos = 0usize;
-    let mut guard = 0usize;
-    loop {
-        guard += 1;
-        if guard > 512 || pos + 4 > b.len() {
+    // Linux allocates four bytes of zero padding past the disk buffer;
+    // a final record that exactly fills the region needs no on-disk sentinel.
+    while pos < b.len() {
+        let Some(header) = b.get(pos..pos + 4) else {
+            out.incomplete = true;
+            break;
+        };
+        if header == [0; 4] {
             break;
         }
-        // IS_XATTR_LAST_ENTRY: next 4 bytes all zero.
-        if b[pos..pos + 4].iter().all(|&x| x == 0) {
+        let name_index = header[0];
+        let name_len = usize::from(header[1]);
+        let value_size = usize::from(u16::from_le_bytes([header[2], header[3]]));
+        let name_end = pos + 4 + name_len;
+        let value_end = name_end + value_size;
+        let next = (value_end + 3) & !3;
+        if name_index == 0 {
+            out.invalid = true;
             break;
         }
-        let name_index = b[pos];
-        let name_len = b[pos + 1] as usize;
-        let value_size = le::u16(b, pos + 2).unwrap_or(0) as usize;
-        let entry_size = (4 + name_len + 3) & !3; // XATTR_ALIGN(4 + name_len)
-        let name = b.get(pos + 4..pos + 4 + name_len).unwrap_or(&[]);
-        let value = b.get(pos + entry_size..pos + entry_size + value_size);
+        let name = b.get(pos + 4..name_end);
+        let is_context = name_index == XATTR_INDEX_ENCRYPTION && name == Some(b"c");
+        if is_context && out.encrypt_ctx.is_some() {
+            out.invalid = true;
+            break;
+        }
+        if next > b.len() {
+            out.incomplete = true;
+            break;
+        }
+        let name = &b[pos + 4..name_end];
         out.list
             .push(format!("{name_index}:{}", String::from_utf8_lossy(name)));
-        if name_index == XATTR_INDEX_ENCRYPTION {
-            if let Some(v) = value {
-                out.encrypt_ctx = Some(v.to_vec());
-            }
+        if is_context {
+            out.encrypt_ctx = Some(b[name_end..value_end].to_vec());
         }
-        if name_index == XATTR_INDEX_VERITY {
+        if name_index == XATTR_INDEX_VERITY && name == b"v" {
             out.verity = true;
         }
-        if entry_size + value_size > b.len() - pos {
-            break;
-        }
-        pos += entry_size + value_size;
+        pos = next;
     }
     out
 }
 
-/// Parse a standalone xattr block (i_xattr_nid target): 24-byte header then
-/// the entry list. Returns `None` if the magic doesn't match.
+/// Parse the single logical xattr buffer after joining its inode and node
+/// portions. The validating caller strips the external node footer.
 pub(crate) fn parse_xattr_block(b: &[u8]) -> Option<Xattrs> {
-    if b.len() < 24 || le::u32(b, 0)? != XATTR_MAGIC {
+    if b.len() < 24 || le::u32(b, 0)? != XATTR_MAGIC || le::u32(b, 4)? == 0 {
         return None;
     }
     Some(parse_xattr_entries(&b[24..]))

@@ -182,7 +182,7 @@ impl SuperBlock {
         if !(9..=14).contains(&log_sector) {
             return Err(FsError::corrupt(off + 8, "implausible sector size"));
         }
-        if log_blocksize != log_sector + log_sectors_per_block {
+        if log_sector.checked_add(log_sectors_per_block) != Some(log_blocksize) {
             return Err(FsError::corrupt(
                 off + 16,
                 "log_blocksize != log_sectorsize + log_sectors_per_block",

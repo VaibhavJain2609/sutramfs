@@ -223,6 +223,15 @@ impl Inode {
         parse_xattr_entries(&self.raw, start + 4, self.raw.len())
     }
 
+    pub(crate) fn ibody_fscrypt(&self) -> Result<Option<&[u8]>, ()> {
+        let header = MIN_INODE_SIZE + self.extra_isize as usize;
+        if le::u32(&self.raw, header) != Some(XATTR_MAGIC) {
+            return Ok(None);
+        }
+        // In the inode body, e_value_offs is relative to IFIRST.
+        find_fscrypt_xattr(&self.raw, header + 4, header + 4)
+    }
+
     /// Locate the value of an ibody xattr by `(name_index, name)`.
     ///
     /// Returns `(value_offset, value_len)` — `e_value_offs` is relative
@@ -343,4 +352,47 @@ pub(crate) fn parse_xattr_block(block: &[u8]) -> Vec<String> {
         return Vec::new();
     }
     parse_xattr_entries(block, 32, block.len())
+}
+
+/// Locate index 9, name "c", validating the entry table and value bounds.
+/// An EA-inode reference is not supported here (normal fscrypt values fit).
+fn find_fscrypt_xattr(buf: &[u8], mut pos: usize, base: usize) -> Result<Option<&[u8]>, ()> {
+    let mut value = None;
+    loop {
+        if le::u32(buf, pos).ok_or(())? == 0 {
+            break;
+        }
+        let header = buf.get(pos..pos + 16).ok_or(())?;
+        let name_end = pos + 16 + usize::from(header[0]);
+        let name = buf.get(pos + 16..name_end).ok_or(())?;
+        if header[1] == 9 && name == b"c" {
+            if value.is_some() || le::u32(header, 4) != Some(0) {
+                return Err(());
+            }
+            let offset = usize::from(le::u16(header, 2).ok_or(())?);
+            let len = le::u32(header, 8).ok_or(())? as usize;
+            if offset % 4 != 0 || !matches!(len, 28 | 40) {
+                return Err(());
+            }
+            value = Some((base + offset, len));
+        }
+        pos = (name_end + 3) & !3;
+    }
+    match value {
+        Some((start, len)) if start >= pos + 4 => buf.get(start..start + len).map(Some).ok_or(()),
+        Some(_) => Err(()),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn xattr_block_header_valid(block: &[u8]) -> bool {
+    block.len() >= 32
+        && le::u32(block, 0) == Some(XATTR_MAGIC)
+        && le::u32(block, 4).is_some_and(|count| count != 0)
+        && le::u32(block, 8) == Some(1)
+}
+
+/// Locate the context in a block whose header and checksum were validated.
+pub(crate) fn block_fscrypt(block: &[u8]) -> Result<Option<&[u8]>, ()> {
+    find_fscrypt_xattr(block, 32, 0)
 }

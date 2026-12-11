@@ -61,12 +61,15 @@ fn usage() -> ! {
 }
 
 fn open_image(path: &str) -> io::Result<Arc<dyn ByteSource>> {
+    open_image_uncached(path).map(with_read_cache)
+}
+
+fn open_image_uncached(path: &str) -> io::Result<Arc<dyn ByteSource>> {
     // sniff raw/E01/VHD/VHDX/QCOW2/split-raw in one place
-    let src = sutram_io::open_image(path).map_err(|e| match e {
+    sutram_io::open_image(path).map_err(|e| match e {
         sutram_io::Error::Io(e) => e,
         e => io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
-    })?;
-    Ok(with_read_cache(src))
+    })
 }
 
 fn with_read_cache(src: Arc<dyn ByteSource>) -> Arc<dyn ByteSource> {
@@ -307,12 +310,43 @@ fn cmd_parts(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_android(args: &[String]) -> Result<(), String> {
+    use sutram_part::metadata_encryption::{UnknownReason, UserdataState};
+
     let (c, _) = parse_common(args)?;
-    let src = open_image(&c.image).map_err(|e| format!("open: {e}"))?;
+    // Don't speculatively fill CLI cache pages that could contain key payloads.
+    let src = open_image_uncached(&c.image).map_err(|e| format!("open: {e}"))?;
     let layout = sutram_part::analyze(src).map_err(|e| format!("{e}"))?;
+    let metadata =
+        layout.assess_metadata_encryption(&[&sutram_ext4::Ext4Parser, &sutram_f2fs::F2fsParser]);
     outln!("container: {:?}", layout.container);
+    // Keep legacy crypto rows unchanged for desktop's CLI output parser.
+    // New assessment rows have separate prefixes and do not drive its card.
     for cf in &layout.crypto {
         outln!("crypto:    {:?} {} — {}", cf.kind, cf.partition, cf.note);
+    }
+    let paths = metadata.keys.paths();
+    if let Some(partition) = metadata
+        .metadata_partition
+        .as_deref()
+        .filter(|_| !paths.is_empty())
+    {
+        outln!(
+            "metadata-encryption-keys: {partition} — {}",
+            paths.join(", ")
+        );
+    }
+    for finding in &metadata.userdata {
+        let state = finding.state;
+        let detail = if state == UserdataState::Unknown(UnknownReason::NoCorroboratingKeys) {
+            format!("; {}", metadata.keys.description())
+        } else {
+            String::new()
+        };
+        outln!(
+            "metadata-encryption: {} {} — {state}{detail}",
+            state.as_str(),
+            finding.partition
+        );
     }
     for p in &layout.partitions {
         outln!(

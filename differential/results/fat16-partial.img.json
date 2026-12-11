@@ -1,0 +1,686 @@
+{
+ "image": "fat16-partial.img",
+ "path": "images/fat16-partial.img",
+ "config": {
+  "name": "fat16-partial.img",
+  "path": "images/fat16-partial.img",
+  "fs": "fat",
+  "id_mode": "dirent",
+  "case_insensitive": true,
+  "tsk_fs": "fat16",
+  "generated_by": "make_fat_partial.py",
+  "truth": "images/fat16-partial.truth.json"
+ },
+ "generated_at": "2026-12-10T05:49:55Z",
+ "image_sha256": "4f0f8bf3e40090fbbaca327bc36d9c954acca16bafeb6d60efe6c182e65ce6b8",
+ "image_bytes": 4194304,
+ "sutram_detect": {
+  "best": "fat",
+  "rc": 0,
+  "stderr": ""
+ },
+ "sutram": {
+  "entries": 5,
+  "walk_errors": [],
+  "rc": 0,
+  "info": {
+   "rc": 0,
+   "stderr": "",
+   "type": "FAT16",
+   "label": "NO NAME",
+   "uuid": "1073-1073",
+   "block_size": "512",
+   "blocks": "8125",
+   "free_blocks": "8123",
+   "meta.fat_size_sectors": "32",
+   "meta.sectors_per_cluster": "1",
+   "meta.reserved_sectors": "1",
+   "meta.oem": "MSDOS5.0",
+   "meta.num_fats": "2",
+   "meta.media": "0xf8",
+   "meta.total_sectors": "8192",
+   "meta.fat_variant": "FAT16",
+   "meta.bytes_per_sector": "512",
+   "meta.root_entries": "32"
+  },
+  "hash_notes": []
+ },
+ "truth": {
+  "status": "scored",
+  "version": 1,
+  "coordinate_space": {
+   "stream": "decoded",
+   "scope": "whole-image"
+  },
+  "generation": {
+   "command": "python3 differential/make_fat_partial.py"
+  },
+  "files": [
+   {
+    "truth": {
+     "path": "/CONTROL.BIN",
+     "deleted": false,
+     "size": 512,
+     "original_sha256": "93e4792439d6f59ece138ea0a9afed301918d1e04b3cfb43afcec7dcbac8ae7d",
+     "disk_offset": 33280,
+     "original_extents": [
+      {
+       "logical_offset": 0,
+       "offset": 34304,
+       "length": 512
+      }
+     ],
+     "surviving_ranges": [
+      {
+       "logical_offset": 0,
+       "offset": 34304,
+       "length": 512,
+       "sha256": "93e4792439d6f59ece138ea0a9afed301918d1e04b3cfb43afcec7dcbac8ae7d"
+      }
+     ],
+     "overwritten_ranges": [],
+     "recovery_state": "live",
+     "recovered_bytes": 512,
+     "recovered_sha256": "93e4792439d6f59ece138ea0a9afed301918d1e04b3cfb43afcec7dcbac8ae7d"
+    },
+    "matched_by": "disk_offset",
+    "sutram": {
+     "path": "/CONTROL.BIN",
+     "id": "2",
+     "type": "file",
+     "size": 512,
+     "allocated": true,
+     "status": "live",
+     "times": {
+      "m": 1704153600.0,
+      "a": 1704153600.0,
+      "c": null,
+      "b": 1704153600.0
+     },
+     "addr": 33280,
+     "sha256": "93e4792439d6f59ece138ea0a9afed301918d1e04b3cfb43afcec7dcbac8ae7d",
+     "hash_bytes": 512,
+     "meta": {
+      "attributes": "0x20",
+      "dos_name": "CONTROL.BIN"
+     },
+     "time_raw": {
+      "m": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-write",
+       "gran_s": 2.0,
+       "value_ns": 1704153600000000000
+      },
+      "a": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-access-date",
+       "gran_s": 86400.0,
+       "value_ns": 1704153600000000000
+      },
+      "b": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-create",
+       "gran_s": 0.01,
+       "value_ns": 1704153600000000000
+      }
+     },
+     "allocated_ranges": [
+      [
+       34304,
+       512
+      ]
+     ]
+    },
+    "checks": {
+     "entry": "pass",
+     "kind": "pass",
+     "allocation": "pass",
+     "size": "pass",
+     "disk_offset": "pass",
+     "state": "pass",
+     "claimed_bytes": "pass",
+     "ranges": "pass",
+     "content": "pass"
+    },
+    "failures": [],
+    "unscored": {},
+    "claim": {
+     "state": "live",
+     "recovered_bytes": 512,
+     "total_bytes": 512
+    },
+    "range_counts": {
+     "surviving_bytes": 512,
+     "cited_bytes": 512,
+     "extra_cited_bytes": 0,
+     "missing_cited_bytes": 0
+    },
+    "observed_recovered_bytes": 512
+   },
+   {
+    "truth": {
+     "path": "/INTACT.BIN",
+     "deleted": true,
+     "size": 512,
+     "original_sha256": "06a2cc2d73de11e895d641a0a8bd7a695061b9766c3ed5bc96733b297b932bb0",
+     "disk_offset": 33312,
+     "original_extents": [
+      {
+       "logical_offset": 0,
+       "offset": 35328,
+       "length": 512
+      }
+     ],
+     "surviving_ranges": [
+      {
+       "logical_offset": 0,
+       "offset": 35328,
+       "length": 512,
+       "sha256": "06a2cc2d73de11e895d641a0a8bd7a695061b9766c3ed5bc96733b297b932bb0"
+      }
+     ],
+     "overwritten_ranges": [],
+     "recovery_state": "intact",
+     "recovered_bytes": 512,
+     "recovered_sha256": "06a2cc2d73de11e895d641a0a8bd7a695061b9766c3ed5bc96733b297b932bb0"
+    },
+    "matched_by": "disk_offset",
+    "sutram": {
+     "path": "/_NTACT.BIN",
+     "id": "4",
+     "type": "file",
+     "size": 512,
+     "allocated": false,
+     "status": "deleted:intact",
+     "times": {
+      "m": 1704153600.0,
+      "a": 1704153600.0,
+      "c": null,
+      "b": 1704153600.0
+     },
+     "addr": 33312,
+     "sha256": "06a2cc2d73de11e895d641a0a8bd7a695061b9766c3ed5bc96733b297b932bb0",
+     "hash_bytes": 512,
+     "meta": {
+      "attributes": "0x20",
+      "deleted_marker": "0xe5",
+      "dos_name": "_NTACT.BIN"
+     },
+     "time_raw": {
+      "m": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-write",
+       "gran_s": 2.0,
+       "value_ns": 1704153600000000000
+      },
+      "a": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-access-date",
+       "gran_s": 86400.0,
+       "value_ns": 1704153600000000000
+      },
+      "b": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-create",
+       "gran_s": 0.01,
+       "value_ns": 1704153600000000000
+      }
+     },
+     "allocated_ranges": [
+      [
+       35328,
+       512
+      ]
+     ]
+    },
+    "checks": {
+     "entry": "pass",
+     "kind": "pass",
+     "allocation": "pass",
+     "size": "pass",
+     "disk_offset": "pass",
+     "state": "pass",
+     "claimed_bytes": "pass",
+     "ranges": "pass",
+     "content": "pass"
+    },
+    "failures": [],
+    "unscored": {},
+    "claim": {
+     "state": "intact",
+     "recovered_bytes": 512,
+     "total_bytes": 512
+    },
+    "range_counts": {
+     "surviving_bytes": 512,
+     "cited_bytes": 512,
+     "extra_cited_bytes": 0,
+     "missing_cited_bytes": 0
+    },
+    "observed_recovered_bytes": 512
+   },
+   {
+    "truth": {
+     "path": "/PARTIAL.BIN",
+     "deleted": true,
+     "size": 1536,
+     "original_sha256": "6b9cf2a799611d2de886d7ee0cbaea384a4c72d5545378acd52cefc124830307",
+     "disk_offset": 33344,
+     "original_extents": [
+      {
+       "logical_offset": 0,
+       "offset": 35840,
+       "length": 1536
+      }
+     ],
+     "surviving_ranges": [
+      {
+       "logical_offset": 0,
+       "offset": 35840,
+       "length": 512,
+       "sha256": "32beecb58a128af8248504600bd203dcc676adf41045300485655e6b8780a01d"
+      },
+      {
+       "logical_offset": 1024,
+       "offset": 36864,
+       "length": 512,
+       "sha256": "2ab0e56ff48de274010e5f0c4dc6ce87c401f118a9f505fccb828856d078d0d2"
+      }
+     ],
+     "overwritten_ranges": [
+      {
+       "logical_offset": 512,
+       "offset": 36352,
+       "length": 512
+      }
+     ],
+     "recovery_state": "partial",
+     "recovered_bytes": 1024,
+     "recovered_sha256": "c99a61cabe8f29f3c92683483dee97864e77517632d0f1ab489036f6d7e24563"
+    },
+    "matched_by": "disk_offset",
+    "sutram": {
+     "path": "/_ARTIAL.BIN",
+     "id": "5",
+     "type": "file",
+     "size": 1536,
+     "allocated": false,
+     "status": "deleted:partially overwritten (512/1536 bytes recoverable)",
+     "times": {
+      "m": 1704153600.0,
+      "a": 1704153600.0,
+      "c": null,
+      "b": 1704153600.0
+     },
+     "addr": 33344,
+     "sha256": "32beecb58a128af8248504600bd203dcc676adf41045300485655e6b8780a01d",
+     "hash_bytes": 512,
+     "meta": {
+      "dos_name": "_ARTIAL.BIN",
+      "deleted_marker": "0xe5",
+      "attributes": "0x20",
+      "recovery_note_0": "cluster chain truncated: 1 of 3 expected clusters linked"
+     },
+     "time_raw": {
+      "m": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-write",
+       "gran_s": 2.0,
+       "value_ns": 1704153600000000000
+      },
+      "a": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-access-date",
+       "gran_s": 86400.0,
+       "value_ns": 1704153600000000000
+      },
+      "b": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-create",
+       "gran_s": 0.01,
+       "value_ns": 1704153600000000000
+      }
+     },
+     "allocated_ranges": [
+      [
+       35840,
+       512
+      ]
+     ]
+    },
+    "checks": {
+     "entry": "pass",
+     "kind": "pass",
+     "allocation": "pass",
+     "size": "pass",
+     "disk_offset": "pass",
+     "state": "pass",
+     "claimed_bytes": "fail",
+     "ranges": "fail",
+     "content": "fail"
+    },
+    "failures": [
+     "wrong_claimed_bytes",
+     "missing_cited_bytes",
+     "wrong_recovered_content"
+    ],
+    "unscored": {},
+    "claim": {
+     "state": "partial",
+     "recovered_bytes": 512,
+     "total_bytes": 1536
+    },
+    "range_counts": {
+     "surviving_bytes": 1024,
+     "cited_bytes": 512,
+     "extra_cited_bytes": 0,
+     "missing_cited_bytes": 512
+    },
+    "observed_recovered_bytes": 512
+   },
+   {
+    "truth": {
+     "path": "/REUSE.BIN",
+     "deleted": false,
+     "size": 512,
+     "original_sha256": "9eaae64c222bd63e42e841706e05a891cd358c711dc4795bb9430657207731e2",
+     "disk_offset": 33376,
+     "original_extents": [
+      {
+       "logical_offset": 0,
+       "offset": 36352,
+       "length": 512
+      }
+     ],
+     "surviving_ranges": [
+      {
+       "logical_offset": 0,
+       "offset": 36352,
+       "length": 512,
+       "sha256": "9eaae64c222bd63e42e841706e05a891cd358c711dc4795bb9430657207731e2"
+      }
+     ],
+     "overwritten_ranges": [],
+     "recovery_state": "live",
+     "recovered_bytes": 512,
+     "recovered_sha256": "9eaae64c222bd63e42e841706e05a891cd358c711dc4795bb9430657207731e2"
+    },
+    "matched_by": "disk_offset",
+    "sutram": {
+     "path": "/REUSE.BIN",
+     "id": "6",
+     "type": "file",
+     "size": 512,
+     "allocated": true,
+     "status": "live",
+     "times": {
+      "m": 1704153600.0,
+      "a": 1704153600.0,
+      "c": null,
+      "b": 1704153600.0
+     },
+     "addr": 33376,
+     "sha256": "9eaae64c222bd63e42e841706e05a891cd358c711dc4795bb9430657207731e2",
+     "hash_bytes": 512,
+     "meta": {
+      "attributes": "0x20",
+      "dos_name": "REUSE.BIN"
+     },
+     "time_raw": {
+      "m": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-write",
+       "gran_s": 2.0,
+       "value_ns": 1704153600000000000
+      },
+      "a": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-access-date",
+       "gran_s": 86400.0,
+       "value_ns": 1704153600000000000
+      },
+      "b": {
+       "raw": 96903052132352,
+       "enc": "fat-dos-create",
+       "gran_s": 0.01,
+       "value_ns": 1704153600000000000
+      }
+     },
+     "allocated_ranges": [
+      [
+       36352,
+       512
+      ]
+     ]
+    },
+    "checks": {
+     "entry": "pass",
+     "kind": "pass",
+     "allocation": "pass",
+     "size": "pass",
+     "disk_offset": "pass",
+     "state": "pass",
+     "claimed_bytes": "pass",
+     "ranges": "pass",
+     "content": "pass"
+    },
+    "failures": [],
+    "unscored": {},
+    "claim": {
+     "state": "live",
+     "recovered_bytes": 512,
+     "total_bytes": 512
+    },
+    "range_counts": {
+     "surviving_bytes": 512,
+     "cited_bytes": 512,
+     "extra_cited_bytes": 0,
+     "missing_cited_bytes": 0
+    },
+    "observed_recovered_bytes": 512
+   }
+  ],
+  "metrics": {
+   "truth_files": 4,
+   "matched_files": 4,
+   "files_with_failures": 1,
+   "files_with_unscored_checks": 0,
+   "checks": {
+    "entry": {
+     "pass": 4,
+     "fail": 0,
+     "unscored": 0
+    },
+    "kind": {
+     "pass": 4,
+     "fail": 0,
+     "unscored": 0
+    },
+    "allocation": {
+     "pass": 4,
+     "fail": 0,
+     "unscored": 0
+    },
+    "size": {
+     "pass": 4,
+     "fail": 0,
+     "unscored": 0
+    },
+    "state": {
+     "pass": 4,
+     "fail": 0,
+     "unscored": 0
+    },
+    "claimed_bytes": {
+     "pass": 3,
+     "fail": 1,
+     "unscored": 0
+    },
+    "ranges": {
+     "pass": 3,
+     "fail": 1,
+     "unscored": 0
+    },
+    "disk_offset": {
+     "pass": 4,
+     "fail": 0,
+     "unscored": 0
+    },
+    "content": {
+     "pass": 3,
+     "fail": 1,
+     "unscored": 0
+    }
+   },
+   "failure_counts": {
+    "wrong_claimed_bytes": 1,
+    "missing_cited_bytes": 1,
+    "wrong_recovered_content": 1
+   },
+   "surviving_bytes": 2560,
+   "cited_bytes": 2048,
+   "extra_cited_bytes": 0,
+   "missing_cited_bytes": 512
+  }
+ },
+ "references": {
+  "tsk": {
+   "tool": "tsk",
+   "errors": [],
+   "volume": {
+    "fs_type": "FAT16",
+    "labels": [
+     "NO NAME",
+     "File System Type Label: FAT16"
+    ],
+    "block_size": 512,
+    "serial": "0x10731073",
+    "rc": 0
+   },
+   "entries_total": 8,
+   "metrics": {
+    "ref_entries": 4,
+    "ref_virtual_excluded": 4,
+    "sutram_entries": 4,
+    "sutram_root_excluded": 1,
+    "matched": 4,
+    "matched_by_path": 4,
+    "matched_by_id": 0,
+    "only_ref": 0,
+    "only_sutram": 0,
+    "recall_vs_ref": 1.0,
+    "precision_vs_ref": 1.0,
+    "path_exact": 4,
+    "name_diffs": 0,
+    "type_mismatch": 0,
+    "size_mismatch_files": 0,
+    "size_mismatch_dirs": 0,
+    "alloc_mismatch": 0,
+    "id_or_addr_mismatch": 0,
+    "dirent_addr_calibration": {
+     "offset_slots": 1037,
+     "agreeing_pairs": 4,
+     "total_pairs": 4
+    },
+    "deleted": {
+     "ref_deleted": 2,
+     "sutram_deleted": 2,
+     "ref_deleted_found_by_sutram": 2,
+     "sutram_deleted_found_by_ref": 2,
+     "both_deleted": 2,
+     "sutram_recall_of_ref_deleted": 1.0,
+     "ref_recall_of_sutram_deleted": 1.0
+    },
+    "timestamps": {
+     "m": {
+      "compared": 4,
+      "exact": 4,
+      "within_tol": 4,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "a": {
+      "compared": 4,
+      "exact": 4,
+      "within_tol": 4,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "c": {
+      "compared": 0,
+      "exact": 0,
+      "within_tol": 0,
+      "mismatch": 0,
+      "one_side_unset": 0
+     },
+     "b": {
+      "compared": 4,
+      "exact": 4,
+      "within_tol": 4,
+      "mismatch": 0,
+      "one_side_unset": 0
+     }
+    },
+    "content_allocated": {
+     "pairs": 2,
+     "compared": 2,
+     "equal": 2,
+     "mismatch": 0,
+     "not_comparable": 0
+    },
+    "content_deleted": {
+     "pairs": 2,
+     "compared": 1,
+     "equal": 1,
+     "mismatch": 0,
+     "not_comparable": 1
+    },
+    "diff_categories": {},
+    "diff_kinds": {}
+   },
+   "virtual_excluded": [
+    "/$MBR",
+    "/$FAT1",
+    "/$FAT2",
+    "/$OrphanFiles"
+   ],
+   "diffs": [],
+   "pairs": [
+    {
+     "via": "path",
+     "ref": "/CONTROL.BIN",
+     "ref_id": "3",
+     "sutram": "/CONTROL.BIN",
+     "sutram_id": "2"
+    },
+    {
+     "via": "path",
+     "ref": "/_NTACT.BIN",
+     "ref_id": "4",
+     "sutram": "/_NTACT.BIN",
+     "sutram_id": "4"
+    },
+    {
+     "via": "path",
+     "ref": "/_ARTIAL.BIN",
+     "ref_id": "5",
+     "sutram": "/_ARTIAL.BIN",
+     "sutram_id": "5"
+    },
+    {
+     "via": "path",
+     "ref": "/REUSE.BIN",
+     "ref_id": "6",
+     "sutram": "/REUSE.BIN",
+     "sutram_id": "6"
+    }
+   ]
+  }
+ },
+ "tool_versions": {
+  "sutram": "sutramfs @ 04e87fb",
+  "tsk": "The Sleuth Kit ver 4.15.0",
+  "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
+  "hashwalk": "built"
+ }
+}

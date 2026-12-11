@@ -85,6 +85,59 @@ fn populated_and_empty_sections_and_nullable_values_validate() {
 }
 
 #[test]
+fn deleted_fat_name_evidence_validates_without_new_schema_fields() {
+    let mut image = fat_img::build_fat12();
+    let root = 5 * fat_img::BPS;
+    let alias = b"DELETED TXT";
+    let name = "abcdefghijklm";
+    let units: Vec<_> = name.encode_utf16().collect();
+    fat_img::lfn(
+        &mut image,
+        root,
+        1,
+        0,
+        fat_img::lfn_checksum(alias),
+        &units,
+        true,
+    );
+    fat_img::dirent(
+        &mut image,
+        root,
+        2,
+        alias,
+        fat_img::ATTR_ARCHIVE,
+        0,
+        0,
+        true,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    );
+    let report = render(image, &ReportOptions::default());
+    assert_valid(
+        &closed_validator(schema()),
+        "FAT12 deleted LFN evidence",
+        &report,
+    );
+    let path = format!("/{name}");
+    let file = report["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["path"] == path)
+        .expect("deleted file uses its recovered name");
+    for flag in ["lfn_partial", "lfn_first_byte_inferred", "lfn_no_terminator"] {
+        assert_eq!(file["meta"][flag], "true");
+        assert!(report["anomalies"].as_array().unwrap().iter().any(|row| {
+            row["path"] == path && row["detail"].as_str().unwrap().starts_with(flag)
+        }));
+    }
+}
+
+#[test]
 fn emitted_enum_labels_validate() {
     let mut fs = StubFs::new();
     for (id, kind, name) in [

@@ -198,7 +198,7 @@ fn encryption_flags() {
     // the inline-xattr fscrypt context was parsed (v2, XTS contents).
     assert_eq!(
         s.meta.get("fscrypt_context").map(String::as_str),
-        Some("v2 (28 bytes)")
+        Some("v2 (40 bytes)")
     );
     let vault = by_path(&es, "/vault");
     assert_eq!(
