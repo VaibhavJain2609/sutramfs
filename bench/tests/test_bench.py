@@ -32,6 +32,12 @@ class StatisticsTests(unittest.TestCase):
         self.assertFalse(summarize([1.0] * 10)["noisy"])
         self.assertFalse(summarize([19, 21] * 5)["noisy"])  # exactly 5%
 
+    def test_iqr_uses_inclusive_linear_interpolation(self):
+        for samples, iqr in (([10, 3, 1, 4, 2, 19, 15, 8, 30, 5], 10.5),
+                             ([1.0] * 10, 0.0), ([1.0], 0.0)):
+            with self.subTest(samples=samples):
+                self.assertEqual(summarize(samples).get("iqr"), iqr)
+
     def test_exact_u_for_separated_samples(self):
         a, b = list(range(10)), list(range(10, 20))
         self.assertEqual(mann_whitney_u(a, b), (0, 2 / 184756))
@@ -133,6 +139,12 @@ class RunnerTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(message, result.stderr)
                     self.assertEqual(list(root.iterdir()), [])
+
+    def test_timing_row_records_and_displays_iqr(self):
+        samples = [{"elapsed": elapsed, "peak_rss_mib": 10.0} for elapsed in range(1, 11)]
+        row = bench.make_row(["/test"], "test", samples, {}, False)
+        self.assertEqual(row.get("iqr"), 4.5)
+        self.assertIn("IQR=4.500000s", bench.format_row(row))
 
     def test_results_create_only(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -266,6 +278,14 @@ class ValidatorTests(unittest.TestCase):
         validate_row(self.candidate)
         validate_pair(self.baseline, self.candidate)
         self.assertTrue(self.candidate["comparison"]["claim"])
+
+    def test_schema_2_rejects_missing_or_falsified_iqr(self):
+        for row in (self.baseline, self.candidate, self.named_row()):
+            missing = {field: value for field, value in row.items() if field != "iqr"}
+            for variant in (missing, {**row, "iqr": 0.125}):
+                with self.subTest(command=row["command"], iqr=variant.get("iqr")):
+                    with self.assertRaisesRegex(ValueError, "invalid or missing iqr"):
+                        validate_row(variant)
 
     def test_rejects_stale_coverage_and_substituted_baseline(self):
         stale = {**self.coverage, "candidate_command": ["old", "/disk.img"]}

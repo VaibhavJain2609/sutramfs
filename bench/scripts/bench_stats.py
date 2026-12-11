@@ -13,9 +13,14 @@ def summarize(samples):
     ordered = sorted(samples)
     median = statistics.median(ordered)
     cv = statistics.pstdev(ordered) / statistics.mean(ordered)
+    iqr = 0.0
+    if len(ordered) > 1:
+        q1, _, q3 = statistics.quantiles(ordered, n=4, method="inclusive")
+        iqr = q3 - q1
     return {
         "n": len(ordered),
         "median": median,
+        "iqr": iqr,
         "p90": ordered[math.ceil(0.9 * len(ordered)) - 1],
         "mad": statistics.median(abs(sample - median) for sample in ordered),
         "cv": cv,

@@ -210,8 +210,9 @@ def compare(baseline, candidate, coverage, orders):
 
 
 def format_row(row):
-    line = (f"{row['label']} n={row['n']} median={row['median']:.6f}s p90={row['p90']:.6f}s "
-            f"MAD={row['mad']:.6f}s CV={row['cv']:.2%} peak_rss_mib={row['peak_rss_mib']:.2f}")
+    line = (f"{row['label']} n={row['n']} median={row['median']:.6f}s IQR={row['iqr']:.6f}s "
+            f"p90={row['p90']:.6f}s MAD={row['mad']:.6f}s CV={row['cv']:.2%} "
+            f"peak_rss_mib={row['peak_rss_mib']:.2f}")
     if row["noisy"]:
         line += " noisy"
     if row["metric_source"] == "bytesource":
