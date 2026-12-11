@@ -47,6 +47,7 @@
 
 #![forbid(unsafe_code)]
 
+mod allocation_evidence;
 mod csum;
 mod dirent;
 mod extent;

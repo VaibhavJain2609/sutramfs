@@ -170,7 +170,14 @@ ext4 keys: `inode`, `inode_offset`, `mode`, `uid`, `gid`, `generation`,
 `links_count`, `file_type`, `mapping` (`extents`/`indirect`/`inline`),
 `htree`, `encrypted`, `casefold`, `inline_data`, `xattr_count`, `xattrs`,
 `hardlink_of`, `carved_dirent`, `inode_cleared`, `inode_reused`,
-`inode_unallocated`, `orphan_list`, `journal`.
+`inode_unallocated`, `orphan_list`, `journal`, `shared_ranges`
+(comma-separated `0x<absolute byte offset>:<byte length>` ranges for
+corroborated current physical overlap of distinct regular-file inodes
+with verified directory paths). In the supported legacy profile, initialized
+bitmap counts and allocated inode and block roles must agree. Unverifiable
+or unsupported layouts get no annotation; reported sharing does not establish
+historical content. On flagged volumes, deleted entries from free inode
+slots are reported as `Unknown` with no readable ranges, even for inline data.
 
 `FsInfo.meta`: `fat_variant`, `oem`, `num_fats`, `media`,
 `sectors_per_cluster`, `reserved_sectors`, `root_entries`,

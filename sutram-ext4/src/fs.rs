@@ -24,6 +24,14 @@ use crate::journal::{self, JournalEvent, JournalInfo};
 use crate::superblock::{self, Superblock};
 use crate::walk::Walk;
 
+mod shared_evidence;
+
+pub(crate) const SHARED_HISTORY_NOTE: &str =
+    "historical bytes unverified on a shared-block volume; omitted from recovery";
+
+/// Cached local allocation evidence; a failed group check is cached too.
+type CheckedInodeBitmaps = Mutex<HashMap<u32, Option<Arc<Vec<u8>>>>>;
+
 /// Upper bound on buffered bytes for a single directory (32 MiB —
 /// ~2M dirents). Larger claims are almost certainly corruption; the walk
 /// emits an error record instead of allocating.
@@ -71,11 +79,13 @@ pub struct Ext4Fs {
     /// notes). Built at mount by a metadata-only scan; proportional to
     /// live file extents, not image bytes.
     pub(crate) live_blocks: HashMap<u64, String>,
+    shared_evidence: Option<shared_evidence::SharedEvidence>,
     /// Inode numbers referenced by live dirents (the live namespace).
     pub(crate) referenced: HashSet<u32>,
     /// Lazily-read bitmap blocks (block/inode), one fs block per group.
     bbm_cache: Mutex<HashMap<u32, Arc<Vec<u8>>>>,
     ibm_cache: Mutex<HashMap<u32, Arc<Vec<u8>>>>,
+    checked_ibm_cache: CheckedInodeBitmaps,
     fscrypt_counts: OnceLock<KeyCounts>,
     /// jbd2 superblock summary, when a journal inode exists and parses.
     pub(crate) journal: Option<JournalInfo>,
@@ -101,14 +111,20 @@ impl Ext4Fs {
             groups,
             opts,
             live_blocks: HashMap::new(),
+            shared_evidence: None,
             referenced: HashSet::new(),
             bbm_cache: Mutex::new(HashMap::new()),
             ibm_cache: Mutex::new(HashMap::new()),
+            checked_ibm_cache: Mutex::new(HashMap::new()),
             fscrypt_counts: OnceLock::new(),
             journal: None,
             inode_csum_bad: std::sync::atomic::AtomicUsize::new(0),
         };
-        fs.scan_live();
+        if fs.shared_blocks_enabled() {
+            fs.shared_evidence = shared_evidence::SharedEvidence::build(&fs);
+        } else {
+            fs.scan_live();
+        }
         fs.journal = fs.probe_journal();
         Ok(fs)
     }
@@ -129,7 +145,19 @@ impl Ext4Fs {
         let g = (ino - 1) / self.sb.inodes_per_group;
         let idx = (ino - 1) % self.sb.inodes_per_group;
         let gd = self.groups.get(g as usize)?;
-        Some(gd.inode_table * self.sb.block_size + idx as u64 * self.sb.inode_size as u64)
+        let relative = u64::from(idx) * u64::from(self.sb.inode_size);
+        if self.shared_blocks_enabled() {
+            let offset = gd
+                .inode_table
+                .checked_mul(self.sb.block_size)?
+                .checked_add(relative)?;
+            let end = offset.checked_add(u64::from(self.sb.inode_size))?;
+            return (gd.inode_table != 0
+                && end <= self.sb.blocks_count.checked_mul(self.sb.block_size)?
+                && end <= self.src.len())
+            .then_some(offset);
+        }
+        Some(gd.inode_table * self.sb.block_size + relative)
     }
 
     /// Read and decode inode `ino`.
@@ -242,6 +270,59 @@ impl Ext4Fs {
             Some(v) => v & (1 << (idx % 8)) != 0,
             None => true,
         })
+    }
+
+    /// Local allocation for an ordinary record on a flagged volume, not
+    /// proof of sharing or of complete namespace coverage. `None` means the
+    /// bitmap cannot say. Cache both outcomes so CRC work is per group.
+    pub(crate) fn checked_inode_allocation(&self, ino: u32) -> Option<bool> {
+        if ino == 0 || ino > self.sb.inodes_count {
+            return None;
+        }
+        let group = (ino - 1) / self.sb.inodes_per_group;
+        let idx = (ino - 1) % self.sb.inodes_per_group;
+        let mut cache = lock(&self.checked_ibm_cache);
+        let bitmap = cache
+            .entry(group)
+            .or_insert_with(|| self.check_inode_bitmap(group));
+        let byte = bitmap.as_ref()?.get(idx as usize / 8)?;
+        Some(byte & (1 << (idx % 8)) != 0)
+    }
+
+    fn check_inode_bitmap(&self, group: u32) -> Option<Arc<Vec<u8>>> {
+        let gd = self.groups.get(group as usize)?;
+        let sb = &self.sb;
+        let blocks = sb.blocks_count.min(self.src.len() / sb.block_size);
+        if gd.flags & BG_INODE_UNINIT != 0
+            || sb.csum_ok == Some(false)
+            || (sb.feature_ro_compat & (superblock::RO_GDT_CSUM | superblock::RO_METADATA_CSUM)
+                != 0
+                && gd.evidence_csum_ok != Some(true))
+            || !(1..blocks).contains(&gd.inode_bitmap)
+            || !(1..blocks).contains(&gd.inode_table)
+        {
+            return None;
+        }
+        let bitmap = self.inode_bitmap(group).ok()?;
+        if let Some(seed) = sb.csum_seed() {
+            // The on-disk checksum covers precisely s_inodes_per_group / 8 bytes.
+            let bytes = bitmap.get(..(sb.inodes_per_group / 8) as usize)?;
+            if sb.inodes_per_group % 8 != 0 || !gd.inode_bitmap_csum_ok(seed, bytes) {
+                return None;
+            }
+        }
+        Some(bitmap)
+    }
+
+    /// Additional local inode checks before following a flagged live record.
+    pub(crate) fn current_inode(&self, inode: &Inode) -> bool {
+        inode.links_count != 0
+            && inode.is_plausible()
+            && inode.raw.len() == self.sb.inode_size as usize
+            && self
+                .sb
+                .csum_seed()
+                .is_none_or(|seed| crate::csum::inode_evidence_ok(seed, inode.ino, &inode.raw))
     }
 
     /// `bg_flags` of the group holding inode `ino` (0 when out of range).
@@ -661,6 +742,20 @@ impl Ext4Fs {
         }
     }
 
+    pub(crate) fn shared_blocks_enabled(&self) -> bool {
+        self.sb.feature_ro_compat & superblock::RO_SHARED_BLOCKS != 0
+    }
+
+    pub(crate) fn shared_dirent(&self, parent: u32, ino: u32, disk_offset: u64) -> bool {
+        self.shared_evidence
+            .as_ref()
+            .is_some_and(|evidence| evidence.allows_record(parent, ino, disk_offset))
+    }
+
+    pub(crate) fn shared_ranges(&self, ino: u32) -> Option<&str> {
+        self.shared_evidence.as_ref()?.shared_ranges(ino)
+    }
+
     // -- recovery analysis ---------------------------------------------------
 
     /// Recovery assessment for a *deleted* inode: map its surviving extent
@@ -671,6 +766,15 @@ impl Ext4Fs {
         &self,
         inode: &Inode,
     ) -> (RecoveryState, Vec<(u64, u64)>, Vec<String>) {
+        if self.shared_blocks_enabled() {
+            // Current allocation cannot establish that any bytes, including
+            // inline payloads, survived from before deletion.
+            return (
+                RecoveryState::Unknown,
+                Vec::new(),
+                vec![SHARED_HISTORY_NOTE.into()],
+            );
+        }
         let mut notes = Vec::new();
         let map = match self.map(inode) {
             Ok(m) => m,
@@ -1016,6 +1120,7 @@ impl FileSystem for Ext4Fs {
             (superblock::RO_EXTRA_ISIZE, "rocompat_extra_isize", "r"),
             (superblock::RO_BIGALLOC, "rocompat_bigalloc", "r"),
             (superblock::RO_METADATA_CSUM, "rocompat_metadata_csum", "r"),
+            (superblock::RO_SHARED_BLOCKS, "rocompat_shared_blocks", "r"),
         ] {
             let v = match mask {
                 "i" => sb.feature_incompat & bit,
@@ -1186,9 +1291,8 @@ impl FileSystem for Ext4Fs {
         )
     }
 
-    /// `read_file` resolves the inode afresh (`entry_id` = inode number)
-    /// so live files get hole-aware zero-filled reads and deleted files
-    /// stream only their surviving extents.
+    /// Live files resolve the current inode for hole-aware reads. On shared-block
+    /// volumes, only dedicated journal-copy entries supply historical bytes.
     fn read_file(&self, entry: &FsEntry) -> Result<Box<dyn Read + Send>> {
         match entry.kind {
             EntryKind::File | EntryKind::Other => {}
@@ -1199,6 +1303,22 @@ impl FileSystem for Ext4Fs {
             }
         }
         let deleted = entry.is_deleted();
+        if deleted && self.shared_blocks_enabled() {
+            // This marker is emitted by journal_entry(), not by the orphan
+            // walk. Commit and revoke entries have no recoverable ranges.
+            if entry.kind == EntryKind::Other
+                && entry.meta.get("journal").is_some_and(|kind| kind == "jbd2")
+                && entry.meta.contains_key("jbd2_fs_block")
+                && entry.path.starts_with("/$JOURNAL/")
+            {
+                return Ok(Box::new(FlatReader::new(
+                    self.src.clone(),
+                    entry.allocated_ranges.clone(),
+                    entry.size,
+                )));
+            }
+            return Ok(Box::new(std::io::empty()));
+        }
         match self.read_inode(entry.entry_id as u32) {
             Ok(inode) => match self.map(&inode) {
                 Ok(BlockMap::Inline { .. }) | Ok(BlockMap::InlineDir) => {

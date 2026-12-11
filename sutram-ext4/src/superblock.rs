@@ -62,6 +62,8 @@ pub(crate) const RO_EXTRA_ISIZE: u32 = 0x0040;
 pub(crate) const RO_BIGALLOC: u32 = 0x0200;
 /// Whole-metadata checksumming (crc32c).
 pub(crate) const RO_METADATA_CSUM: u32 = 0x0400;
+/// Read-only deduplication permits distinct files to reference the same data blocks.
+pub(crate) const RO_SHARED_BLOCKS: u32 = 0x4000;
 
 /// Filesystem flavour, inferred from the feature flags — the on-disk
 /// structures are shared across ext2/3/4; only the flags differ.
