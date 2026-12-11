@@ -15,18 +15,22 @@
 //!
 //! vbmeta is looked for in `vbmeta*` GPT partitions, then via the `AVBf`
 //! footer at the tail of `boot*` partitions, then at offset 0 of a Raw
-//! image. `crypt_ftr` / `metadata` encryption signals are flagged in
-//! [`AndroidLayout::crypto`] — flagged, never decrypted.
+//! image. Legacy `crypt_ftr` and metadata-partition presence are recorded in
+//! [`AndroidLayout::crypto`]. Filesystem-aware assessment is opt-in.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use sutram_fs::FsError;
+use sutram_fs::{DetectConfidence, FsError, FsParser, MountOptions};
 use sutram_io::{ByteSource, OffsetView, TableKind};
 
 use crate::fbe::{find_crypt_footer, CryptFooter, CryptoKind};
 use crate::lp;
-use crate::names::{classify_name, has_slot_suffix, PartitionRole};
+use crate::metadata_encryption::{
+    classify_userdata, discover_metadata_keys, MetadataEncryptionReport, MetadataKeys,
+    UnknownReason, UserdataFinding, UserdataState,
+};
+use crate::names::{classify_name, has_slot_suffix, split_slot_suffix, PartitionRole};
 use crate::sparse;
 use crate::vbmeta::{self, VbmetaInfo};
 use crate::Result;
@@ -143,8 +147,100 @@ pub struct AndroidLayout {
     pub vbmeta: Option<VbmetaInfo>,
     /// Non-fatal findings — checksum mismatches, decode notes, quirks.
     pub warnings: Vec<String>,
-    /// Encryption artefacts flagged (FDE/FBE footers, metadata partition).
+    /// Legacy `crypt_ftr` findings and metadata-partition presence.
     pub crypto: Vec<CryptoFinding>,
+}
+
+impl AndroidLayout {
+    /// Assess metadata encryption on named userdata partitions. Supply ext4
+    /// and F2FS parsers; the partition layer does not depend on either crate.
+    /// A metadata partition larger than 128 MiB is not probed or mounted.
+    /// Existing legacy footer and partition-presence findings stay separate.
+    pub fn assess_metadata_encryption(
+        &self,
+        parsers: &[&dyn FsParser],
+    ) -> MetadataEncryptionReport {
+        let candidates = |role| {
+            self.partitions
+                .iter()
+                .filter(move |p| p.role == role && !p.attrs.disabled())
+        };
+        let userdata = candidates(PartitionRole::Userdata);
+        let mut metadata = candidates(PartitionRole::Metadata);
+        let (metadata_partition, keys) = match (metadata.next(), metadata.next()) {
+            (None, _) => (None, MetadataKeys::MissingPartition),
+            (Some(_), Some(_)) => (None, MetadataKeys::AmbiguousPartition),
+            (Some(part), None) => {
+                let slot = normalized_slot(&part.name);
+                let keys = if userdata
+                    .clone()
+                    .any(|p| slot.is_none() || normalized_slot(&p.name) == slot)
+                {
+                    inspect_metadata_partition(part, parsers)
+                } else {
+                    MetadataKeys::NotExamined
+                };
+                (Some(part.name.clone()), keys)
+            }
+        };
+        let metadata_slot = metadata_partition.as_deref().and_then(normalized_slot);
+        MetadataEncryptionReport {
+            userdata: userdata
+                .map(|p| {
+                    let slot_mismatch =
+                        metadata_slot.is_some() && normalized_slot(&p.name) != metadata_slot;
+                    let mut state = classify_userdata(
+                        p.source.as_ref(),
+                        parsers,
+                        if slot_mismatch {
+                            MetadataKeys::AmbiguousPartition
+                        } else {
+                            keys
+                        },
+                    );
+                    if slot_mismatch
+                        && state == UserdataState::Unknown(UnknownReason::NoCorroboratingKeys)
+                    {
+                        state = UserdataState::Unknown(UnknownReason::MetadataSlotMismatch);
+                    }
+                    UserdataFinding {
+                        partition: p.name.clone(),
+                        state,
+                    }
+                })
+                .collect(),
+            metadata_partition,
+            keys,
+        }
+    }
+}
+
+fn normalized_slot(name: &str) -> Option<char> {
+    split_slot_suffix(&name.to_ascii_lowercase()).1
+}
+
+fn inspect_metadata_partition(part: &NamedSource, parsers: &[&dyn FsParser]) -> MetadataKeys {
+    // Leave room for OEM metadata volumes while avoiding eager scans of
+    // storage-sized partitions that merely carry a metadata label.
+    const MAX_METADATA_BYTES: u64 = 128 * 1024 * 1024;
+    if part.source.len() > MAX_METADATA_BYTES {
+        return MetadataKeys::PartitionTooLarge;
+    }
+    let opts = MountOptions {
+        strict: true,
+        check_magic: false,
+        include_orphans: false,
+    };
+    for parser in parsers {
+        if matches!(parser.name(), "ext4" | "f2fs")
+            && parser.detect(part.source.as_ref()) == DetectConfidence::Certain
+        {
+            if let Ok(fs) = parser.mount_with(part.source.clone(), &opts) {
+                return discover_metadata_keys(fs.as_ref());
+            }
+        }
+    }
+    MetadataKeys::Unreadable
 }
 
 /// Analyse an Android image: classify the container and return every
@@ -443,8 +539,8 @@ fn flag_metadata_partition(
     for p in parts {
         if p.role == PartitionRole::Metadata {
             let note = format!(
-                "partition '{}': FBE metadata-encryption keyblob store — \
-                 userdata may be metadata-encrypted",
+                "partition '{}': metadata partition present; presence alone \
+                 does not establish userdata encryption",
                 p.name
             );
             warnings.push(note.clone());
@@ -472,7 +568,7 @@ fn flag_crypt_footer(
         };
         let note = format!(
             "{where_}: crypt_ftr footer (v{}.{}, type {}, cipher '{}') — \
-             encrypted userdata; contents not decrypted",
+             legacy encryption marker; contents not decrypted",
             f.version.0, f.version.1, f.crypt_type, f.crypto_type_name
         );
         warnings.push(note.clone());

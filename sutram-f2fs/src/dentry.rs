@@ -74,6 +74,28 @@ impl DentryLayout {
             filename_off,
         })
     }
+
+    /// Stricter live evidence for Android ancestry than forensic listing needs.
+    /// `in_size` is the number of bytes before EOF from this region's start.
+    pub(crate) fn live_entry_fits(&self, de: &Dentry, region: &[u8], in_size: u64) -> bool {
+        let slot = usize::from(de.slot);
+        let Some(end_slot) = slot.checked_add(de.name.len().div_ceil(8)) else {
+            return false;
+        };
+        if !de.live || slot == end_slot || end_slot > self.nr_slots {
+            return false;
+        }
+        // The filename array follows both the bitmap and the entire record
+        // array, so bounding the full occupied filename slots bounds all
+        // three sources of evidence for this entry.
+        let fits = end_slot
+            .checked_mul(8)
+            .and_then(|tail| self.filename_off.checked_add(tail))
+            .is_some_and(|end| end <= region.len() && end as u64 <= in_size);
+        fits && region
+            .get(..self.bitmap_len)
+            .is_some_and(|bitmap| (slot..end_slot).all(|index| bit_le(bitmap, index as u64)))
+    }
 }
 
 /// Hard cap on slots we accept per region (bounded-memory guard).

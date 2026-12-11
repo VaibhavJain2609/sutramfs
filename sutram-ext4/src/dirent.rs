@@ -19,6 +19,8 @@
 //! are parsed as such (skipped — `inode`/`rec_len` look like garbage) which
 //! is safe because parsing is lenient. See README "Known limitations".
 
+use std::collections::HashSet;
+
 use sutram_fs::util;
 use sutram_io::le;
 
@@ -39,6 +41,8 @@ pub(crate) struct RawDirent {
     pub file_type: u8,
     /// Sanitised lossy name.
     pub name: String,
+    /// Exact bytes, before display-name conversion.
+    pub name_raw: Vec<u8>,
     /// Dead space inside this entry's `rec_len` (offset,len within the
     /// dir-data buffer) that may hold carved deleted dirents.
     pub slack: Option<(usize, usize)>,
@@ -94,17 +98,129 @@ pub(crate) fn dirent_at(buf: &[u8], pos: usize, end: usize) -> Option<RawDirent>
         rec_len,
         file_type,
         name,
+        name_raw: name_raw.to_vec(),
         slack,
     })
+}
+
+/// Context for a corroborated ordinary (non-indexed) directory block.
+#[derive(Clone, Copy)]
+pub(crate) struct DirectoryEvidence {
+    pub block_size: usize,
+    pub size: u64,
+    pub inode: u32,
+    pub parent: u32,
+    pub inodes_count: u32,
+    pub file_type: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct EvidenceDirent<'a> {
+    /// Offset of the dirent within its validated leaf block.
+    pub pos: usize,
+    pub ino: u32,
+    pub file_type: u8,
+    pub name_raw: &'a [u8],
+}
+
+/// Validate a complete, in-size legacy leaf block without interpreting slack.
+/// Only used for the supported profile, with no metadata checksum tail.
+/// The caller must already have corroborated the directory inode and physical
+/// mapping. Indexed, inline, indirect, encrypted and casefolded directories
+/// aren't covered. The caller must check raw-name uniqueness across blocks.
+/// The first block must begin with the actual directory/parent identities;
+/// later blocks cannot introduce either dot record.
+pub(crate) fn evidence_leaf(
+    buf: &[u8],
+    logical: u64,
+    directory: DirectoryEvidence,
+) -> Option<Vec<EvidenceDirent<'_>>> {
+    let DirectoryEvidence {
+        block_size,
+        size,
+        inode,
+        parent,
+        inodes_count,
+        file_type,
+    } = directory;
+    if !(1024..=65536).contains(&block_size)
+        || !block_size.is_power_of_two()
+        || buf.len() != block_size
+        || size % block_size as u64 != 0
+        || logical >= size / block_size as u64
+        || !(1..=inodes_count).contains(&inode)
+        || !(1..=inodes_count).contains(&parent)
+    {
+        return None;
+    }
+    let end = block_size;
+    let mut pos = 0;
+    let mut record = 0;
+    let mut entries = Vec::new();
+    let mut names = HashSet::new();
+    while pos < end {
+        let ino = le::u32(buf, pos)?;
+        let rec_len_disk = le::u16(buf, pos + 4)?;
+        let len = if block_size == 65536 && matches!(rec_len_disk, 0 | u16::MAX) {
+            block_size
+        } else {
+            usize::from(rec_len_disk)
+        };
+        let name_len = le::u8(buf, pos + 6)?;
+        let raw_type = le::u8(buf, pos + 7)?;
+        if len < min_rec_len(name_len).max(12) || len % 4 != 0 || pos + len > end {
+            return None;
+        }
+        let dot = logical == 0 && record < 2;
+        if ino == 0 {
+            if dot {
+                return None;
+            }
+        } else {
+            if ino > inodes_count
+                || (file_type && raw_type > FT_MAX)
+                || (!file_type && raw_type != 0)
+            {
+                return None;
+            }
+            let name_raw = le::get(buf, pos + 8, usize::from(name_len))?;
+            if dot {
+                let (want_ino, want_name) = if record == 0 {
+                    (inode, b".".as_slice())
+                } else {
+                    (parent, b"..".as_slice())
+                };
+                if ino != want_ino || name_raw != want_name || !matches!(raw_type, 0 | FT_DIR) {
+                    return None;
+                }
+            } else {
+                if name_raw.is_empty()
+                    || name_raw == b"."
+                    || name_raw == b".."
+                    || name_raw.iter().any(|&b| b == 0 || b == b'/')
+                    || !names.insert(name_raw)
+                {
+                    return None;
+                }
+                entries.push(EvidenceDirent {
+                    pos,
+                    ino,
+                    file_type: raw_type,
+                    name_raw,
+                });
+            }
+        }
+        pos += len;
+        record += 1;
+    }
+    (logical != 0 || record >= 2).then_some(entries)
 }
 
 /// Does a name look like a plausible dirent name? Reject bytes ext4 can
 /// never store (`NUL`, `/`) and pure-control names — keeps slack carving
 /// honest without forbidding UTF-8.
 fn plausible_name(raw: &[u8]) -> bool {
-    !raw.is_empty()
-        && raw.iter().all(|&b| b != 0 && b != b'/')
-        && raw.iter().any(|&b| b >= 0x20)
+    !raw.is_empty() && raw.iter().all(|&b| b != 0 && b != b'/') && raw.iter().any(|&b| b >= 0x20)
 }
 
 /// Scan a slack region `[start, start+len)` inside a directory block for
@@ -137,6 +253,7 @@ pub(crate) fn carve_slack(
                         rec_len,
                         file_type,
                         name: util::sanitize_name(&String::from_utf8_lossy(name_raw)),
+                        name_raw: name_raw.to_vec(),
                         slack: None,
                     });
                     p += rec_len as usize;
@@ -148,4 +265,80 @@ pub(crate) fn carve_slack(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod evidence_tests {
+    use super::*;
+
+    fn put_entry(block: &mut [u8], pos: usize, ino: u32, len: u16, ty: u8, name: &[u8]) {
+        block[pos..pos + 4].copy_from_slice(&ino.to_le_bytes());
+        block[pos + 4..pos + 6].copy_from_slice(&len.to_le_bytes());
+        block[pos + 6] = name.len() as u8;
+        block[pos + 7] = ty;
+        block[pos + 8..pos + 8 + name.len()].copy_from_slice(name);
+    }
+
+    #[test]
+    fn evidence_directory_leaf_preserves_raw_names_without_slack() {
+        let mut block = [0u8; 1024];
+        put_entry(&mut block, 0, 7, 12, FT_DIR, b".");
+        put_entry(&mut block, 12, 2, 12, FT_DIR, b"..");
+        put_entry(&mut block, 24, 12, 1000, FT_REG, b"file\xff");
+        put_entry(&mut block, 40, 13, 16, FT_REG, b"deleted");
+
+        let directory = DirectoryEvidence {
+            block_size: 1024,
+            size: 2048,
+            inode: 7,
+            parent: 2,
+            inodes_count: 100,
+            file_type: true,
+        };
+        let entries = evidence_leaf(&block, 0, directory).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].pos, 24);
+        assert_eq!(entries[0].ino, 12);
+        assert_eq!(entries[0].file_type, FT_REG);
+        assert_eq!(entries[0].name_raw, b"file\xff");
+        assert!(evidence_leaf(&block, 1, directory).is_none());
+        assert!(evidence_leaf(
+            &block,
+            0,
+            DirectoryEvidence {
+                parent: 3,
+                ..directory
+            }
+        )
+        .is_none());
+        assert!(evidence_leaf(&block[..1023], 0, directory).is_none());
+    }
+
+    #[test]
+    fn evidence_requires_a_complete_leaf_within_directory_size() {
+        let mut block = [0u8; 1024];
+        put_entry(&mut block, 0, 14, 1024, 0, b"next");
+        let directory = DirectoryEvidence {
+            block_size: 1024,
+            size: 2048,
+            inode: 7,
+            parent: 2,
+            inodes_count: 100,
+            file_type: false,
+        };
+        assert_eq!(
+            evidence_leaf(&block, 1, directory).unwrap()[0].name_raw,
+            b"next"
+        );
+        assert!(evidence_leaf(&block, 2, directory).is_none());
+        assert!(evidence_leaf(
+            &block,
+            1,
+            DirectoryEvidence {
+                size: 2047,
+                ..directory
+            }
+        )
+        .is_none());
+    }
 }

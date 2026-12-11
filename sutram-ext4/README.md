@@ -42,11 +42,18 @@ cleared but inode bodies — including the extent tree root inside
   `s_last_orphan` chain via `i_dtime` links) are emitted as orphans with
   `meta["orphan"]` / `meta["orphan_list"]` / `meta["journal"]`.
 - **Shared blocks** — `FsInfo.meta["rocompat_shared_blocks"]` reports
-  `RO_COMPAT_SHARED_BLOCKS` (`0x4000`). On flagged volumes, allocated data
-  blocks mapped by distinct live regular-file inodes are reported in
-  `meta["shared_ranges"]` (comma-separated `0x<offset>:<length>` byte ranges).
-  Hardlink aliases do not count as independent owners. A distinct-inode
-  overlap without validated sharing is reported as walk corruption.
+  `RO_COMPAT_SHARED_BLOCKS` (`0x4000`). On flagged volumes,
+  `meta["shared_ranges"]` (comma-separated `0x<offset>:<length>` byte
+  ranges) describes current physical overlap corroborated for two distinct
+  regular-file inodes with verified directory paths. Hardlink aliases are
+  not independent owners. The bounded evidence pass requires a clean,
+  supported legacy CRC16 group-descriptor layout with initialized bitmaps
+  whose free counts agree, and accounts for allocated inode and block roles
+  before annotating any entry. It is a consistency check, not an authenticated
+  bitmap or verification of file contents. Modern CRC32C layouts, journals,
+  resize inodes and unsupported mappings or namespace forms get no sharing
+  annotations. This does not disable ordinary listing and reads of live
+  files on those layouts. The unflagged walk does not gain an overlap error.
 - **Recovery assessment** — the surviving map, block bitmap and live
   ownership distinguish recoverable data, reallocation, and uncertainty.
   `allocated_ranges` lists the bytes offered by `read_file`.
@@ -103,9 +110,9 @@ if Ext4Parser.detect(src.as_ref()) >= DetectConfidence::Medium {
 
 ## Deleted / recovery semantics
 
-A deleted artefact is judged by walking its surviving block map against two
-ground truths: the **block bitmap** (is the block still free?) and the
-**live-claim map** built at mount (which live file owns it now?).
+On volumes without the shared-blocks flag, recovery assessment compares
+the surviving block map with two present-day observations: the **block
+bitmap** and the **live-claim map** built at mount.
 
 - `Intact` — every logical block `0..ceil(size/block_size)` maps to a
   block that is free in the bitmap and unclaimed by live files.
@@ -119,18 +126,15 @@ ground truths: the **block bitmap** (is the block still free?) and the
 - `Unknown` — the block map could not be parsed, bitmap reads failed, or
   the available evidence does not establish survival.
 
-On a shared-blocks volume, physical overlap is validated from the block
-bitmap and initialized data mappings from at least two distinct live
-regular-file inodes. A deleted-file mapping into that range is reported
-as `Unknown` with a note when the live owners cover its bytes: today's
-shared allocation does not establish the deleted file's original content.
-If all current owners were born after an independently recorded deletion
-time, the parser treats that as evidence of reuse. Allocation alone, a
-single live owner (even with multiple names), and unreliable bitmap data
-also leave survival `Unknown`, without confirming a shared overlap.
-`read_file` returns only separately recoverable ranges. Unverified current
-bytes do not enter `allocated_ranges` or recovered-byte counts; they can
-still be examined from the live entries or the source image.
+On a volume with the shared-blocks flag, a deleted entry from a free inode
+slot is reported as `Unknown` with no readable bytes, including inline data.
+A dirent pointing to a known-free or allocation-unverified inode can still
+be listed, but does not expose file data or a symlink target. A bitmap set bit
+is not enough to offer bytes from an unreferenced orphan. Neither a currently
+free block nor corroborated current sharing verifies historical content, and
+a current owner's birth time does not date a block write. Journal copies
+remain independently sourced records; reads use their recorded ranges, not
+the target inode's present-day map.
 
 `Intact` is an assessment, not a byte-for-byte verification against an
 older copy. An overwrite in place without reallocation cannot be detected
@@ -150,9 +154,10 @@ the AOSP-image check and is unchanged.
 
 ### Recorded production result (Pixel factory image)
 
-One production image was checked with the steps below, read-only. It is a
-vendor factory image, not an exact AOSP build, so it does not close the gap
-above.
+One production image was checked with the steps below, read-only, as a
+prior baseline. It predates the final hardened validation rules and does not
+show that those gates pass. It is a vendor factory image, not an exact AOSP
+build, so it does not close the gap above.
 
 - Build: `google/redfin/redfin:11/RD1A.200810.020/6792687:user/release-keys`
 - Public factory zip SHA-256:

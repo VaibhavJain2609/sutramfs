@@ -1,4 +1,4 @@
-//! crc32c (Castagnoli) verification of ext4 `metadata_csum` structures.
+//! Verification of ext4 `metadata_csum` and legacy group-descriptor checksums.
 //!
 //! Every modern ext4 metadata structure carries a crc32c checksum seeded
 //! from `s_checksum_seed` (when `INCOMPAT_CSUM_SEED` is set) or from
@@ -15,9 +15,10 @@
 //! Verified here:
 //!
 //! * **superblock** — `s_checksum` @0x3FC over `sb[0..0x3FC]`, seed `~0`.
-//! * **group descriptors** — `bg_checksum` @0x1E (plus `bg_checksum_hi`
-//!   @0x3E when `desc_size == 64`) over `seed || le32(group) || desc`
-//!   with the checksum fields zeroed.
+//! * **group descriptors** — `bg_checksum` @0x1E, the low 16 bits of
+//!   CRC32C seeded with the group number and covering the full descriptor
+//!   with only `bg_checksum` zeroed. Legacy `gdt_csum` instead uses CRC16
+//!   over the UUID, group number and descriptor, omitting `bg_checksum`.
 //! * **inodes** — `i_checksum_lo` @0x7C (plus `i_checksum_hi` @0x82 when
 //!   `i_extra_isize` covers it) over `seed || le32(ino) || le32(gen) ||
 //!   inode[0..s_inode_size]` with the checksum fields zeroed.
@@ -82,16 +83,16 @@ pub(crate) fn seed(
     })
 }
 
-/// Verify one group descriptor's `bg_checksum` (+ `_hi` for 64-byte
-/// descriptors). `desc` is the raw descriptor, `g` its group number.
+/// Historical group checksum reporting. Kept unchanged for ordinary
+/// traversal; allocation evidence uses the on-disk algorithms below.
 pub(crate) fn gdt_ok(seed: u32, g: u32, desc: &[u8], desc_size: u16) -> Option<bool> {
     let n = desc_size as usize;
     if n < 0x20 || desc.len() < n {
         return None;
     }
     let stored_lo = u32::from(u16::from_le_bytes([desc[0x1E], desc[0x1F]]));
-    // bg_checksum_hi @0x3E exists in 64-byte descriptors, but mkfs tools
-    // commonly leave it zero — verify it only when actually recorded.
+    // The historical implementation interpreted reserved bytes as a high
+    // half when nonzero. Do not use this result to corroborate allocation.
     let has_hi = n >= 0x40
         && u16::from_le_bytes([desc[0x3E], desc[0x3F]]) != 0;
     let stored = if has_hi {
@@ -109,6 +110,47 @@ pub(crate) fn gdt_ok(seed: u32, g: u32, desc: &[u8], desc_size: u16) -> Option<b
     let crc = crc32c(crc32c(seed, &g.to_le_bytes()), &d);
     let want = if has_hi { crc } else { crc & 0xFFFF };
     Some(want == stored)
+}
+
+/// Offset of the only on-disk group descriptor checksum field, `bg_checksum`.
+const BG_CSUM_OFF: usize = 0x1E;
+const BG_CSUM_END: usize = BG_CSUM_OFF + 2;
+
+/// Evidence checksum for `metadata_csum`, per ext4/e2fsprogs.
+pub(crate) fn gdt_metadata_csum_ok(seed: u32, group: u32, desc: &[u8]) -> bool {
+    let Some(stored) = sutram_io::le::u16(desc, BG_CSUM_OFF) else {
+        return false;
+    };
+    let crc = crc32c(seed, &group.to_le_bytes());
+    let crc = crc32c(crc, &desc[..BG_CSUM_OFF]);
+    let crc = crc32c(crc, &[0, 0]);
+    crc32c(crc, &desc[BG_CSUM_END..]) as u16 == stored
+}
+
+/// Reflected CRC16 (poly 0xA001), with the running state passed verbatim.
+fn crc16(mut crc: u16, bytes: &[u8]) -> u16 {
+    for &byte in bytes {
+        crc ^= u16::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xA001
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    crc
+}
+
+/// Evidence checksum for legacy `gdt_csum`; the field is skipped, not zeroed.
+pub(crate) fn gdt_legacy_csum_ok(uuid: &[u8; 16], group: u32, desc: &[u8]) -> bool {
+    let Some(stored) = sutram_io::le::u16(desc, BG_CSUM_OFF) else {
+        return false;
+    };
+    let crc = crc16(!0, uuid);
+    let crc = crc16(crc, &group.to_le_bytes());
+    let crc = crc16(crc, &desc[..BG_CSUM_OFF]);
+    crc16(crc, &desc[BG_CSUM_END..]) == stored
 }
 
 /// Inode `i_checksum_lo` / `i_checksum_hi` offsets.
@@ -154,6 +196,38 @@ pub(crate) fn inode_ok(seed: u32, raw: &[u8], ino: u32) -> Option<bool> {
     Some(want == stored)
 }
 
+/// Strict `metadata_csum` comparison for evidence, including a stored zero.
+/// The caller must provide the complete `s_inode_size` bytes.
+pub(crate) fn inode_evidence_ok(seed: u32, ino: u32, inode: &[u8]) -> bool {
+    const BASE_SIZE: usize = 0x80;
+    const LO_END: usize = INODE_CSUM_LO + 2;
+    const HI_END: usize = INODE_CSUM_HI + 2;
+    if inode.len() < BASE_SIZE || !inode.len().is_power_of_two() {
+        return false;
+    }
+    let has_hi = if inode.len() == BASE_SIZE {
+        false
+    } else {
+        let extra_isize = usize::from(u16::from_le_bytes([inode[0x80], inode[0x81]]));
+        if extra_isize % 4 != 0 || extra_isize > inode.len() - BASE_SIZE {
+            return false;
+        }
+        extra_isize >= HI_END - BASE_SIZE
+    };
+
+    let lo = u16::from_le_bytes([inode[INODE_CSUM_LO], inode[INODE_CSUM_LO + 1]]);
+    let crc = crc32c(crc32c(seed, &ino.to_le_bytes()), &inode[0x64..0x68]);
+    let crc = crc32c(crc32c(crc, &inode[..INODE_CSUM_LO]), &[0, 0]);
+    if has_hi {
+        let hi = u16::from_le_bytes([inode[INODE_CSUM_HI], inode[INODE_CSUM_HI + 1]]);
+        let stored = u32::from(lo) | (u32::from(hi) << 16);
+        let crc = crc32c(crc32c(crc, &inode[LO_END..INODE_CSUM_HI]), &[0, 0]);
+        crc32c(crc, &inode[HI_END..]) == stored
+    } else {
+        crc32c(crc, &inode[LO_END..]) as u16 == lo
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,6 +265,88 @@ mod tests {
         assert_eq!(gdt_ok(seed, 7, &desc, 64), Some(true));
         desc[0x12] ^= 1;
         assert_eq!(gdt_ok(seed, 7, &desc, 64), Some(false));
+    }
+
+    #[test]
+    fn metadata_gdt_checksum_includes_reserved_tail() {
+        // Expected `bg_checksum` from e2fsprogs 1.47.4's CRC32C.
+        let mut desc = [0u8; 64];
+        desc[..2].copy_from_slice(&[0x34, 0x12]);
+        desc[0x1E..0x20].copy_from_slice(&[0x42, 0xBC]);
+        desc[0x3E..].copy_from_slice(&[0xA7, 0x36]);
+        let seed = 0xABCD_EF01;
+        let group = 0x0102_0304;
+        assert!(gdt_metadata_csum_ok(seed, group, &desc));
+        assert!(!gdt_metadata_csum_ok(seed, group + 1, &desc));
+        desc[0x3E] ^= 1;
+        assert!(!gdt_metadata_csum_ok(seed, group, &desc));
+    }
+
+    #[test]
+    fn legacy_gdt_checksum_skips_field_and_covers_tail() {
+        // Expected `bg_checksum` values from e2fsprogs 1.47.4's CRC16.
+        let uuid = *b"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f";
+        let group = 0x0102_0304;
+        let mut desc = [0u8; 64];
+        desc[..2].copy_from_slice(&[0x34, 0x12]);
+        desc[0x1E..0x20].copy_from_slice(&[0xFE, 0x19]);
+        assert!(gdt_legacy_csum_ok(&uuid, group, &desc[..32]));
+        assert!(!gdt_legacy_csum_ok(&[0; 16], group, &desc[..32]));
+        assert!(!gdt_legacy_csum_ok(&uuid, group + 1, &desc[..32]));
+        desc[0x1E..0x20].copy_from_slice(&[0x9B, 0xA3]);
+        desc[0x3E..].copy_from_slice(&[0xA7, 0x36]);
+        assert!(gdt_legacy_csum_ok(&uuid, group, &desc));
+        desc[0x3E] ^= 1;
+        assert!(!gdt_legacy_csum_ok(&uuid, group, &desc));
+    }
+
+    #[test]
+    fn advertised_gdt_checksum_zero_is_a_value() {
+        let desc = [0u8; 32];
+        assert!(gdt_metadata_csum_ok(0, 0, &desc));
+        assert!(!gdt_metadata_csum_ok(1, 0, &desc));
+        assert!(!gdt_metadata_csum_ok(0, 0, &desc[..31]));
+        assert!(!gdt_legacy_csum_ok(&[0; 16], 0, &desc[..31]));
+    }
+
+    #[test]
+    fn inode_evidence_accepts_legacy_size() {
+        let mut inode = [0u8; 128];
+        inode[..2].copy_from_slice(&0o100644u16.to_le_bytes());
+        inode[0x64..0x68].copy_from_slice(&9u32.to_le_bytes());
+        // Fixed raw CRC32C vector: 0x147A_A863, only the low word is stored.
+        inode[0x7C..0x7E].copy_from_slice(&0xA863u16.to_le_bytes());
+        assert!(inode_evidence_ok(0x1122_3344, 13, &inode));
+        assert!(!inode_evidence_ok(0x1122_3345, 13, &inode));
+    }
+
+    #[test]
+    fn inode_evidence_uses_geometry_for_checksum_width() {
+        let seed = 0x1122_3344;
+        let mut inode = [0u8; 256];
+        inode[..2].copy_from_slice(&0o100644u16.to_le_bytes());
+        inode[0x64..0x68].copy_from_slice(&9u32.to_le_bytes());
+        inode[255] = 0xA5;
+        // With no extra inode fields, the potential high word is ordinary
+        // data included in the CRC32C (0x03B1_2D83), not part of the checksum.
+        inode[0x82..0x84].copy_from_slice(&[0x12, 0x34]);
+        inode[0x7C..0x7E].copy_from_slice(&0x2D83u16.to_le_bytes());
+        assert!(inode_evidence_ok(seed, 13, &inode));
+
+        // With i_extra_isize == 4, the high word is part of the checksum.
+        // The CRC32C of this layout is 0x0043_877D.
+        inode[0x80..0x82].copy_from_slice(&4u16.to_le_bytes());
+        inode[0x7C..0x7E].copy_from_slice(&0x877Du16.to_le_bytes());
+        inode[0x82..0x84].copy_from_slice(&0x0043u16.to_le_bytes());
+        assert!(inode_evidence_ok(seed, 13, &inode));
+        assert!(!inode_evidence_ok(seed, 14, &inode));
+    }
+
+    #[test]
+    fn inode_evidence_compares_a_stored_zero() {
+        let inode = [0u8; 128];
+        assert!(inode_evidence_ok(0, 0, &inode));
+        assert!(!inode_evidence_ok(1, 0, &inode));
     }
 
     #[test]

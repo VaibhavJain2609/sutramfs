@@ -19,9 +19,19 @@ which is why FAT is the canonical deleted-file-recovery teaching format.
 - **Deleted entries** — `0xE5` dirents decoded with their surviving name
   (`_ELETED.TXT`), DOS timestamps and start cluster; entries *past* the
   `0x00` end-of-directory marker are still emitted (`meta["beyond_eod"]`).
-- **LFN recovery** — long-name slots assembled and checksum-verified
-  against their 8.3 alias (`meta["lfn_checksum_ok"]`); deleted LFN
-  fragments flag `meta["lfn_partial"]`.
+- **LFN recovery** — the walk checks live long-name slots against their
+  8.3 alias (`meta["lfn_checksum_ok"]`). It can display a deleted long
+  name when contiguous deleted slots pass structural checks and their
+  checksums agree with a plausible inferred first byte of the short alias
+  (`meta["lfn_first_byte_inferred"]`). This is an association, not proof
+  of the original name; a one-slot run has no second checksum to compare.
+  `meta["lfn_partial"]` marks erased sequence bytes.
+  `meta["lfn_no_terminator"] = "true"` means the recovered name fills its
+  last surviving slot; its logical tail may be missing. Failed validation
+  falls back to the cased short display name. `meta["lfn_overflow"]` marks
+  a run rejected because it exceeded 20 slots. An all-live run beside a
+  deleted short entry is kept in `meta["lfn"]` for evidence only; runs
+  that mix live and deleted slots are not evidence for a deleted alias.
 - **Recovery assessment** — a deleted file's expected cluster chain is
   compared against the live allocation map; clusters reallocated to a live
   file are counted lost → `Intact` / `PartiallyOverwritten{recovered,
@@ -32,9 +42,10 @@ which is why FAT is the canonical deleted-file-recovery teaching format.
 - **Remnant carving** — `scan_remnants(&fs)` sweeps every free cluster
   for orphaned dirent sets: the residue of deleted directories whose
   parent is gone entirely. Hits are plausibility-gated (name charset,
-  attribute bits, cluster bounds, a plausible DOS date) and carry the
-  same LFN-checksum verification and data-chain recovery assessment as
-  live-walk entries; `scan_to_jsonl` emits one JSON object per remnant.
+  attribute bits, cluster bounds, a plausible DOS date). The scan checks
+  surviving LFN checksums against the recorded short alias (without
+  inferring its first byte) and uses the same data-chain recovery assessment
+  as walk entries; `scan_to_jsonl` emits one JSON object per remnant.
 - **Slack space** — per-file `slack_offset`/`slack_len` meta keys;
   `unallocated_ranges()` enumerates all free-cluster byte ranges for
   carving (`carve_region` signature-scans them via `sutram-magic`).

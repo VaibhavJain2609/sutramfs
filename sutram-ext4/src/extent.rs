@@ -5,7 +5,8 @@
 //! block, length in blocks)` runs — so recovery analysis can reason about
 //! *which logical offsets* survive rather than just "how many bytes".
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::ops::Range;
 
 use sutram_fs::{FsError, Result};
 use sutram_io::{le, ByteSource};
@@ -189,6 +190,162 @@ fn walk_extents(
 }
 
 // ---------------------------------------------------------------------------
+// Corroborated extent mapping (not used by ordinary or recovery reads)
+// ---------------------------------------------------------------------------
+
+const MAX_EVIDENCE_NODES: usize = 256;
+const MAX_EVIDENCE_EXTENTS: usize = 32_768;
+// ext4 reserves the largest 32-bit logical block number as a sentinel.
+const LOGICAL_BLOCK_LIMIT: u64 = u32::MAX as u64;
+const PHYSICAL_BLOCK_LIMIT: u64 = 1 << 48;
+
+pub(crate) struct ExtentEvidence {
+    pub runs: Vec<BlockRun>,
+    /// Independently corroborated blocks used as external extent nodes.
+    pub external_nodes: BTreeSet<u64>,
+}
+
+/// Validate the entire extent tree of an already corroborated inode on the
+/// supported legacy profile, which has no extent-node checksums.
+/// `valid_blocks` bounds both data runs and node reads to the available
+/// filesystem view. The reader must return only complete, independently
+/// corroborated allocated nodes, and can record exhaustion of any shared
+/// read budget separately.
+///
+/// Returns no partial evidence. Holes, unwritten runs and preallocation past
+/// EOF are possible: the caller decides which initialized, in-size blocks
+/// qualify as file or directory evidence. Inline and indirect maps are not
+/// supported here.
+pub(crate) fn evidence_runs(
+    root: &[u8; 60],
+    block_size: usize,
+    valid_blocks: Range<u64>,
+    read_allocated_node: impl FnMut(u64) -> Option<Vec<u8>>,
+) -> Option<ExtentEvidence> {
+    if !(1024..=65536).contains(&block_size)
+        || !block_size.is_power_of_two()
+        || valid_blocks.is_empty()
+        || valid_blocks.end > PHYSICAL_BLOCK_LIMIT
+    {
+        return None;
+    }
+    let mut tree = EvidenceTree {
+        block_size,
+        valid_blocks,
+        read_allocated_node,
+        seen: BTreeSet::new(),
+        runs: Vec::new(),
+    };
+    let depth = le::u16(root, 6)?;
+    if depth > MAX_EXTENT_DEPTH {
+        return None;
+    }
+    tree.visit(root, depth, 0..LOGICAL_BLOCK_LIMIT, true)?;
+    // The same physical data can legitimately back multiple logical runs.
+    // An external mapping node, however, cannot also be this inode's data.
+    if tree
+        .runs
+        .iter()
+        .any(|r| tree.seen.range(r.phys..r.phys + r.len).next().is_some())
+    {
+        return None;
+    }
+    Some(ExtentEvidence {
+        runs: tree.runs,
+        external_nodes: tree.seen,
+    })
+}
+
+struct EvidenceTree<F> {
+    block_size: usize,
+    valid_blocks: Range<u64>,
+    read_allocated_node: F,
+    seen: BTreeSet<u64>,
+    runs: Vec<BlockRun>,
+}
+
+impl<F: FnMut(u64) -> Option<Vec<u8>>> EvidenceTree<F> {
+    fn visit(&mut self, node: &[u8], depth: u16, logical: Range<u64>, root: bool) -> Option<()> {
+        const HEADER: usize = 12;
+        const RECORD: usize = 12;
+        let entries = usize::from(le::u16(node, 2)?);
+        let max = usize::from(le::u16(node, 4)?);
+        if le::u16(node, 0)? != EXTENT_MAGIC
+            || le::u16(node, 6)? != depth
+            || max == 0
+            || max > node.len().saturating_sub(HEADER) / RECORD
+            || entries > max
+            || (entries == 0 && (!root || depth != 0))
+        {
+            return None;
+        }
+        let mut previous_end = logical.start;
+        for i in 0..entries {
+            let pos = HEADER + i * RECORD;
+            let start = u64::from(le::u32(node, pos)?);
+            if start < previous_end
+                || start >= logical.end
+                || (!root && i == 0 && start != logical.start)
+            {
+                return None;
+            }
+            if depth == 0 {
+                let ee_len = le::u16(node, pos + 4)?;
+                let unwritten = ee_len > EXTENT_UNINIT;
+                let len = u64::from(if unwritten {
+                    ee_len - EXTENT_UNINIT
+                } else {
+                    ee_len
+                });
+                let phys =
+                    (u64::from(le::u16(node, pos + 6)?) << 32) | u64::from(le::u32(node, pos + 8)?);
+                let end = start + len;
+                if len == 0
+                    || end > logical.end
+                    || phys == 0
+                    || !self.valid_blocks.contains(&phys)
+                    || phys + len > self.valid_blocks.end
+                    || self.runs.len() >= MAX_EVIDENCE_EXTENTS
+                {
+                    return None;
+                }
+                self.runs.push(BlockRun {
+                    logical: start,
+                    phys,
+                    len,
+                    unwritten,
+                });
+                previous_end = end;
+            } else {
+                let end = if i + 1 < entries {
+                    u64::from(le::u32(node, pos + RECORD)?)
+                } else {
+                    logical.end
+                };
+                let child =
+                    (u64::from(le::u16(node, pos + 8)?) << 32) | u64::from(le::u32(node, pos + 4)?);
+                if end <= start
+                    || end > logical.end
+                    || child == 0
+                    || !self.valid_blocks.contains(&child)
+                    || self.seen.len() >= MAX_EVIDENCE_NODES
+                    || !self.seen.insert(child)
+                {
+                    return None;
+                }
+                let bytes = (self.read_allocated_node)(child)?;
+                if bytes.len() != self.block_size {
+                    return None;
+                }
+                self.visit(&bytes, depth - 1, start..end, false)?;
+                previous_end = end;
+            }
+        }
+        Some(())
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Legacy direct/indirect block map (ext2/3)
 // ---------------------------------------------------------------------------
 
@@ -272,7 +429,9 @@ fn walk_indirect_level(
         return Ok(());
     }
     let off = block * block_size;
-    let buf = src.read_slice(off, block_size as usize).map_err(FsError::Io)?;
+    let buf = src
+        .read_slice(off, block_size as usize)
+        .map_err(FsError::Io)?;
     if (buf.len() as u64) < block_size {
         return Err(FsError::truncated(off, block_size, buf.len() as u64));
     }
@@ -325,4 +484,81 @@ fn push_run(runs: &mut Vec<BlockRun>, logical: u64, phys: u64, len: u64, unwritt
         len,
         unwritten,
     });
+}
+
+#[cfg(test)]
+mod evidence_tests {
+    use super::*;
+
+    const BLOCK_SIZE: usize = 1024;
+
+    fn node_header(node: &mut [u8], depth: u16, entries: u16, max: u16) {
+        node[0..2].copy_from_slice(&EXTENT_MAGIC.to_le_bytes());
+        node[2..4].copy_from_slice(&entries.to_le_bytes());
+        node[4..6].copy_from_slice(&max.to_le_bytes());
+        node[6..8].copy_from_slice(&depth.to_le_bytes());
+    }
+
+    fn index_entry(node: &mut [u8], pos: usize, logical: u32, child: u32) {
+        node[pos..pos + 4].copy_from_slice(&logical.to_le_bytes());
+        node[pos + 4..pos + 8].copy_from_slice(&child.to_le_bytes());
+    }
+
+    fn leaf_entry(node: &mut [u8], pos: usize, logical: u32, phys: u32, len: u16) {
+        node[pos..pos + 4].copy_from_slice(&logical.to_le_bytes());
+        node[pos + 4..pos + 6].copy_from_slice(&len.to_le_bytes());
+        node[pos + 8..pos + 12].copy_from_slice(&phys.to_le_bytes());
+    }
+
+    #[test]
+    fn evidence_reads_depth_two_without_discarding_physical_aliases() {
+        let mut root = [0u8; 60];
+        node_header(&mut root, 2, 1, 4);
+        index_entry(&mut root, 12, 2, 10);
+
+        let mut branch = vec![0u8; BLOCK_SIZE];
+        node_header(&mut branch, 1, 2, 84);
+        index_entry(&mut branch, 12, 2, 11);
+        index_entry(&mut branch, 24, 8, 12);
+
+        let mut first = vec![0u8; BLOCK_SIZE];
+        node_header(&mut first, 0, 1, 84);
+        leaf_entry(&mut first, 12, 2, 40, 3);
+
+        let mut second = vec![0u8; BLOCK_SIZE];
+        node_header(&mut second, 0, 2, 84);
+        leaf_entry(&mut second, 12, 8, 40, 3);
+        leaf_entry(&mut second, 24, 11, 43, EXTENT_UNINIT + 2);
+
+        let read = |block| match block {
+            10 => Some(branch.clone()),
+            11 => Some(first.clone()),
+            12 => Some(second.clone()),
+            _ => None,
+        };
+        let evidence = evidence_runs(&root, BLOCK_SIZE, 1..100, read).unwrap();
+        assert_eq!(evidence.external_nodes, BTreeSet::from([10, 11, 12]));
+        let runs = evidence.runs;
+        let triples: Vec<_> = runs.iter().map(|r| (r.logical, r.phys, r.len)).collect();
+        assert_eq!(triples, [(2, 40, 3), (8, 40, 3), (11, 43, 2)]);
+        assert!(!runs[1].unwritten);
+        assert!(runs[2].unwritten);
+        assert!(evidence_runs(&root, BLOCK_SIZE, 1..100, |block| {
+            if block == 12 {
+                None
+            } else {
+                read(block)
+            }
+        })
+        .is_none());
+    }
+
+    #[test]
+    fn evidence_requires_whole_physical_run_inside_view() {
+        let mut root = [0u8; 60];
+        node_header(&mut root, 0, 1, 4);
+        leaf_entry(&mut root, 12, 0, 40, 2);
+        assert!(evidence_runs(&root, BLOCK_SIZE, 1..42, |_| None).is_some());
+        assert!(evidence_runs(&root, BLOCK_SIZE, 1..41, |_| None).is_none());
+    }
 }

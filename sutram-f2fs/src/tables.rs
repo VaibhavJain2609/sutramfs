@@ -161,6 +161,11 @@ impl<'a> Tables<'a> {
         }))
     }
 
+    /// Read the checkpoint-selected copy of a NAT block.
+    pub fn current_nat_block(&self, boff: u64) -> Result<Vec<NatEntry>> {
+        self.parse_nat_block(self.nat_blk(boff))
+    }
+
     /// Read a whole NAT block (one copy) — for the streaming stale-NAT scan.
     /// Returns `(cur_entries, stale_entries)` for block index `boff`.
     pub fn nat_block_pair(&self, boff: u64) -> Result<(Vec<NatEntry>, Vec<NatEntry>)> {
