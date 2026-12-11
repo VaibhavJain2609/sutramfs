@@ -152,10 +152,14 @@ mount failures are `Err` *returns*.
 
 ### `meta` key registry (use these names; add new ones here)
 
-`attributes`, `dos_name`, `lfn`, `lfn_checksum_ok`, `lfn_partial`,
-`deleted_marker`, `beyond_eod`, `hidden`, `system`, `readonly`,
-`symlink_target`, `orphan`, `slack_offset`, `slack_len`,
+`attributes`, `dos_name`, `nt_case_flags`, `lfn`, `lfn_checksum_ok`,
+`lfn_partial`, `deleted_marker`, `beyond_eod`, `hidden`, `system`,
+`readonly`, `symlink_target`, `orphan`, `slack_offset`, `slack_len`,
 `recovery_note_<n>`, `size_note`, `note`.
+
+FAT `nt_case_flags` records the raw NT case byte as hex. The basename and
+extension case bits affect the short display name, not the stored alias
+in `dos_name` or LFN checksum verification.
 
 ext4 keys: `inode`, `inode_offset`, `mode`, `uid`, `gid`, `generation`,
 `links_count`, `file_type`, `mapping` (`extents`/`indirect`/`inline`),

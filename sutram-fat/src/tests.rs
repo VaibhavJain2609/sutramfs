@@ -11,6 +11,7 @@ fn entry(name: &[u8; 11], deleted: bool) -> DirEntry {
         deleted,
         raw_name: *name,
         attr: 0x20,
+        nt_case_flags: 0,
         first_cluster: 3,
         size: 10,
         crt_tenth: 0,
