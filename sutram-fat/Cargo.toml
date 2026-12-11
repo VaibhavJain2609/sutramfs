@@ -8,7 +8,18 @@ description = "FAT12/16/32 forensic filesystem parser (deleted entries, orphan c
 keywords = ["forensics", "filesystem", "fat32", "dfir", "carving"]
 categories = ["filesystem", "parsing"]
 
+[features]
+bench = []
+
 [dependencies]
 sutram-io = { path = "../sutram-io", version = "0.1" }
 sutram-fs = { path = "../sutram-fs", version = "0.1" }
 sutram-magic = { path = "../sutram-magic", version = "0.1" }
+
+[dev-dependencies]
+criterion = { version = "=0.5.1", default-features = false }
+
+[[bench]]
+name = "walk_read"
+harness = false
+required-features = ["bench"]

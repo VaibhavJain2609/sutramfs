@@ -14,6 +14,7 @@ include = [
     "/LICENSE-MIT",
     "/NOTICE",
     "/README.md",
+    "/benches/**",
     "/src/**",
     "/tests/**",
 ]
@@ -28,6 +29,7 @@ zstd = ["dep:ruzstd"]
 # detect/ask for it. With or without it, lzfse::decompress returns
 # CompError::Unsupported today. See README "Known limitations".
 lzfse = []
+bench = []
 
 [dependencies]
 # Pure-Rust DEFLATE/zlib (already used by sibling parser crates).
@@ -40,3 +42,9 @@ ruzstd = { version = "0.9", optional = true }
 [dev-dependencies]
 lzokay = { version = "2.0", default-features = false, features = ["compress", "decompress", "std"] }
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }
+criterion = { version = "=0.5.1", default-features = false }
+
+[[bench]]
+name = "decode"
+harness = false
+required-features = ["bench"]
