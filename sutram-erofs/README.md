@@ -86,8 +86,8 @@ is available separately from the parser's build graph.
 
 ## Optional real-image verification
 
-With an already available compatible `mkfs.erofs` (e.g. erofs-utils v1.8.10),
-prepare a small UTF-8 source tree with an empty file, a short file, a non-block-
+With an already available compatible `mkfs.erofs` (verified with erofs-utils
+v1.8.6), prepare a small UTF-8 source tree with an empty file, a short file, a non-block-
 aligned file larger than 8 KiB, a nested directory, and optionally a symlink or
 hard link. Use distinct paths for the tree and image. Generate uncompressed
 images with these options, always ending the command with `IMAGE SOURCE_TREE`:
