@@ -7,6 +7,7 @@ from typing import Any
 from .classify import BUG, REP, RULES, TSK, UNK
 from .compare import PRECISION_NOTE
 from .diagnoses import DIAGNOSES
+from .truth import CHECKS
 
 CAT_ORDER = [BUG, TSK, REP, UNK]
 CAT_LABEL = {BUG: "sutram bug suspected", TSK: "TSK limitation", REP: "representational", UNK: "unclassified"}
@@ -31,6 +32,8 @@ def _ex(x: dict[str, Any]) -> str:
     if k == "size":
         return f"`{r['path']}` TSK={x['ref_size']} sutram={x['sutram_size']}"
     if k == "content":
+        if (s.get("hash_note") or "").startswith(("read:", "open:")):
+            return f"`{r['path']}` sutram could not read the file: {s['hash_note']}"
         return f"`{r['path']}` TSK {x['ref_bytes']} B vs sutram {x['sutram_bytes']} B"
     if k in ("walk_error", "cli"):
         return str(x.get("detail"))[:160]
@@ -39,6 +42,45 @@ def _ex(x: dict[str, Any]) -> str:
     if k == "alloc":
         return f"`{r['path']}` TSK={x['ref_status']} sutram={x['sutram_status']}"
     return str({kk: v for kk, v in x.items() if kk in ("detail", "ref_type", "sutram_type")})[:160]
+
+
+def _truth_section(results: list[dict[str, Any]]) -> list[str]:
+    lines = ["## Recovery provenance vs ground truth\n",
+             "Independent of TSK agreement. Coverage is limited to the listed fixtures and files. "
+             "Per-file evidence, failures and unscored reasons are under `truth` in each image JSON.\n"]
+    scored = [(r["image"], r["truth"]["metrics"]) for r in results
+              if r.get("truth", {}).get("status") == "scored"]
+    if scored:
+        lines.extend([
+            "| image | truth files | matched records | files with failures | files with unscored checks | "
+            "surviving bytes | cited outside evidence (bytes) | surviving but not cited (bytes) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for name, m in scored:
+            lines.append(f"| {name} | {m['truth_files']} | {m['matched_files']} | {m['files_with_failures']} | "
+                         f"{m['files_with_unscored_checks']} | {m['surviving_bytes']} | "
+                         f"{m['extra_cited_bytes']} | {m['missing_cited_bytes']} |")
+        lines.extend(["", "Byte totals cover every truth file with known surviving ranges, including missing entries. "
+                      "Check cells show pass / fail / unscored.\n",
+                      "| image | " + " | ".join(k.replace("_", " ") for k in CHECKS) + " |",
+                      "|---|" + "---:|" * len(CHECKS)])
+        for name, m in scored:
+            cells = [" / ".join(str(m["checks"][k][s]) for s in ("pass", "fail", "unscored")) for k in CHECKS]
+            lines.append(f"| {name} | " + " | ".join(cells) + " |")
+        lines.append("")
+        for name, m in scored:
+            if m["failure_counts"]:
+                counts = ", ".join(f"`{k}`: {v}" for k, v in sorted(m["failure_counts"].items()))
+                lines.append(f"- **{name}** failures: {counts}.")
+    else:
+        lines.append("No ground truth scored.\n")
+    for r in results:
+        if r.get("truth", {}).get("status") == "unscored":
+            lines.append(f"- **{r['image']}** unscored: {r['truth']['reason']}.")
+    without_truth = [r["image"] for r in results if "truth" not in r]
+    if without_truth:
+        lines.append("- No truth configured: " + ", ".join(f"`{name}`" for name in without_truth) + ".")
+    return lines + [""]
 
 
 def summary(results: list[dict[str, Any]], tool_status: dict[str, str], sut_version: str) -> str:
@@ -59,7 +101,8 @@ def summary(results: list[dict[str, Any]], tool_status: dict[str, str], sut_vers
     w("|---|---:|---|---|---|---|")
     for r in results:
         tsk = (r.get("references") or {}).get("tsk", {})
-        st = "missing" if r.get("status") == "missing" else (tsk.get("skipped") or "compared")
+        st = ("missing" if r.get("status") == "missing" else
+              tsk.get("skipped") or ("compared" if tsk else "TSK not run"))
         if r.get("all_zero_sample"):
             st += " — image is all zero bytes"
         w(f"| {r['image']} | {r.get('image_bytes', '')} | `{(r.get('image_sha256') or '')[:16]}` | "
@@ -128,6 +171,8 @@ def summary(results: list[dict[str, Any]], tool_status: dict[str, str], sut_vers
             for k, v in c.items():
                 w(f"- {k}: `{v}`")
             w("")
+
+    L.extend(_truth_section(results))
 
     # Diff rules by category
     w("## Differences by classification\n")
