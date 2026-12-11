@@ -40,6 +40,44 @@ fn find<'a>(entries: &'a [FsEntry], name: &str) -> &'a FsEntry {
 }
 
 #[test]
+fn btree_offsets_reverse_layout() {
+    let records = [
+        common::leaf_record(1, "TestVol", &common::folder_rec(2, 0)),
+        common::leaf_record(2, "", &common::thread_rec(true, 1, "TestVol")),
+    ];
+    let leaf = common::node(-1, 1, 0, 0, &records, &[]);
+    let header = common::header_node(1, 1, 2, 1, 1, 2, 0, 0xFF);
+
+    for (kind, bytes, expected) in [
+        // 14-byte descriptor, 110-byte folder record, 32-byte thread record.
+        ("leaf", leaf, [14, 124, 156].as_slice()),
+        // 106-byte header, 128-byte user data, and a map ending at the table.
+        (
+            "header",
+            header,
+            [14, 120, 248, common::NODE_SIZE - 8].as_slice(),
+        ),
+    ] {
+        let end = bytes.len();
+        let count = usize::from(u16::from_be_bytes([bytes[10], bytes[11]]));
+        assert_eq!(count + 1, expected.len(), "{kind} record count");
+        assert_eq!(&bytes[end - 2..], &[0, 14], "{kind} record 0 offset");
+
+        let offsets: Vec<_> = (0..=count)
+            .map(|i| {
+                let slot = end - 2 * (i + 1);
+                usize::from(u16::from_be_bytes([bytes[slot], bytes[slot + 1]]))
+            })
+            .collect();
+        assert!(
+            offsets.windows(2).all(|pair| pair[0] < pair[1]),
+            "{kind} offsets not strictly ascending: {offsets:?}"
+        );
+        assert_eq!(offsets, expected, "{kind} record and free-space offsets");
+    }
+}
+
+#[test]
 fn detects_hfsplus() {
     assert!(HfsParser.detect(image().as_ref()) >= DetectConfidence::High);
 }

@@ -212,9 +212,8 @@ pub fn node(
         n[pos..pos + residue.len()].copy_from_slice(residue);
     }
     // Offset table at the tail, growing backwards.
-    let table = NODE_SIZE - 2 * offs.len();
-    for (i, o) in offs.iter().enumerate() {
-        n[table + i * 2..table + i * 2 + 2].copy_from_slice(&o.to_be_bytes());
+    for (entry, offset) in n.rchunks_exact_mut(2).zip(offs) {
+        entry.copy_from_slice(&offset.to_be_bytes());
     }
     n
 }
@@ -248,11 +247,11 @@ pub fn header_node(
     n[h + 36] = btree_type;
     n[h + 37] = 0xCF; // case-folding compare
     n[h + 38..h + 42].copy_from_slice(&2u32.to_be_bytes()); // big keys
-                                                            // 3 record offsets (header rec, user data, map) + free-space pointer.
-    let offs = [14u16, 14 + 106, 14 + 106 + 128, 14 + 106 + 128];
-    let table = NODE_SIZE - 8;
-    for (i, o) in offs.iter().enumerate() {
-        n[table + i * 2..table + i * 2 + 2].copy_from_slice(&o.to_be_bytes());
+
+    // The map record spans from the end of user data to the offset table.
+    let offs = [14u16, 14 + 106, 14 + 106 + 128, (NODE_SIZE - 8) as u16];
+    for (entry, offset) in n.rchunks_exact_mut(2).zip(offs) {
+        entry.copy_from_slice(&offset.to_be_bytes());
     }
     n
 }
