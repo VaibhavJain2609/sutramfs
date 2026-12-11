@@ -4,8 +4,8 @@
 a verified conversion to raw (`affconvert -r` + `affverify`). Revisit when
 there is real demand (see [Revisit triggers](#revisit-triggers)).
 
-This is a recommendation for the product owner to confirm. The engineering
-evidence is below and is reproducible with `differential/aff_check.py`.
+The evidence below is reproducible with `differential/aff_check.py`. A
+verified conversion is not native AFF support.
 
 ## Scope: classic AFF is not AFF4
 
@@ -46,8 +46,8 @@ covers the main use case, so that effort doesn't pay off now.
 
 ## Verified conversion workflow
 
-Run on 2026-12-09 with `python3 differential/aff_check.py
-differential/images/fat32.dd --sutramfs <FSS-1074 build>`:
+Run with `python3 -I differential/aff_check.py differential/images/fat32.dd
+--sutramfs <built-sutramfs>` using a CLI build that includes FSS-1074:
 
 - **Tools:** AFFLIB 3.7.22 (`affconvert`, `affcat`, `affinfo`, `affverify`,
   `affsegment`) and The Sleuth Kit 4.15.0 with AFF support, both from Homebrew
