@@ -4,17 +4,12 @@
 //!
 //! * **Legacy `crypt_ftr` footer** — vold's FDE / "encryptable" userdata
 //!   footer, magic `0xD0B5B1C4` (LE), stored in the last 16 KiB
-//!   (`CRYPT_FOOTER_OFFSET`) of the userdata device. Its `flags`/
-//!   `crypt_type`/`crypto_type_name` fields tell whether the partition is
-//!   fully encrypted, in-progress, or default-key FBE.
-//! * **FBE metadata encryption** (Android 9+): the wrapped key lives as
-//!   KeyMint keyblobs *inside the `metadata` partition's filesystem* — a
-//!   raw-format signature does not exist, so detection is structural: a
-//!   `metadata`-named GPT partition plus `crypt_ftr` on userdata are the
-//!   signals [`detect`](Self) reports.
-//!
-//! Decryption is deliberately out of scope — this layer flags encrypted
-//! regions so downstream parsers don't walk ciphertext as a filesystem.
+//!   (`CRYPT_FOOTER_OFFSET`) of the userdata device. Its `flags`,
+//!   `crypt_type` and `crypto_type_name` describe the legacy configuration;
+//!   the footer is not evidence of metadata encryption.
+//! * A `metadata` partition name reports presence only. The optional
+//!   [`crate::metadata_encryption`] assessment uses live filesystem evidence
+//!   separately from the legacy footer. No keys are opened or decrypted.
 
 use sutram_io::le;
 use sutram_io::ByteSource;
@@ -36,8 +31,7 @@ pub enum CryptoKind {
     /// "encryptable" FBE in-place conversion bookkeeping; the footer alone
     /// cannot distinguish them).
     CryptFooter,
-    /// Separate `metadata` partition present — the KeyMint keyblob file
-    /// inside it implies FBE *metadata* encryption is configured.
+    /// Separate `metadata` partition present; not evidence of encryption by itself.
     MetadataPartition,
 }
 

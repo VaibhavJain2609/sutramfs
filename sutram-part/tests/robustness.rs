@@ -102,10 +102,7 @@ fn lp_table_descriptor_error_arms() {
     w32(&mut img[SLOT0 + 84..], 0, 999_999);
     let md = read_metadata(&arc(img)).unwrap();
     assert!(md.from_backup);
-    assert!(md
-        .warnings
-        .iter()
-        .any(|w| w.contains("backup copy")));
+    assert!(md.warnings.iter().any(|w| w.contains("backup copy")));
 }
 
 #[test]
@@ -181,7 +178,10 @@ fn lp_extent_target_arms() {
     w32(&mut t[ext0 + 20..], 0, 5); // target_source = 5 (no such bdev)
     let (parts, warns) = logical_partitions_verbose(arc(t)).unwrap();
     assert!(warns.iter().any(|w| w.contains("unknown block device")));
-    assert_eq!(parts[0].meta.get("external_extents").map(String::as_str), Some("true"));
+    assert_eq!(
+        parts[0].meta.get("external_extents").map(String::as_str),
+        Some("true")
+    );
 
     // Unknown extent target_type → hole + warning.
     let mut t = img.clone();
@@ -196,7 +196,10 @@ fn lp_extent_target_arms() {
     let mut t = img.clone();
     w64(&mut t[bdev0 + 16..], 0, 512); // device only 512 B
     let (_parts, warns) = logical_partitions_verbose(arc(t)).unwrap();
-    assert!(warns.iter().any(|w| w.contains("block device size")), "{warns:?}");
+    assert!(
+        warns.iter().any(|w| w.contains("block device size")),
+        "{warns:?}"
+    );
 
     // Second block device + extent targeting it → named-device warning.
     let mut t = img.clone();
@@ -210,13 +213,20 @@ fn lp_extent_target_arms() {
     w32(&mut t[ext0 + 20..], 0, 1); // target_source = 1 → the second LUN
     let (parts, warns) = logical_partitions_verbose(arc(t)).unwrap();
     assert!(warns.iter().any(|w| w.contains("lun_two")), "{warns:?}");
-    assert_eq!(parts[0].meta.get("external_extents").map(String::as_str), Some("true"));
+    assert_eq!(
+        parts[0].meta.get("external_extents").map(String::as_str),
+        Some("true")
+    );
 
     // Slot-suffixed partition attribute → `_a` appended to the name.
     let mut t = img.clone();
     w32(&mut t[SLOT0 + 256 + 36..], 0, 2); // partition 0 attrs |= SLOT_SUFFIXED
     let (parts, _) = logical_partitions_verbose(arc(t)).unwrap();
-    assert!(parts.iter().any(|p| p.name.ends_with("_a")), "{:?}", parts.iter().map(|p| &p.name).collect::<Vec<_>>());
+    assert!(
+        parts.iter().any(|p| p.name.ends_with("_a")),
+        "{:?}",
+        parts.iter().map(|p| &p.name).collect::<Vec<_>>()
+    );
 
     // The simple wrapper drops the warnings.
     assert!(!logical_partitions(arc(img)).unwrap().is_empty());
@@ -246,10 +256,11 @@ fn analyze_gpt_partition_past_end_skipped() {
     w64(&mut img, 2 * 512 + 32, 0x100000);
     w64(&mut img, 2 * 512 + 40, 0x100010);
     let layout = analyze(arc(img)).unwrap();
-    assert!(layout
-        .warnings
-        .iter()
-        .any(|w| w.contains("skipped")), "{:?}", layout.warnings);
+    assert!(
+        layout.warnings.iter().any(|w| w.contains("skipped")),
+        "{:?}",
+        layout.warnings
+    );
 }
 
 #[test]
@@ -261,10 +272,14 @@ fn analyze_vbmeta_partition_parse_error() {
     }]);
     let layout = analyze(arc(img)).unwrap();
     assert!(layout.vbmeta.is_none());
-    assert!(layout
-        .warnings
-        .iter()
-        .any(|w| w.contains("vbmeta partition")), "{:?}", layout.warnings);
+    assert!(
+        layout
+            .warnings
+            .iter()
+            .any(|w| w.contains("vbmeta partition")),
+        "{:?}",
+        layout.warnings
+    );
 }
 
 #[test]
@@ -287,10 +302,11 @@ fn analyze_boot_embedded_vbmeta_and_dm_verity() {
     ]);
     let layout = analyze(arc(img)).unwrap();
     assert!(layout.vbmeta.is_some());
-    assert!(layout
-        .warnings
-        .iter()
-        .any(|w| w.contains("dm-verity")), "{:?}", layout.warnings);
+    assert!(
+        layout.warnings.iter().any(|w| w.contains("dm-verity")),
+        "{:?}",
+        layout.warnings
+    );
 }
 
 #[test]
@@ -302,10 +318,14 @@ fn analyze_super_partition_with_broken_lp() {
         data: vec![0x33u8; 0x30000],
     }]);
     let layout = analyze(arc(img)).unwrap();
-    assert!(layout
-        .warnings
-        .iter()
-        .any(|w| w.contains("no readable LP metadata")), "{:?}", layout.warnings);
+    assert!(
+        layout
+            .warnings
+            .iter()
+            .any(|w| w.contains("no readable LP metadata")),
+        "{:?}",
+        layout.warnings
+    );
 }
 
 #[test]
@@ -330,10 +350,14 @@ fn analyze_super_partition_expansion_warnings() {
         data: inner,
     }]);
     let layout = analyze(arc(img)).unwrap();
-    assert!(layout
-        .warnings
-        .iter()
-        .any(|w| w.contains("super: LP") || w.contains("LP geometry")), "{:?}", layout.warnings);
+    assert!(
+        layout
+            .warnings
+            .iter()
+            .any(|w| w.contains("super: LP") || w.contains("LP geometry")),
+        "{:?}",
+        layout.warnings
+    );
     assert!(layout
         .partitions
         .iter()
@@ -352,7 +376,10 @@ fn analyze_raw_with_magic_hint() {
     let layout = analyze(arc(img)).unwrap();
     assert!(matches!(layout.container, ContainerKind::Raw));
     assert_eq!(
-        layout.partitions[0].meta.get("detected_magic").map(String::as_str),
+        layout.partitions[0]
+            .meta
+            .get("detected_magic")
+            .map(String::as_str),
         Some("ZIP archive")
     );
 }
@@ -401,7 +428,9 @@ impl ByteSource for ShortReads {
         self.inner.as_slice().read_at(offset, buf)
     }
     fn read_slice(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-        self.inner.as_slice().read_slice(offset, len.min(self.slice_cap))
+        self.inner
+            .as_slice()
+            .read_slice(offset, len.min(self.slice_cap))
     }
 }
 
@@ -467,10 +496,11 @@ fn vbmeta_descriptor_declared_size_overrun() {
     let img = vbmeta_blob(0, 0, &d);
     let info = sutram_part::vbmeta::parse(&img.as_slice()).unwrap();
     assert!(info.descriptors.is_empty());
-    assert!(info
-        .warnings
-        .iter()
-        .any(|w| w.contains("runs past region")), "{:?}", info.warnings);
+    assert!(
+        info.warnings.iter().any(|w| w.contains("runs past region")),
+        "{:?}",
+        info.warnings
+    );
 }
 
 #[test]
@@ -558,9 +588,7 @@ fn vbmeta_hash_descriptor_and_property_name_arms() {
     let info = sutram_part::vbmeta::parse(&img.as_slice()).unwrap();
     assert_eq!(info.descriptors.len(), 2);
     match &info.descriptors[0] {
-        VbmetaDescriptor::Hash {
-            partition_name, ..
-        } => assert_eq!(partition_name, "boot"),
+        VbmetaDescriptor::Hash { partition_name, .. } => assert_eq!(partition_name, "boot"),
         other => panic!("expected Hash, got {other:?}"),
     }
     assert_eq!(info.descriptors[0].partition_name(), Some("boot"));
@@ -609,6 +637,12 @@ fn crypt_footer_and_metadata_flags() {
     ]);
     let layout = analyze(arc(img)).unwrap();
     assert_eq!(layout.crypto.len(), 2);
-    assert!(layout.crypto.iter().any(|c| matches!(c.kind, CryptoKind::CryptFooter)));
-    assert!(layout.crypto.iter().any(|c| matches!(c.kind, CryptoKind::MetadataPartition)));
+    assert!(layout
+        .crypto
+        .iter()
+        .any(|c| matches!(c.kind, CryptoKind::CryptFooter)));
+    assert!(layout
+        .crypto
+        .iter()
+        .any(|c| matches!(c.kind, CryptoKind::MetadataPartition)));
 }

@@ -1,0 +1,5 @@
+Third-party notices
+
+sutram-compress includes Rust ports of Apple's LZFSE and LZVN decoders.
+Copyright (c) 2015-2016, Apple Inc. All rights reserved.
+The full BSD 3-Clause license is in sutram-compress/NOTICE.

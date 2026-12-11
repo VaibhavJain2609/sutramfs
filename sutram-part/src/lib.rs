@@ -9,7 +9,8 @@
 //!
 //! * **Android sparse images** (`simg`, magic `0xED26FF3A`) — detected here,
 //!   decoded by [`sutram_io::SparseFile::from_android_sparse`]; chunk-table
-//!   validation and size cross-checks added on top ([`sparse`]).
+//!   validation and size cross-checks added on top ([`sparse`]). CRC32
+//!   verification is opt-in via [`inspect_sparse_with_crc32`].
 //! * **`super` / dynamic partitions** — the `liblp` metadata (geometry +
 //!   versioned header + partition/extent/group/block-device tables) is
 //!   decoded from its slot area, checksums *verified* (mismatch = warning,
@@ -17,14 +18,16 @@
 //!   exposed as an extent-mapped [`NamedSource`] ([`lp`],
 //!   [`logical_partitions`]).
 //! * **AVB vbmeta** — header/footer/descriptor parse reporting algorithm,
-//!   rollback index and the dm-verity disabling flags ([`vbmeta`]).
+//!   rollback index and the dm-verity disabling flags ([`vbmeta`]); read-only
+//!   chain resolution and whole-image hash consistency ([`verify_vbmeta_hashes`]).
 //! * **GPT with Android naming** — physical tables come from `sutram-io`;
 //!   this crate adds the `boot`/`vendor`/`userdata`/`super`/`metadata`/
 //!   `persist`… role heuristics and `_a`/`_b` slot-suffix handling
 //!   ([`names`], [`classify_name`]).
-//! * **Encryption flags** — `crypt_ftr` footers and the `metadata` partition
-//!   are *flagged* (never decrypted) so ciphertext is never walked as a
-//!   filesystem ([`fbe`]).
+//! * **Encryption evidence** — legacy `crypt_ftr` and metadata-partition
+//!   presence are reported separately from the optional filesystem-aware
+//!   [`AndroidLayout::assess_metadata_encryption`] check. No key files are
+//!   opened and no userdata is decrypted.
 //!
 //! The single-call entry point is [`analyze`]:
 //!
@@ -51,6 +54,7 @@ pub mod sha256;
 
 pub mod fbe;
 pub mod lp;
+pub mod metadata_encryption;
 pub mod names;
 pub mod sparse;
 pub mod vbmeta;
@@ -70,10 +74,15 @@ pub use lp::{
     LpExtent, LpGeometry, LpGroup, LpHeader, LpMetadata, LpPartition,
 };
 pub use names::{classify_name, has_slot_suffix, notable_flag, split_slot_suffix, PartitionRole};
-pub use sparse::{inspect_sparse, is_android_sparse, open_sparse, read_header, SparseHeader};
+pub use sparse::{
+    inspect_sparse, inspect_sparse_with_crc32, is_android_sparse, open_sparse, read_header,
+    SparseHeader,
+};
 pub use vbmeta::{
     find_vbmeta, parse as parse_vbmeta, parse_at as parse_vbmeta_at,
-    parse_footer as parse_vbmeta_footer, DmVerityState, VbmetaDescriptor, VbmetaFooter, VbmetaInfo,
+    parse_footer as parse_vbmeta_footer, verify_vbmeta_hashes, AvbSlot, DmVerityState,
+    HashDescriptorReport, HashDescriptorStatus, VbmetaDescriptor, VbmetaFooter, VbmetaHashReport,
+    VbmetaInfo, VbmetaNode,
 };
 pub use verity::{verify_verity, VerityReport, VerityStatus};
 
