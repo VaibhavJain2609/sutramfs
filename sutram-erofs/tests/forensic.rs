@@ -160,10 +160,11 @@ fn maps_sparse_chunks_and_aligned_eight_byte_indexes() {
 }
 
 #[test]
-fn compression_is_explicitly_unsupported_and_strict_walk_stops() {
+fn compressed_tailpacking_is_explicitly_unsupported_and_strict_walk_stops() {
     for layout in [1, 3] {
         let mut data = image();
         w16(&mut data, inode_off(CHUNK), layout << 1);
+        w16(&mut data, inode_off(CHUNK) + 36, 8); // INLINE_PCLUSTER
         let verify = |strict| {
             let opts = MountOptions {
                 strict,

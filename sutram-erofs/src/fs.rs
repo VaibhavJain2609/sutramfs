@@ -8,9 +8,9 @@ use sutram_fs::{
 };
 use sutram_io::ByteSource;
 
-use crate::budget::WalkBudget;
+use crate::budget::WalkWork;
 use crate::data::FileData;
-use crate::inode::Inode;
+use crate::inode::{Inode, Layout};
 use crate::superblock::{SuperBlock, MAX_BLOCK_SIZE};
 use crate::walk::Walk;
 
@@ -57,7 +57,7 @@ impl ErofsFs {
                 "EROFS root is not a nonempty directory",
             ));
         }
-        FileData::new(&sb, &root)?;
+        FileData::new(src.as_ref(), &sb, &root)?;
         Ok(Self {
             src,
             sb,
@@ -77,7 +77,7 @@ impl ErofsFs {
         path: String,
         name: String,
         offset: u64,
-        budget: &mut WalkBudget,
+        work: &mut WalkWork,
     ) -> Result<FsEntry> {
         let src = self.src.as_ref();
         let mut meta = HashMap::from([
@@ -89,7 +89,7 @@ impl ErofsFs {
             ("mapping".into(), inode.layout.name().into()),
             ("erofs_mtime_nsec".into(), inode.mtime_nsec.to_string()),
         ]);
-        let provenance = data.ranges(src, self.opts.strict, budget)?;
+        let provenance = data.ranges(src, self.opts.strict, &mut work.traversal)?;
         if provenance.truncated {
             meta.insert("erofs_data_status".into(), "truncated".into());
         }
@@ -97,12 +97,34 @@ impl ErofsFs {
         if inode.kind == EntryKind::File && self.opts.check_magic && inode.size != 0 {
             let mut header = [0; MAX_BLOCK_SIZE];
             let expected = inode.size.min(header.len() as u64) as usize;
-            match data.preview(src, &mut header[..expected], budget) {
-                Ok(read) => magic = Some(sutram_magic::check_entry(&name, &header[..read])),
-                Err(FsError::Truncated { .. }) if !self.opts.strict => {
-                    meta.insert("erofs_data_status".into(), "truncated".into());
+            let optional = !self.opts.strict && matches!(inode.layout, Layout::Compressed { .. });
+            let budget = if optional {
+                &mut work.compressed_previews
+            } else {
+                &mut work.traversal
+            };
+            let status = if optional && budget.exhausted() {
+                Some("skipped_work_limit")
+            } else {
+                match data.preview(src, &mut header[..expected], budget) {
+                    Ok(read) => {
+                        magic = Some(sutram_magic::check_entry(&name, &header[..read]));
+                        None
+                    }
+                    Err(FsError::Truncated { .. }) if !self.opts.strict => {
+                        meta.insert("erofs_data_status".into(), "truncated".into());
+                        None
+                    }
+                    Err(FsError::Unsupported { .. }) if optional && budget.exhausted() => {
+                        Some("skipped_work_limit")
+                    }
+                    Err(FsError::Unsupported { .. }) if optional => Some("unsupported"),
+                    Err(FsError::Corrupt { .. }) if optional => Some("corrupt"),
+                    Err(err) => return Err(err),
                 }
-                Err(err) => return Err(err),
+            };
+            if let Some(status) = status {
+                meta.insert("erofs_preview_status".into(), status.into());
             }
         } else if inode.kind == EntryKind::Symlink {
             if inode.size == 0 || inode.size >= MAX_BLOCK_SIZE as u64 {
@@ -113,7 +135,7 @@ impl ErofsFs {
             }
             if !provenance.truncated {
                 let mut target = [0; MAX_BLOCK_SIZE];
-                match data.preview(src, &mut target[..inode.size as usize], budget) {
+                match data.preview(src, &mut target[..inode.size as usize], &mut work.traversal) {
                     Ok(read) => {
                         let target = &target[..read];
                         if target.contains(&0) {
@@ -165,7 +187,7 @@ impl ErofsFs {
         }
         // Reconstruct the logical mapping rather than trusting caller-provided
         // ranges (which cannot represent logical hole positions alone).
-        FileData::new(&self.sb, &inode)
+        FileData::new(self.src.as_ref(), &self.sb, &inode)
     }
 }
 

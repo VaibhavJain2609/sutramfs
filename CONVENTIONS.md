@@ -164,10 +164,16 @@ ext4 keys: `inode`, `inode_offset`, `mode`, `uid`, `gid`, `generation`,
 `inode_unallocated`, `orphan_list`, `journal`.
 
 EROFS reuses `inode_offset`, `mode`, `uid`, `gid`, `links_count`, and
-`mapping` (`flat_plain`/`flat_inline`/`chunk_based`). `erofs_mtime_nsec`
-records the raw nanoseconds used with the `FsTimestamp` seconds or delta.
+`mapping` (`flat_plain`/`flat_inline`/`chunk_based`/`compressed_full`/
+`compressed_compact`). `erofs_mtime_nsec` records the raw nanoseconds used
+with the `FsTimestamp` seconds or delta. Compressed `allocated_ranges` cite
+structurally checked physical allocations including padding. They do not cite
+logical bytes or indicate that the payload was decoded or verified.
 `erofs_data_status=truncated` marks a live entry whose data provenance is
-incomplete. EROFS `FsInfo.meta` uses `erofs_epoch` for the base seconds for
+incomplete. In lenient mode, `erofs_preview_status` (`corrupt`/`unsupported`/
+`skipped_work_limit`) marks a compressed file whose optional magic preview
+failed or was skipped; it does not make unreadable data readable.
+EROFS `FsInfo.meta` uses `erofs_epoch` for the base seconds for
 compact inodes, `erofs_acquired_bytes` for the available volume length,
 `erofs_volume_truncated` for a short acquisition, and
 `erofs_superblock_checksum` (`absent`/`verified`/`mismatch`/`unavailable`).

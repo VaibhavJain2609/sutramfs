@@ -1,8 +1,23 @@
 use sutram_fs::{FsError, Result};
 
-// Charge directory blocks, dirents, inode decodes and file-map segments to
-// one walk. In particular, another name for the same inode is not free:
-// producing its own provenance may repeat all of the mapping work.
+pub(crate) struct WalkWork {
+    // Another name for the same inode may repeat its provenance mapping work.
+    pub(crate) traversal: WalkBudget,
+    // Keep optional lenient previews from using up the traversal budget.
+    // A compressed cluster costs one unit per 512 input/output bytes, plus
+    // index lookups, so this budget permits at most 64 MiB of cluster work.
+    pub(crate) compressed_previews: WalkBudget,
+}
+
+impl WalkWork {
+    pub(crate) fn new(traversal_limit: u64) -> Self {
+        Self {
+            traversal: WalkBudget::new(traversal_limit),
+            compressed_previews: WalkBudget::new(128 * 1024),
+        }
+    }
+}
+
 pub(crate) struct WalkBudget {
     remaining: u64,
     exhausted: bool,
@@ -19,7 +34,11 @@ impl WalkBudget {
     }
 
     pub(crate) fn charge(&mut self, offset: u64) -> Result<()> {
-        match self.remaining.checked_sub(1) {
+        self.charge_units(offset, 1)
+    }
+
+    pub(crate) fn charge_units(&mut self, offset: u64, units: u64) -> Result<()> {
+        match self.remaining.checked_sub(units) {
             Some(remaining) => {
                 self.remaining = remaining;
                 Ok(())

@@ -1,12 +1,13 @@
-//! Uncompressed logical-to-physical mapping. Holes have no physical address.
+//! File data and physical provenance. Holes have no physical address.
 
 use std::io::{self, Read};
 use std::sync::Arc;
 
-use sutram_fs::{FsError, Result};
+use sutram_fs::{EntryKind, FsError, Result};
 use sutram_io::ByteSource;
 
 use crate::budget::WalkBudget;
+use crate::compressed::{Cluster, CompressedMap};
 use crate::disk::{read_exact, within, Fields};
 use crate::inode::{Inode, Layout};
 use crate::superblock::SuperBlock;
@@ -32,6 +33,7 @@ enum Mapping {
         chunk_size: u64,
         indexed: bool,
     },
+    Compressed(CompressedMap),
 }
 
 pub(crate) struct DataRanges {
@@ -49,7 +51,7 @@ pub(crate) struct FileData {
 }
 
 impl FileData {
-    pub(crate) fn new(sb: &SuperBlock, inode: &Inode) -> Result<Self> {
+    pub(crate) fn new(src: &dyn ByteSource, sb: &SuperBlock, inode: &Inode) -> Result<Self> {
         let block_size = sb.block_size;
         let size = inode.size;
         let field = inode.offset + 16;
@@ -80,6 +82,13 @@ impl FileData {
                     disk,
                     tail: Some((prefix, inode.payload)),
                 }
+            }
+            Layout::Compressed { compact } => {
+                // Directory entries require exact on-disk record offsets.
+                if inode.kind == EntryKind::Directory {
+                    return Err(FsError::unsupported("EROFS compressed directories"));
+                }
+                Mapping::Compressed(CompressedMap::new(src, sb, inode, compact)?)
             }
             Layout::Chunked {
                 size: chunk_size,
@@ -159,6 +168,7 @@ impl FileData {
                 };
                 Ok(Segment { disk, len })
             }
+            Mapping::Compressed(_) => unreachable!("compressed data uses physical clusters"),
         }
     }
 
@@ -172,7 +182,7 @@ impl FileData {
                 tail: Some((prefix, _)),
                 ..
             } if pos < prefix => prefix,
-            Mapping::Flat { .. } => self.size,
+            Mapping::Flat { .. } | Mapping::Compressed(_) => self.size,
             Mapping::Chunked { chunk_size, .. } => {
                 self.size.min(pos + (chunk_size - pos % chunk_size))
             }
@@ -191,7 +201,21 @@ impl FileData {
         let mut preceding_mapped = false;
         while pos < self.size {
             budget.charge(self.inode_offset)?;
-            let segment = match self.segment(src, pos) {
+            let mapped = match self.mapping {
+                Mapping::Compressed(map) => map.cluster(src, pos, budget).map(|cluster| {
+                    (
+                        Segment {
+                            disk: Some(cluster.disk),
+                            len: cluster.physical_len,
+                        },
+                        cluster.end,
+                    )
+                }),
+                _ => self
+                    .segment(src, pos)
+                    .map(|segment| (segment, pos + segment.len)),
+            };
+            let (segment, next) = match mapped {
                 // A short index is at the end of the acquired extent table:
                 // there is no subsequent index to decode safely.
                 Err(FsError::Truncated { .. }) if !strict => {
@@ -216,6 +240,11 @@ impl FileData {
                     {
                         *len += valid;
                     } else {
+                        if ranges.len() as u64 >= MAX_CHUNK_RECORDS {
+                            return Err(FsError::unsupported(
+                                "EROFS physical provenance range limit",
+                            ));
+                        }
                         ranges.push((offset, valid));
                     }
                 }
@@ -223,7 +252,7 @@ impl FileData {
             } else {
                 false
             };
-            pos += segment.len;
+            pos = next;
         }
         Ok(DataRanges { ranges, truncated })
     }
@@ -266,9 +295,48 @@ impl FileData {
         Ok(offset)
     }
 
-    fn read_segment(&self, src: &dyn ByteSource, pos: u64, buf: &mut [u8]) -> Result<usize> {
+    fn require_acquired_cluster(&self, src: &dyn ByteSource, cluster: &Cluster) -> Result<()> {
+        let available = self.available(src, cluster.disk);
+        if available < cluster.physical_len {
+            return Err(FsError::truncated(
+                cluster.disk,
+                cluster.physical_len,
+                available,
+            ));
+        }
+        Ok(())
+    }
+
+    fn read_segment(
+        &self,
+        src: &dyn ByteSource,
+        pos: u64,
+        buf: &mut [u8],
+        budget: &mut WalkBudget,
+        cache: &mut Option<DecodedCluster>,
+    ) -> Result<usize> {
         if buf.is_empty() || pos >= self.size {
             return Ok(0);
+        }
+        if let Mapping::Compressed(map) = self.mapping {
+            if let Some(cached) = cache.as_ref().filter(|c| c.start <= pos && pos < c.end) {
+                return Ok(cached.copy(pos, buf));
+            }
+            // Keep only one decoded cluster at a time, including across errors.
+            *cache = None;
+            let cluster = map.cluster(src, pos, budget)?;
+            self.require_acquired_cluster(src, &cluster)?;
+            // Full reads decode one cluster at a time and cache it.
+            let bytes = cluster.physical_len + cluster.end - cluster.start;
+            budget.charge_units(cluster.disk, bytes.div_ceil(512))?;
+            let decoded = DecodedCluster {
+                start: cluster.start,
+                end: cluster.end,
+                bytes: map.decode(src, &cluster)?,
+            };
+            let len = decoded.copy(pos, buf);
+            *cache = Some(decoded);
+            return Ok(len);
         }
         let segment = self.segment(src, pos)?;
         let mut len = segment.len.min(buf.len() as u64);
@@ -287,7 +355,7 @@ impl FileData {
     }
 
     pub(crate) fn read_at(&self, src: &dyn ByteSource, pos: u64, buf: &mut [u8]) -> Result<usize> {
-        self.fill_at(src, pos, buf, true)
+        self.fill_at(src, pos, buf, true, &mut WalkBudget::new(WalkBudget::LIMIT))
     }
 
     pub(crate) fn preview(
@@ -296,9 +364,25 @@ impl FileData {
         buf: &mut [u8],
         budget: &mut WalkBudget,
     ) -> Result<usize> {
-        // Callers cap previews at 4 KiB, so mapping work is constant here.
         budget.charge(self.inode_offset)?;
-        self.fill_at(src, 0, buf, false)
+        if let Mapping::Compressed(map) = self.mapping {
+            let mut filled = 0;
+            while filled < buf.len() && (filled as u64) < self.size {
+                let cluster = map.cluster(src, filled as u64, budget)?;
+                if cluster.start != filled as u64 {
+                    return Err(FsError::corrupt(
+                        cluster.disk,
+                        "EROFS preview is not at a cluster boundary",
+                    ));
+                }
+                self.require_acquired_cluster(src, &cluster)?;
+                let len = ((cluster.end - cluster.start) as usize).min(buf.len() - filled);
+                map.preview(src, &cluster, &mut buf[filled..filled + len], budget)?;
+                filled += len;
+            }
+            return Ok(filled);
+        }
+        self.fill_at(src, 0, buf, false, budget)
     }
 
     fn fill_at(
@@ -307,13 +391,16 @@ impl FileData {
         pos: u64,
         buf: &mut [u8],
         allow_truncated_prefix: bool,
+        budget: &mut WalkBudget,
     ) -> Result<usize> {
+        let mut cache = None;
         let mut filled = 0;
         while filled < buf.len() {
             let Some(cursor) = pos.checked_add(filled as u64) else {
                 break;
             };
-            let count = match self.read_segment(src, cursor, &mut buf[filled..]) {
+            let count = match self.read_segment(src, cursor, &mut buf[filled..], budget, &mut cache)
+            {
                 Err(FsError::Truncated { .. }) if allow_truncated_prefix && filled != 0 => break,
                 result => result?,
             };
@@ -331,7 +418,23 @@ impl FileData {
             src,
             pos: 0,
             failed: None,
+            cache: None,
         }
+    }
+}
+
+struct DecodedCluster {
+    start: u64,
+    end: u64,
+    bytes: Vec<u8>,
+}
+
+impl DecodedCluster {
+    fn copy(&self, pos: u64, buf: &mut [u8]) -> usize {
+        let len = ((self.end - pos) as usize).min(buf.len());
+        let start = (pos - self.start) as usize;
+        buf[..len].copy_from_slice(&self.bytes[start..start + len]);
+        len
     }
 }
 
@@ -340,6 +443,7 @@ struct FileReader {
     src: Arc<dyn ByteSource>,
     pos: u64,
     failed: Option<io::ErrorKind>,
+    cache: Option<DecodedCluster>,
 }
 
 impl Read for FileReader {
@@ -353,7 +457,14 @@ impl Read for FileReader {
                 "EROFS sequential reader stopped at an unreadable span",
             ));
         }
-        match self.data.read_segment(self.src.as_ref(), self.pos, buf) {
+        let mut budget = WalkBudget::new(WalkBudget::LIMIT);
+        match self.data.read_segment(
+            self.src.as_ref(),
+            self.pos,
+            buf,
+            &mut budget,
+            &mut self.cache,
+        ) {
             Ok(read) => {
                 self.pos += read as u64;
                 Ok(read)

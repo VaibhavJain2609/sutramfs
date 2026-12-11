@@ -184,6 +184,7 @@ dependencies = [
 name = "sutram-erofs"
 version = "0.1.0"
 dependencies = [
+ "sutram-compress",
  "sutram-fs",
  "sutram-io",
  "sutram-magic",

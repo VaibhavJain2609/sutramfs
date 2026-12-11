@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 
-//! Read-only forensic parser for single-device, uncompressed EROFS images.
+//! Read-only forensic parser for single-device EROFS images.
 //!
 //! Supports compact and extended inodes, directory blocks, and plain, inline,
-//! and chunk-based data. Compressed inodes are reported as unsupported.
+//! chunk-based and standard LZ4-compressed file data.
 
 mod budget;
+mod compressed;
 mod data;
 mod dirent;
 mod disk;
