@@ -18,7 +18,11 @@ use sutram_part::metadata_encryption::{
 use common::{gpt_img, test_guid, GptPart};
 use sutram_part::analyze;
 
-const KEY_DIR: &str = "/vold/metadata_encryption/key";
+const KEY_DIRS: [&str; 3] = [
+    "/vold",
+    "/vold/metadata_encryption",
+    "/vold/metadata_encryption/key",
+];
 const KEY_PATHS: [&str; 2] = [
     "/vold/metadata_encryption/key/encrypted_key",
     "/vold/metadata_encryption/key/keymaster_key_blob",
@@ -64,7 +68,7 @@ fn entry(path: &str, kind: EntryKind) -> FsEntry {
 }
 
 fn key_dirs() -> Vec<sutram_fs::Result<FsEntry>> {
-    ["/vold", "/vold/metadata_encryption", KEY_DIR]
+    KEY_DIRS
         .map(|path| Ok(entry(path, EntryKind::Directory)))
         .into()
 }
@@ -84,6 +88,39 @@ fn metadata_encryption_detect_live_pair_without_reading_key_files() {
         classify_userdata(&populated_userdata(), &[], keys),
         UserdataState::MetadataEncrypted
     );
+}
+
+fn assert_live_entry_with_inode_warning_does_not_corroborate(marker: &str, value: &str) {
+    for i in 0..1 + KEY_DIRS.len() + KEY_PATHS.len() {
+        let mut entries = vec![Ok(entry("/", EntryKind::Directory))];
+        entries.extend(key_dirs());
+        entries.extend(KEY_PATHS.map(|path| Ok(entry(path, EntryKind::File))));
+        let suspect = entries[i].as_mut().unwrap();
+        suspect.meta.insert(marker.into(), value.into());
+        let path = suspect.path.clone();
+
+        let keys = discover_metadata_keys(&TestFs(entries));
+        assert_eq!(
+            keys,
+            MetadataKeys::InsufficientArtifacts,
+            "{path}: {marker}"
+        );
+        assert!(keys.paths().is_empty());
+        assert_eq!(
+            classify_userdata(&populated_userdata(), &[], keys),
+            UserdataState::Unknown(UnknownReason::NoCorroboratingKeys)
+        );
+    }
+}
+
+#[test]
+fn metadata_encryption_detect_live_entries_with_unallocated_inodes_stay_unknown() {
+    assert_live_entry_with_inode_warning_does_not_corroborate("inode_unallocated", "true");
+}
+
+#[test]
+fn metadata_encryption_detect_live_entries_with_bad_inode_checksums_stay_unknown() {
+    assert_live_entry_with_inode_warning_does_not_corroborate("inode_csum", "bad");
 }
 
 #[test]

@@ -1,9 +1,10 @@
 //! Read-only evidence for Android userdata metadata encryption.
 //!
-//! The live AOSP vold key pair is corroboration, not cryptographic proof that
-//! it belongs to this userdata. Only standard ext-family and F2FS superblock
-//! locations are checked. Reused metadata, other filesystems, or damage that
-//! destroys all recognizable signatures can look the same as encryption.
+//! The expected AOSP vold key paths are corroboration, not cryptographic proof
+//! that the key pair belongs to this userdata. Only standard ext-family and F2FS
+//! superblock locations are checked. Stale or reused metadata, other filesystems,
+//! or damage that destroys all recognizable signatures can look the same as
+//! encryption.
 
 use sutram_fs::{DetectConfidence, EntryKind, FileSystem, FsEntryStatus, FsParser};
 use sutram_io::ByteSource;
@@ -23,7 +24,8 @@ const PROBE_BYTES: usize = 8192;
 /// Availability of corroborating evidence in the metadata partition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetadataKeys {
-    /// Both expected nonempty live regular files were found in the live vold directory tree.
+    /// The walker reported both expected nonempty regular files and their parent
+    /// directories as live, with no reported inode warnings on the matched records.
     Found,
     /// No partition was identified as metadata.
     MissingPartition,
@@ -54,7 +56,7 @@ impl MetadataKeys {
     /// Short evidence description suitable for a report.
     pub fn description(self) -> &'static str {
         match self {
-            Self::Found => "live vold key paths",
+            Self::Found => "vold key paths reported live by the filesystem parser",
             Self::MissingPartition => "no metadata partition",
             Self::AmbiguousPartition => "multiple metadata partitions; cannot associate keys",
             Self::NotExamined => {
@@ -77,8 +79,12 @@ impl MetadataKeys {
 /// Underlying filesystem/container reads can include inline data or cache a
 /// larger block; this function never inspects or emits those payload bytes.
 /// The entry limit does not bound the caller's mount or internal parser work.
-/// A hardware-less/custom key store, deleted artifacts, or a partial pair do
-/// not qualify; contents and usability of the key files are never validated.
+/// A `Live` record is not proof of intact directory ancestry. The ext4 walker
+/// can report mapped directory entries past the parent inode's declared size;
+/// the F2FS walker can report directory entries from blocks not confirmed live
+/// by the Segment Information Table (SIT). Such records can still corroborate.
+/// This check does not infer how keys are protected or validate their contents
+/// or usability.
 pub fn discover_metadata_keys(fs: &dyn FileSystem) -> MetadataKeys {
     let mut dirs = [false; KEY_DIRS.len()];
     let mut keys = [false; KEY_PATHS.len()];
@@ -90,6 +96,18 @@ pub fn discover_metadata_keys(fs: &dyn FileSystem) -> MetadataKeys {
             return MetadataKeys::Unreadable;
         };
         if entry.status != FsEntryStatus::Live {
+            continue;
+        }
+        // Ext4 can emit a live record even when its inode is unallocated or
+        // fails its checksum. Neither is corroboration.
+        if entry.meta.get("inode_unallocated").map(String::as_str) == Some("true")
+            || entry.meta.get("inode_csum").map(String::as_str) == Some("bad")
+        {
+            // Ext4 and F2FS emit the root before its children. An explicit
+            // root warning disqualifies every path; a root record is optional.
+            if entry.path == "/" {
+                return MetadataKeys::InsufficientArtifacts;
+            }
             continue;
         }
         match entry.kind {
@@ -132,7 +150,8 @@ pub enum UnknownReason {
 pub enum UserdataState {
     /// A supplied parser confidently recognized a plaintext superblock; files may still use FBE.
     Plaintext(&'static str),
-    /// No recognizable plaintext superblock, with a corroborating live vold key pair.
+    /// No recognizable plaintext superblock, with corroborating vold key paths
+    /// reported as live by the filesystem parser.
     MetadataEncrypted,
     /// Evidence is incomplete or inconclusive.
     Unknown(UnknownReason),
