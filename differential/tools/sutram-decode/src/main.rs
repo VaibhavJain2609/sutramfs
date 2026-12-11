@@ -4,7 +4,8 @@
 //! bytes can be hashed/compared against libewf (`ewfexport`) output.
 //!
 //!   sutram-decode info <img.E01>          print EWF metadata + warnings
-//!   sutram-decode raw  <img.E01> [...]    decode all segments to stdout (raw)
+//!   sutram-decode raw  <img.E01> [...]    decode all EWF segments to stdout (raw)
+//!   sutram-decode stream <image>          stream exactly the CLI's source
 //!
 //! Exit codes: 0 ok, 1 error, 2 usage.
 #![forbid(unsafe_code)]
@@ -19,8 +20,11 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("raw") if args.len() >= 2 => run(emit_raw(&args[1..])),
         Some("info") if args.len() == 2 => run(emit_info(&args[1])),
+        Some("stream") if args.len() == 2 => run(sutram_io::open_image(&args[1])
+            .map_err(|e| e.to_string())
+            .and_then(|src| emit_stream(src.as_ref()))),
         _ => {
-            eprintln!("usage: sutram-decode raw|info <img.E01> [img.E02 ...]");
+            eprintln!("usage: sutram-decode raw|info <img.E01> [img.E02 ...] | stream <image>");
             ExitCode::from(2)
         }
     }
@@ -77,7 +81,10 @@ fn emit_info(path: &str) -> Result<(), String> {
     println!("chunk_count:     {}", i.chunk_count);
     println!("chunk_size:      {}", i.chunk_size);
     println!("decoded_len:     {}", src.len());
-    println!("segments:        {} (multi={})", i.segment_count, i.multi_segment);
+    println!(
+        "segments:        {} (multi={})",
+        i.segment_count, i.multi_segment
+    );
     if let Some(h) = src.acquisition_hash() {
         if let Some(m) = h.md5_hex() {
             println!("stored_md5:      {m}");
@@ -95,6 +102,10 @@ fn emit_info(path: &str) -> Result<(), String> {
 fn emit_raw(paths: &[String]) -> Result<(), String> {
     // The first path opens the set; sibling segments auto-join.
     let src = open(&paths[0])?;
+    emit_stream(&src)
+}
+
+fn emit_stream(src: &dyn ByteSource) -> Result<(), String> {
     let stdout = io::stdout();
     let mut w = io::BufWriter::new(stdout.lock());
     let mut pos = 0u64;

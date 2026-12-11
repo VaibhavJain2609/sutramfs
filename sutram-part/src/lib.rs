@@ -9,7 +9,8 @@
 //!
 //! * **Android sparse images** (`simg`, magic `0xED26FF3A`) — detected here,
 //!   decoded by [`sutram_io::SparseFile::from_android_sparse`]; chunk-table
-//!   validation and size cross-checks added on top ([`sparse`]).
+//!   validation and size cross-checks added on top ([`sparse`]). CRC32
+//!   verification is opt-in via [`inspect_sparse_with_crc32`].
 //! * **`super` / dynamic partitions** — the `liblp` metadata (geometry +
 //!   versioned header + partition/extent/group/block-device tables) is
 //!   decoded from its slot area, checksums *verified* (mismatch = warning,
@@ -71,7 +72,10 @@ pub use lp::{
     LpExtent, LpGeometry, LpGroup, LpHeader, LpMetadata, LpPartition,
 };
 pub use names::{classify_name, has_slot_suffix, notable_flag, split_slot_suffix, PartitionRole};
-pub use sparse::{inspect_sparse, is_android_sparse, open_sparse, read_header, SparseHeader};
+pub use sparse::{
+    inspect_sparse, inspect_sparse_with_crc32, is_android_sparse, open_sparse, read_header,
+    SparseHeader,
+};
 pub use vbmeta::{
     find_vbmeta, parse as parse_vbmeta, parse_at as parse_vbmeta_at,
     parse_footer as parse_vbmeta_footer, verify_vbmeta_hashes, AvbSlot, DmVerityState,
