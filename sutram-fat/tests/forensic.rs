@@ -74,6 +74,239 @@ fn lfn_name_recovers() {
     let e = find(&entries, "Long File Name.txt");
     assert_eq!(e.meta["dos_name"], "LONGFI~1.TXT");
     assert_eq!(e.path, "/Long File Name.txt");
+    assert_eq!(e.meta["lfn_checksum_ok"], "true");
+    assert!(!e.meta.contains_key("lfn_first_byte_inferred"));
+}
+
+#[test]
+fn live_lfn_starts_fresh_after_deleted_residue() {
+    let mut img = common::build_fat32();
+    let root = common::clus_off(2);
+    let sum = common::lfn_checksum(b"LONGFI~1TXT");
+    common::lfn(&mut img, root, 1, 0, sum, &[b'X' as u16], true);
+    let e = entry_at(img, (root + 4 * 32) as u64);
+    assert_eq!(e.path, "/Long File Name.txt");
+    assert_eq!(e.meta["lfn_checksum_ok"], "true");
+    assert!(!e.meta.contains_key("lfn_first_byte_inferred"));
+    assert!(!e.meta.contains_key("lfn_partial"));
+}
+
+#[test]
+fn deleted_lfn_recovers_two_slots_in_a_subdirectory() {
+    let mut img = common::build_fat32();
+    let sub = common::clus_off(11);
+    let name = "._deleted2.dat";
+    write_deleted_lfn(&mut img, sub, 3, name, b"_DELET~1DAT");
+    let offset = (sub + 5 * 32) as u64;
+    let e = entry_at(img, offset);
+    assert_eq!(e.path, "/SUBDIR/._deleted2.dat");
+    assert_eq!(e.disk_offset, offset);
+    assert!(e.is_deleted());
+    assert_eq!(e.meta["deleted_marker"], "0xe5");
+    assert_eq!(e.meta["dos_name"], "_DELET~1.DAT");
+    assert_eq!(e.meta["lfn"], name);
+    assert_eq!(e.meta["lfn_checksum_ok"], "true");
+    assert_eq!(e.meta["lfn_first_byte_inferred"], "true");
+    assert!(!e.meta.contains_key("lfn_no_terminator"));
+}
+
+#[test]
+fn deleted_lfn_missing_tail_is_flagged_without_changing_display() {
+    let root = 5 * 512;
+    for (alias, valid) in [(b"DELETE~1TXT", true), (b"/ELETE~1TXT", false)] {
+        let mut img = common::build_fat12();
+        write_deleted_lfn(&mut img, root, 1, "abcdefghijklm.tail", alias);
+        // Reuse the first physical slot, which held the logical tail.
+        common::dirent(
+            &mut img,
+            root,
+            1,
+            b"REUSED  TXT",
+            common::ATTR_ARCHIVE,
+            0,
+            0,
+            false,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        );
+        let e = entry_at(img, (root + 3 * 32) as u64);
+        let expected = if valid {
+            "abcdefghijklm"
+        } else {
+            "_ELETE~1.TXT"
+        };
+        assert_eq!(e.name, expected);
+        assert_eq!(e.meta["lfn_checksum_ok"], valid.to_string());
+        assert_eq!(e.meta.contains_key("lfn_first_byte_inferred"), valid);
+        assert_eq!(
+            e.meta.get("lfn_no_terminator").map(String::as_str),
+            valid.then_some("true")
+        );
+    }
+}
+
+#[test]
+fn deleted_short_entry_keeps_undeleted_lfn_as_evidence_only() {
+    let root = common::clus_off(2);
+    for with_deleted_prefix in [false, true] {
+        let mut img = common::build_fat32();
+        // Delete just the SFN; the LFN sequence numbers survive.
+        img[root + 4 * 32] = 0xE5;
+        img[root + 4 * 32 + 12] = 0x18;
+        // Even a checksum match to the now-deleted alias can't promote live evidence.
+        let sum = common::lfn_checksum(b"\xE5ONGFI~1TXT");
+        img[root + 2 * 32 + 13] = sum;
+        img[root + 3 * 32 + 13] = sum;
+        if with_deleted_prefix {
+            common::lfn(&mut img, root, 1, 0, sum, &[b'X' as u16], true);
+        }
+        let e = entry_at(img, (root + 4 * 32) as u64);
+        assert_eq!(e.path, "/_ongfi~1.txt");
+        assert_eq!(e.meta["dos_name"], "_ONGFI~1.TXT");
+        assert_eq!(e.meta["lfn_checksum_ok"], "false");
+        assert_eq!(
+            e.meta.get("lfn").map(String::as_str),
+            (!with_deleted_prefix).then_some("Long File Name.txt")
+        );
+        assert!(!e.meta.contains_key("lfn_first_byte_inferred"));
+        assert!(!e.meta.contains_key("lfn_no_terminator"));
+    }
+}
+
+#[test]
+fn deleted_lfn_recovers_three_slots_in_reverse_table_order() {
+    let mut img = common::build_fat12();
+    let root = 5 * 512;
+    // The supplementary character straddles the first two logical chunks.
+    let name = "._abcdefghij💾 across three slots.txt";
+    write_deleted_lfn(&mut img, root, 1, name, b"DELETE~1TXT");
+    let e = entry_at(img, (root + 4 * 32) as u64);
+    assert_eq!(e.name, name);
+    assert_eq!(e.path, format!("/{name}"));
+    assert_eq!(e.meta["dos_name"], "_ELETE~1.TXT");
+    assert_eq!(e.meta["lfn_checksum_ok"], "true");
+    assert_eq!(e.meta["lfn_first_byte_inferred"], "true");
+}
+
+#[test]
+fn deleted_lfn_rejects_inconsistent_candidates() {
+    let root = 5 * 512;
+    let short = root + 3 * 32;
+    for problem in [
+        "checksum",
+        "mixed",
+        "separated",
+        "illegal lead",
+        "illegal alias suffix",
+        "illegal long name",
+        "bad padding",
+        "invalid UTF-16",
+        "bad type field",
+        "bad cluster field",
+    ] {
+        let mut img = common::build_fat12();
+        let alias = match problem {
+            "illegal lead" => b"/ELETE~1TXT",
+            "illegal alias suffix" => b"DELETE~1TX\0",
+            _ => b"DELETE~1TXT",
+        };
+        let name = if problem == "illegal long name" {
+            "._deleted?.txt"
+        } else {
+            "._deleted2.txt"
+        };
+        write_deleted_lfn(&mut img, root, 1, name, alias);
+        match problem {
+            "checksum" => img[root + 32 + 13] ^= 1,
+            "mixed" => img[root + 32] = 0x42,
+            "separated" => img[root + 2 * 32] = 0,
+            // The last chunk contains one character, a NUL, then padding.
+            "bad padding" => img[root + 32 + 5] = b'X',
+            "invalid UTF-16" => {
+                img[root + 33..root + 35].copy_from_slice(&0xD800u16.to_le_bytes());
+            }
+            "bad type field" => img[root + 32 + 12] = 1,
+            "bad cluster field" => img[root + 32 + 26] = 1,
+            _ => {}
+        }
+        let e = entry_at(img, short as u64);
+        let fallback = if problem == "illegal alias suffix" {
+            "_ELETE~1.TX_"
+        } else {
+            "_ELETE~1.TXT"
+        };
+        assert_eq!(e.name, fallback, "{problem}");
+        assert!(!e.meta.contains_key("lfn_first_byte_inferred"), "{problem}");
+        assert_eq!(
+            e.meta.get("lfn_checksum_ok").map(String::as_str),
+            (problem != "separated").then_some("false"),
+            "{problem}"
+        );
+    }
+}
+
+#[test]
+fn deleted_lfn_checks_slot_and_utf16_unit_limits() {
+    let root = (1 + 2 * 32) * 512; // FAT16 fixed root; room for 21 LFN slots
+    for (len, recovers) in [(13usize, true), (255, true), (256, false), (273, false)] {
+        let mut img = common::build_fat16();
+        let name = "a".repeat(len);
+        write_deleted_lfn(&mut img, root, 1, &name, b"\x05ELETE~1TXT");
+        let e = entry_at(img, (root + (1 + len.div_ceil(13)) * 32) as u64);
+        // The original 0x05 lead escape may be inferred, but isn't used in the fallback.
+        assert_eq!(e.meta["dos_name"], "_ELETE~1.TXT");
+        assert_eq!(e.meta["lfn_checksum_ok"], recovers.to_string(), "{len}");
+        assert_eq!(e.meta.contains_key("lfn_first_byte_inferred"), recovers);
+        assert_eq!(
+            e.meta.get("lfn_overflow").map(String::as_str),
+            (len == 273).then_some("true"),
+            "{len}"
+        );
+        assert_eq!(e.name, if recovers { &name } else { "_ELETE~1.TXT" });
+        assert_eq!(
+            e.meta.get("lfn_no_terminator").map(String::as_str),
+            (len == 13).then_some("true"),
+            "{len}"
+        );
+    }
+}
+
+fn write_deleted_lfn(img: &mut [u8], dir: usize, start: usize, name: &str, alias: &[u8; 11]) {
+    let units: Vec<_> = name.encode_utf16().collect();
+    let checksum = common::lfn_checksum(alias);
+    for (i, chunk) in units.chunks(13).rev().enumerate() {
+        common::lfn(img, dir, start + i, 0, checksum, chunk, true);
+    }
+    common::dirent(
+        img,
+        dir,
+        start + units.len().div_ceil(13),
+        alias,
+        common::ATTR_ARCHIVE,
+        0,
+        0,
+        true,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    );
+}
+
+fn entry_at(img: Vec<u8>, offset: u64) -> FsEntry {
+    FatParser
+        .mount(Arc::new(img))
+        .unwrap()
+        .walk()
+        .map(Result::unwrap)
+        .find(|e| e.disk_offset == offset)
+        .unwrap()
 }
 
 #[test]
@@ -256,23 +489,61 @@ fn recovery_owner_path_matches_cased_walk_path() {
 
 #[test]
 fn recovery_owner_path_prefers_only_checksum_valid_live_lfn() {
-    for (valid, expected) in [(true, "/Long File Name.txt"), (false, "/longfi~1.txt")] {
+    for (problem, valid) in [
+        ("none", true),
+        ("checksum", false),
+        ("deleted prefix", true),
+        ("deleted tail", false),
+        ("deleted head", false),
+        ("all deleted", false),
+        ("missing LAST", false),
+        ("incorrect ordinal", false),
+        ("reserved ordinal bit", false),
+    ] {
         let mut img = common::build_fat32();
         let root = common::clus_off(2);
         img[root + 4 * 32 + 12] = 0x18;
-        if !valid {
-            img[root + 2 * 32 + 13] ^= 1;
+        match problem {
+            "checksum" => img[root + 2 * 32 + 13] ^= 1,
+            "deleted prefix" => {
+                let sum = common::lfn_checksum(b"LONGFI~1TXT");
+                common::lfn(&mut img, root, 1, 0, sum, &[b'X' as u16], true);
+            }
+            "deleted tail" => img[root + 2 * 32] = 0xE5,
+            "deleted head" => img[root + 3 * 32] = 0xE5,
+            "all deleted" => {
+                img[root + 2 * 32] = 0xE5;
+                img[root + 3 * 32] = 0xE5;
+            }
+            "missing LAST" => img[root + 2 * 32] = 0x02,
+            "incorrect ordinal" => img[root + 3 * 32] = 0x02,
+            "reserved ordinal bit" => img[root + 3 * 32] |= 0x80,
+            _ => {}
         }
+        let expected = if valid {
+            "/Long File Name.txt"
+        } else {
+            "/longfi~1.txt"
+        };
         // Point _ONE.BIN at the data owned by the live entry with an LFN.
         img[root + 8 * 32 + 26..root + 8 * 32 + 28].copy_from_slice(&6u16.to_le_bytes());
         let fs = FatParser.mount(Arc::new(img)).unwrap();
         let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
-        assert!(entries
+        let owner = entries
             .iter()
-            .any(|e| e.path == expected && !e.is_deleted()));
+            .find(|e| e.disk_offset == (root + 4 * 32) as u64)
+            .unwrap();
+        assert!(!owner.is_deleted(), "{problem}");
+        assert_eq!(owner.path, expected, "{problem}");
+        assert_eq!(
+            owner.meta["lfn_checksum_ok"],
+            valid.to_string(),
+            "{problem}"
+        );
         assert_eq!(
             find(&entries, "_ONE.BIN").meta["recovery_note_0"],
-            format!("1 cluster(s) reallocated to live file(s): 6→{expected}")
+            format!("1 cluster(s) reallocated to live file(s): 6→{expected}"),
+            "{problem}"
         );
     }
 }
@@ -282,20 +553,36 @@ fn recovery_owner_path_falls_back_after_maximum_lfn_slots() {
     let alias = b"HOLDER  BIN";
     let checksum = common::lfn_checksum(alias);
     let slots_per_cluster = common::BPS / 32;
-    for (name_len, use_lfn) in [(255, true), (261, false)] {
+    for (deleted_slots, name_len, use_lfn) in [
+        (0, 255, true),
+        (15, 78, true), // 15 stale slots then a fresh, valid 6-slot live name
+        (20, 13, true),
+        (0, 261, false),
+        (1, 261, false), // the fresh run itself overflows
+        (21, 13, false), // a prior overflow must not be silently cleared
+    ] {
         let mut img = common::build_fat32();
         common::set_fat(&mut img, 2, 5);
         common::set_fat(&mut img, 5, 0x0FFF_FFFF);
         let name = "x".repeat(name_len);
         let units = name.encode_utf16().collect::<Vec<_>>();
         let slots = units.len().div_ceil(13);
-        for (i, part) in units.chunks(13).rev().enumerate() {
+        let residue = [b'X' as u16; 13];
+        for (i, part) in std::iter::repeat_n(residue.as_slice(), deleted_slots)
+            .chain(units.chunks(13).rev())
+            .enumerate()
+        {
             let (cluster, slot) = if 9 + i < slots_per_cluster {
                 (2, 9 + i)
             } else {
                 (5, 9 + i - slots_per_cluster)
             };
-            let seq = (slots - i) as u8 | if i == 0 { 0x40 } else { 0 };
+            let deleted = i < deleted_slots;
+            let seq = if deleted {
+                0
+            } else {
+                (deleted_slots + slots - i) as u8 | if i == deleted_slots { 0x40 } else { 0 }
+            };
             common::lfn(
                 &mut img,
                 common::clus_off(cluster),
@@ -303,11 +590,11 @@ fn recovery_owner_path_falls_back_after_maximum_lfn_slots() {
                 seq,
                 checksum,
                 part,
-                false,
+                deleted,
             );
         }
         let tail = common::clus_off(5);
-        let short_slot = 9 + slots - slots_per_cluster;
+        let short_slot = 9 + deleted_slots + slots - slots_per_cluster;
         common::dirent(
             &mut img,
             tail,
@@ -328,8 +615,21 @@ fn recovery_owner_path_falls_back_after_maximum_lfn_slots() {
 
         let fs = FatParser.mount(Arc::new(img)).unwrap();
         let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
-        let owner = find(&entries, if use_lfn { &name } else { "holder.bin" });
+        let owner = entries
+            .iter()
+            .find(|e| e.disk_offset == (tail + short_slot * 32) as u64)
+            .unwrap();
+        assert_eq!(owner.name, if use_lfn { &name } else { "holder.bin" });
         assert_eq!(owner.meta["dos_name"], "HOLDER.BIN");
+        assert_eq!(
+            owner.meta.get("lfn_overflow").map(String::as_str),
+            (!use_lfn).then_some("true"),
+            "{deleted_slots} stale slots, {slots} live slots"
+        );
+        assert_eq!(
+            owner.meta.get("lfn").map(String::as_str),
+            use_lfn.then_some(name.as_str())
+        );
         assert_eq!(
             find(&entries, "_ONE.BIN").meta["recovery_note_0"],
             format!("1 cluster(s) reallocated to live file(s): 9→{}", owner.path)

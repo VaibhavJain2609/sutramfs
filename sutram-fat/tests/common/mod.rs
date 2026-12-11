@@ -121,6 +121,8 @@ pub fn lfn(
     deleted: bool,
 ) {
     let o = table_off + slot * 32;
+    // LFN type and first-cluster fields must be zero even when replacing a short entry.
+    img[o..o + 32].fill(0);
     img[o] = if deleted { 0xE5 } else { seq };
     img[o + 11] = ATTR_LFN;
     img[o + 13] = checksum;

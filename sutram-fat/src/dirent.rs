@@ -17,6 +17,9 @@ pub(crate) const ATTR_LFN: u8 = 0x0F;
 const NT_LOWERCASE_BASE: u8 = 0x08;
 const NT_LOWERCASE_EXT: u8 = 0x10;
 
+const MAX_LFN_UNITS: usize = 255;
+const MAX_LFN_SLOTS: usize = MAX_LFN_UNITS.div_ceil(13);
+
 /// What a 32-byte directory slot decodes to.
 pub(crate) enum Slot {
     /// byte0 = 0x00 — end-of-directory marker. Anything after it is
@@ -30,11 +33,15 @@ pub(crate) enum Slot {
 
 /// One LFN slot: 13 UTF-16 code units + ordering.
 pub(crate) struct LfnPart {
-    /// Sequence number (1-based; 0x40 flag = last physical part).
+    /// Sequence number with LAST_LONG_ENTRY stripped; 1-based for live slots.
     pub seq: u8,
-    /// `true` when this LFN slot itself is deleted (byte0 was 0xE5 —
-    /// which destroys `seq`; callers treat the name as partial).
+    /// The highest ordinal, stored first on disk in a live LFN run.
+    pub last: bool,
+    /// `true` when the 0xE5 deletion marker has erased the sequence byte.
     pub deleted: bool,
+    /// FAT reserves the order byte's high bit (when live), type and
+    /// first-cluster fields; these must be zero.
+    pub reserved_fields_clear: bool,
     /// LFN checksum byte (matches the 8.3 entry it precedes).
     pub checksum: u8,
     /// The 13 code units (0x0000/0xFFFF terminators included; strip later).
@@ -89,9 +96,15 @@ pub(crate) fn parse_slot(buf: &[u8]) -> Slot {
                 i += 1;
             }
         }
+        let deleted = first == 0xE5;
         return Slot::Lfn(LfnPart {
             seq: first & 0x3F,
-            deleted: first == 0xE5,
+            last: !deleted && first & 0x40 != 0,
+            deleted,
+            reserved_fields_clear: (deleted || first & 0x80 == 0)
+                && buf[12] == 0
+                && buf[26] == 0
+                && buf[27] == 0,
             checksum: buf[13],
             units,
         });
@@ -157,14 +170,19 @@ pub(crate) struct ResolvedName {
     pub(crate) display_override: Option<String>,
     pub(crate) lfn: Option<String>,
     pub(crate) lfn_checksum_ok: Option<bool>,
+    pub(crate) lfn_partial: bool,
+    pub(crate) lfn_overflow: bool,
+    pub(crate) lfn_first_byte_inferred: bool,
+    pub(crate) lfn_no_terminator: bool,
 }
 
 /// The adjacent run of LFN slots before the next short entry.
 #[derive(Default)]
 pub(crate) struct PendingLfn {
     parts: Vec<LfnPart>,
-    pub(crate) partial: bool,
+    partial: bool,
     overflow: bool,
+    discarded_deleted_prefix: bool,
 }
 
 impl PendingLfn {
@@ -172,11 +190,23 @@ impl PendingLfn {
         self.parts.clear();
         self.partial = false;
         self.overflow = false;
+        self.discarded_deleted_prefix = false;
     }
 
     pub(crate) fn push(&mut self, part: LfnPart) {
-        // FAT allows a 255-code-unit name in at most 20 slots.
-        const MAX_LFN_SLOTS: usize = 255_usize.div_ceil(13);
+        // LAST_LONG_ENTRY marks a separate live run after deleted residue.
+        // Only restart from a purely deleted, bounded prefix; don't hide an
+        // overflow or splice a live run that already contained erased ordinals.
+        if part.last
+            && part.reserved_fields_clear
+            && !self.overflow
+            && self.partial
+            && self.parts.iter().all(|p| p.deleted)
+        {
+            self.parts.clear();
+            self.partial = false;
+            self.discarded_deleted_prefix = true;
+        }
         self.partial |= part.deleted;
         if self.parts.len() < MAX_LFN_SLOTS {
             self.parts.push(part);
@@ -186,31 +216,63 @@ impl PendingLfn {
     }
 
     /// Use the same display name in the walk and live allocation scan.
-    /// Trust LFN parts only when every checksum matches the raw 8.3 alias.
     pub(crate) fn resolve(&self, e: &DirEntry) -> ResolvedName {
-        let lfn = if self.overflow {
-            None
-        } else {
-            assemble_lfn(&self.parts)
+        // A live restart doesn't make the originally mixed run evidence for a deleted alias.
+        let mixed_before_deleted_alias = e.deleted && self.discarded_deleted_prefix;
+        let mut resolved = ResolvedName {
+            display_override: None,
+            lfn: None,
+            lfn_checksum_ok: (!self.parts.is_empty()).then_some(false),
+            lfn_partial: self.partial || mixed_before_deleted_alias,
+            lfn_overflow: self.overflow,
+            lfn_first_byte_inferred: false,
+            lfn_no_terminator: false,
         };
-        let lfn_checksum_ok = lfn.as_ref().map(|_| {
-            let expected = e
-                .raw_name
-                .iter()
-                .fold(0u8, |sum, &byte| sum.rotate_right(1).wrapping_add(byte));
-            self.parts.iter().all(|part| part.checksum == expected)
-        });
-        let display_override = lfn
+        if !self.overflow && !mixed_before_deleted_alias {
+            if e.deleted && self.partial {
+                if let Some((name, no_terminator)) = assemble_deleted_lfn(&self.parts) {
+                    let ok = deleted_lfn_checksum_matches(&e.raw_name, &self.parts);
+                    resolved.lfn = Some(name);
+                    resolved.lfn_checksum_ok = Some(ok);
+                    resolved.lfn_first_byte_inferred = ok;
+                    resolved.lfn_no_terminator = ok && no_terminator;
+                }
+            } else {
+                let parts = &self.parts;
+                if is_complete_live_lfn(parts) {
+                    resolved.lfn = assemble_lfn(parts);
+                    resolved.lfn_partial = false;
+                    // A live run beside a deleted alias is evidence only, even
+                    // if its checksum happens to match the recorded alias.
+                    if !e.deleted && resolved.lfn.is_some() {
+                        let expected = e
+                            .raw_name
+                            .iter()
+                            .fold(0u8, |sum, &byte| sum.rotate_right(1).wrapping_add(byte));
+                        resolved.lfn_checksum_ok =
+                            Some(parts.iter().all(|part| part.checksum == expected));
+                    }
+                }
+            }
+        }
+        resolved.display_override = resolved
+            .lfn
             .as_ref()
-            .filter(|_| lfn_checksum_ok == Some(true))
+            .filter(|_| resolved.lfn_checksum_ok == Some(true))
             .cloned()
             .or_else(|| cased_name83(e));
-        ResolvedName {
-            display_override,
-            lfn,
-            lfn_checksum_ok,
-        }
+        resolved
     }
+}
+
+fn is_complete_live_lfn(parts: &[LfnPart]) -> bool {
+    !parts.is_empty()
+        && parts.iter().enumerate().all(|(i, part)| {
+            !part.deleted
+                && part.reserved_fields_clear
+                && part.last == (i == 0)
+                && usize::from(part.seq) == parts.len() - i
+        })
 }
 
 /// Assemble an LFN from collected parts. `parts` are in table order
@@ -243,6 +305,68 @@ pub(crate) fn assemble_lfn(parts: &[LfnPart]) -> Option<String> {
         return None;
     }
     Some(util::sanitize_name(&String::from_utf16_lossy(&units)))
+}
+
+/// Deleted order bytes are lost. The nearest slot supplies the first 13
+/// units; only the farthest surviving slot can contain a NUL and padding.
+fn assemble_deleted_lfn(parts: &[LfnPart]) -> Option<(String, bool)> {
+    if !parts.iter().all(|p| p.deleted && p.reserved_fields_clear) {
+        return None;
+    }
+    let (tail, prefix) = parts.split_first()?;
+    let tail_len = match tail.units.iter().position(|&u| u == 0) {
+        Some(n) if n > 0 && tail.units[n + 1..].iter().all(|&u| u == 0xFFFF) => n,
+        Some(_) => return None,
+        None => tail.units.len(),
+    };
+    let len = prefix.len() * 13 + tail_len;
+    if len > MAX_LFN_UNITS {
+        return None;
+    }
+    let mut units = Vec::with_capacity(len);
+    for part in prefix.iter().rev() {
+        units.extend_from_slice(&part.units);
+    }
+    units.extend_from_slice(&tail.units[..tail_len]);
+    if units.iter().any(|&u| u == 0 || u == 0xFFFF) {
+        return None;
+    }
+    let name = String::from_utf16(&units).ok()?;
+    if name == "." || name == ".." || name.chars().any(|c| c < ' ' || "\"*/:<>?\\|".contains(c)) {
+        return None;
+    }
+    Some((util::sanitize_name(&name), tail_len == tail.units.len()))
+}
+
+/// Check agreement and whether the inferred alias is a plausible 8.3 name.
+fn deleted_lfn_checksum_matches(raw: &[u8; 11], parts: &[LfnPart]) -> bool {
+    let Some((part, rest)) = parts.split_first() else {
+        return false;
+    };
+    if !rest.iter().all(|p| p.checksum == part.checksum) {
+        return false;
+    }
+    // Undo the ten known checksum steps to recover one candidate lead byte.
+    // This reversible checksum establishes compatibility, not provenance.
+    let first = raw[1..].iter().rev().fold(part.checksum, |sum, &byte| {
+        sum.wrapping_sub(byte).rotate_left(1)
+    });
+    // 0x05 represents a literal 0xE5 only in the first stored byte.
+    (first == 0x05 || (first != 0xE5 && valid_short_name_byte(first)))
+        && valid_short_name_field(&raw[1..8])
+        && valid_short_name_field(&raw[8..])
+}
+
+fn valid_short_name_field(field: &[u8]) -> bool {
+    let len = field
+        .iter()
+        .rposition(|&byte| byte != b' ')
+        .map_or(0, |i| i + 1);
+    field[..len].iter().copied().all(valid_short_name_byte)
+}
+
+fn valid_short_name_byte(byte: u8) -> bool {
+    byte > b' ' && !b"\"*+,./:;<=>?[\\]|".contains(&byte)
 }
 
 /// Decode the DOS date/time fields into a [`Timestamps`] set.
