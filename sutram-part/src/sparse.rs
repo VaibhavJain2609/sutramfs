@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use sutram_io::le;
-use sutram_io::{ByteSource, SparseFile, SparseKind};
+use sutram_io::{ByteSource, SparseCrc32Scope, SparseFile, SparseKind};
 
 use crate::Result;
 use sutram_fs::FsError;
@@ -45,8 +45,8 @@ pub struct SparseHeader {
     pub total_blocks: u32,
     /// `total_chunks` — declared chunk count.
     pub total_chunks: u32,
-    /// `image_checksum` — the CRC32 the writer recorded (unchecked here;
-    /// `SparseFile` skips CRC chunks but reports the stored value).
+    /// `image_checksum` — the CRC32 recorded by the writer, or zero if absent.
+    /// Only checked by opt-in [`inspect_sparse_with_crc32`].
     pub image_checksum: u32,
 }
 
@@ -131,7 +131,8 @@ pub fn open_sparse(src: Arc<dyn ByteSource>) -> Result<SparseFile> {
 /// Open plus header bookkeeping: `(decoded image, header, warnings)`.
 ///
 /// Warnings (never fatal): the decoded length disagrees with the declared
-/// `total_blks * blk_sz`, or DONT_CARE/RAW chunks left output gaps.
+/// `total_blks * blk_sz`, or the chunk table has structural inconsistencies.
+/// This does not verify CRC32; use [`inspect_sparse_with_crc32`] to opt in.
 pub fn inspect_sparse(src: Arc<dyn ByteSource>) -> Result<(SparseFile, SparseHeader, Vec<String>)> {
     let header = read_header(src.as_ref())?;
     let sf = open_sparse(src.clone())?;
@@ -142,6 +143,66 @@ pub fn inspect_sparse(src: Arc<dyn ByteSource>) -> Result<(SparseFile, SparseHea
             "android sparse: decoded size {:#x} != declared total_blks*blk_sz {declared:#x}",
             sf.len()
         ));
+    }
+    Ok((sf, header, warnings))
+}
+
+/// Inspect and opt in to streaming verification of the expanded image's CRC32.
+///
+/// The warnings list records matches and mismatches for cumulative checkpoints
+/// (identified by zero-based chunk index) and the nonzero header checksum.
+/// These comparisons do not locate or explain damaged bytes. At most 32
+/// checkpoints of each outcome are listed, with counts for the rest.
+/// If there are no stored checksums, it reports that the image was not verified.
+/// Unsupported major versions, malformed structures, truncation and read failures
+/// are returned as errors, not as checksum warnings. There is no second walk of
+/// the chunk table.
+///
+/// Use immutable evidence: results apply only to bytes read at verification time.
+/// The returned view still reads RAW data from the source.
+pub fn inspect_sparse_with_crc32(
+    src: Arc<dyn ByteSource>,
+) -> Result<(SparseFile, SparseHeader, Vec<String>)> {
+    let header = read_header(src.as_ref())?;
+    let mut warnings = Vec::new();
+    let mut checkpoint_matches = 0usize;
+    let mut checkpoint_mismatches = 0usize;
+    let sf = SparseFile::from_android_sparse_with_crc32(src, |check| {
+        let matches = check.matches();
+        let target = match check.scope {
+            SparseCrc32Scope::Checkpoint { chunk_index } => {
+                let count = if matches {
+                    &mut checkpoint_matches
+                } else {
+                    &mut checkpoint_mismatches
+                };
+                *count += 1;
+                if *count > MAX_CHUNK_WARNINGS {
+                    return;
+                }
+                format!("checkpoint at chunk {chunk_index}")
+            }
+            SparseCrc32Scope::ImageHeader => "header image_checksum".to_owned(),
+        };
+        let status = if matches { "matches" } else { "mismatch" };
+        warnings.push(format!(
+            "android sparse: CRC32 {target} {status} (expected {:#010x}, computed {:#010x})",
+            check.expected, check.computed,
+        ));
+    })?;
+    if warnings.is_empty() {
+        warnings.push("android sparse: no CRC32 checksums present; not verified".to_owned());
+    }
+    for (count, status) in [
+        (checkpoint_matches, "matches"),
+        (checkpoint_mismatches, "mismatches"),
+    ] {
+        if count > MAX_CHUNK_WARNINGS {
+            let suppressed = count - MAX_CHUNK_WARNINGS;
+            warnings.push(format!(
+                "android sparse: {suppressed} further CRC32 checkpoint {status} suppressed"
+            ));
+        }
     }
     Ok((sf, header, warnings))
 }
