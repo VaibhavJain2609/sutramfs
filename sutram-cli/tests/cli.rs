@@ -267,6 +267,159 @@ fn ls_deleted_only_filters_live() {
 }
 
 #[test]
+fn ls_live_only_keeps_live_rows_in_walk_order() {
+    let img = common::temp_image(&common::fat12(), "lslive");
+    let path = img.path().to_str().unwrap();
+    let all = ok(run(&["ls", path, "-o", "csv"]));
+    assert!(all.lines().any(|row| row.contains(",deleted:")), "{all}");
+    let expected: String = all
+        .split_inclusive('\n')
+        .filter(|row| !row.contains(",deleted:"))
+        .collect();
+    let live = ok(run(&["ls", path, "--live-only", "-o", "csv"]));
+    assert_eq!(live, expected);
+    assert!(live.lines().any(|row| row.ends_with(",/SUBDIR")), "{live}");
+    assert!(
+        live.lines().any(|row| row.ends_with(",/SUBDIR/INNER.TXT")),
+        "{live}"
+    );
+}
+
+#[test]
+fn ls_no_magic_keeps_rows_and_schema_but_omits_verdicts() {
+    let img = common::temp_image(&common::fat12(), "lsnomagic");
+    let path = img.path().to_str().unwrap();
+    let json_rows = |args: &[&str]| -> Vec<serde_json::Value> {
+        ok(run(args))
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("JSONL row"))
+            .collect()
+    };
+    let mut expected = json_rows(&["ls", path, "-o", "json"]);
+    let fake = expected
+        .iter()
+        .find(|row| row["path"] == "/FAKE.TXT")
+        .unwrap();
+    assert_eq!(fake["magic"]["mismatch"], true);
+    for row in &mut expected {
+        *row.get_mut("magic").expect("magic schema field") = serde_json::Value::Null;
+    }
+    let no_magic = json_rows(&["ls", path, "-o", "json", "--no-magic"]);
+    assert_eq!(no_magic, expected);
+    let live_expected: Vec<_> = expected
+        .into_iter()
+        .filter(|row| row["status"] == "live")
+        .collect();
+    assert_eq!(
+        json_rows(&["walk", path, "--no-magic", "--live-only", "-o", "jsonl"]),
+        live_expected,
+    );
+    let tree = ok(run(&["ls", path, "--no-magic"]));
+    assert!(tree.contains("/FAKE.TXT"), "{tree}");
+    assert!(!tree.contains("MAGIC-MISMATCH"), "{tree}");
+}
+
+#[test]
+fn listing_magic_option_skips_file_payload_reads_on_fat() {
+    use std::io;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use sutram_fs::{FsParser, MountOptions};
+    use sutram_io::ByteSource;
+
+    struct CountPayloadReads {
+        image: Vec<u8>,
+        reads: AtomicUsize,
+    }
+
+    impl ByteSource for CountPayloadReads {
+        fn len(&self) -> u64 {
+            self.image.len() as u64
+        }
+
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.image.read_at(offset, buf)?;
+            // These clusters contain file data; cluster 3 contains the nested directory.
+            if n > 0
+                && [2, 4, 5, 6].iter().any(|&cluster| {
+                    let start = common::clus_off(cluster) as u64;
+                    offset < start + common::BPS as u64 && start < offset + n as u64
+                })
+            {
+                self.reads.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(n)
+        }
+    }
+
+    let count_reads = |opts: &MountOptions| {
+        let image = Arc::new(CountPayloadReads {
+            image: common::fat12(),
+            reads: AtomicUsize::new(0),
+        });
+        let fs = sutram_fat::FatParser
+            .mount_with(image.clone(), opts)
+            .unwrap();
+        // Check the mount and the entire walk; directory reads are not file payload reads.
+        let entries = fs.walk().collect::<sutram_fs::Result<Vec<_>>>().unwrap();
+        assert!(entries
+            .iter()
+            .any(|entry| entry.path == "/SUBDIR/INNER.TXT"));
+        image.reads.load(Ordering::Relaxed)
+    };
+    let opts = MountOptions::default();
+    assert!(count_reads(&opts) > 0);
+    assert_eq!(
+        count_reads(&MountOptions {
+            check_magic: false,
+            ..opts
+        }),
+        0
+    );
+}
+
+#[test]
+fn ls_rejects_conflicting_listing_filters() {
+    let img = common::temp_image(&common::fat12(), "lsfilters");
+    let path = img.path().to_str().unwrap();
+    for args in [
+        ["ls", path, "--deleted", "--live-only"],
+        ["walk", path, "--live-only", "-d"],
+    ] {
+        let out = run(&args);
+        assert!(out.stdout.is_empty());
+        let err = fail(out);
+        assert!(
+            err.contains("--deleted and --live-only are mutually exclusive"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn listing_flags_are_not_common_flags() {
+    let img = common::temp_image(&common::fat12(), "lsscope");
+    let path = img.path().to_str().unwrap();
+    for flag in ["--live-only", "--no-magic"] {
+        for cmd in ["detect", "info", "carve", "journal", "cat"] {
+            let mut args = vec![cmd, path, flag];
+            if cmd == "cat" {
+                args.push("/HELLO.TXT");
+            }
+            let err = fail(run(&args));
+            assert!(err.contains(&format!("unknown flag {flag}")), "{cmd}: {err}");
+        }
+    }
+}
+
+#[test]
+fn listing_help_names_the_new_flags() {
+    let err = fail(run(&["--help"]));
+    assert!(err.contains("--live-only"), "{err}");
+    assert!(err.contains("--no-magic"), "{err}");
+}
+
+#[test]
 fn ls_marks_masquerade_file() {
     // FAKE.TXT holds MZ/PE bytes — must be flagged in both tree and json.
     let img = common::temp_image(&common::fat12(), "masq");
