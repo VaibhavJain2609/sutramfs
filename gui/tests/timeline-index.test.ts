@@ -40,10 +40,11 @@ it("combines metadata deltas with sorted journal events in full-sort order, with
   ] });
   const merged = timelineWindow(next.value, journal, null, HOUR);
   expect([...merged.events()].map(shape)).toEqual([
+    [b.path, "M", "NTFS", "Modified", false],
     [c.path, "C", "NTFS", "Changed", false], ["renamed", "C", "$LogFile", "rename", true],
     [a.path, "M", "$SI", "Modified", false], [a.path, "C", "$SI", "Changed", false],
     [c.path, "M", "NTFS", "Modified", false], ["/dir/removed", "D", "$UsnJrnl", "file delete, close", true],
-    [b.path, "M", "NTFS", "Modified", false], [d.path, "M", "NTFS", "Modified", false],
+    [d.path, "M", "NTFS", "Modified", false],
   ]);
   const full = deriveView(projectWalk(snapshot, projection).value, filter).value;
   expect([...merged.events()]).toEqual([...timelineWindow(full, journal, null, HOUR).events()]);
@@ -56,7 +57,21 @@ it("combines metadata deltas with sorted journal events in full-sort order, with
   const dFilter = timelineFilterView(timelineFilter({ ...all, C: false }, true, "DIR"));
   // A different filter never reuses the previous filter's view.
   const deleted = timelineWindow(deriveView(nextSource.value, dFilter, next).value, deriveView(indexJournal([j1, j2]), dFilter).value, null, HOUR);
-  expect([...deleted.events()].map((e) => e.path)).toEqual(["/dir/removed", b.path]);
+  expect([...deleted.events()].map((e) => e.path)).toEqual([b.path, "/dir/removed"]);
+});
+
+it("puts present-zero events first across sources without changing histogram windows", () => {
+  const projection = timelineProjection("ext4");
+  const absent = entry("/no-modified-time");
+  const metadata = projection.append(projection.empty, [timed("/new", HOUR), timed("/zero", 0), timed("/negative", -HOUR), absent], 0);
+  const journal = indexJournal([timed("/journal/zero", 0), timed("/journal/new", 2 * HOUR)]);
+  const allEvents = timelineWindow(metadata, journal, null, HOUR);
+  expect(allEvents.length).toBe(5);
+  expect([...allEvents.events(2)].map((e) => e.nanos)).toEqual([0, 0]);
+  expect([...allEvents.events()].map((e) => e.path)).toEqual(["/zero", "zero", "new", "/new", "/negative"]);
+  expect([...timelineWindow(metadata, journal, 0, HOUR).events()].map((e) => e.path)).toEqual(["/zero", "zero"]);
+  expect([...timelineWindow(metadata, journal, HOUR, HOUR).events()].map((e) => e.path)).toEqual(["/new"]);
+  expect(timelineBuckets(metadata, journal).days).toEqual([-HOUR, 0, HOUR, 2 * HOUR].map((d) => ({ d, n: d === 0 ? 2 : 1 })));
 });
 
 it("uses per-day buckets for wide ranges and caps the histogram at 120 including gaps", () => {

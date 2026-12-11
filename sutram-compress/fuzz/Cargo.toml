@@ -1,0 +1,23 @@
+[package]
+name = "sutram-compress-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[[bin]]
+name = "snappy_decompress"
+path = "fuzz_targets/snappy_decompress.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sutram-compress = { path = "..", default-features = false }
+
+# Keep libFuzzer out of the parent crate's build graph.
+[workspace]
+members = ["."]

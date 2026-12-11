@@ -1,0 +1,110 @@
+{
+  "required_fields": {
+    "": {
+      "schema_version": "string",
+      "title": "string",
+      "tool": "string",
+      "generated_unix_secs": "integer",
+      "image_desc": "string",
+      "volume": "object",
+      "census": "object",
+      "deleted": "object",
+      "magic_mismatches": "array",
+      "anomalies": "array",
+      "files": "array",
+      "examiner_notes": "string"
+    },
+    "/properties/volume": {
+      "fs_type": "string",
+      "label": ["string", "null"],
+      "uuid": ["string", "null"],
+      "block_size": "integer",
+      "total_blocks": "integer",
+      "free_blocks": ["integer", "null"],
+      "total_nodes": ["integer", "null"],
+      "image_size": "integer",
+      "meta": "object"
+    },
+    "/properties/census": {
+      "total_entries": "integer",
+      "live": "integer",
+      "deleted": "integer",
+      "files": "integer",
+      "directories": "integer",
+      "symlinks": "integer",
+      "other": "integer",
+      "recovery_intact": "integer",
+      "recovery_partial": "integer",
+      "recovery_unrecoverable": "integer",
+      "recovery_unknown": "integer",
+      "live_bytes": "integer",
+      "deleted_bytes": "integer",
+      "walk_errors": "integer"
+    },
+    "/properties/deleted": {
+      "intact": "integer",
+      "partial": "integer",
+      "lost": "integer",
+      "recovered_bytes": "integer",
+      "total_bytes": "integer",
+      "rows": "array"
+    },
+    "/properties/deleted/properties/rows/items": {
+      "path": "string",
+      "size": "integer",
+      "recovery": "string",
+      "recovered_bytes": "integer",
+      "total_bytes": "integer",
+      "disk_offset": "integer"
+    },
+    "/properties/magic_mismatches/items": {
+      "path": "string",
+      "declared": ["string", "null"],
+      "detected": ["string", "null"],
+      "severity": "string",
+      "reasons": "array",
+      "size": "integer",
+      "deleted": "boolean"
+    },
+    "/properties/anomalies/items": {
+      "path": "string",
+      "kind": "string",
+      "detail": "string"
+    },
+    "/properties/files/items": {
+      "path": "string",
+      "kind": "string",
+      "status": "string",
+      "recovery": "string",
+      "size": "integer",
+      "sha256": ["string", "null"],
+      "hashed_bytes": "integer",
+      "disk_offset": "integer",
+      "allocated_ranges": "array",
+      "modified_ns": ["integer", "null"],
+      "accessed_ns": ["integer", "null"],
+      "created_ns": ["integer", "null"],
+      "meta": "object"
+    }
+  },
+  "value_shapes": {
+    "/properties/volume/properties/meta/additionalProperties/type": "string",
+    "/properties/deleted/properties/rows/items/type": "object",
+    "/properties/deleted/properties/rows/items/properties/recovery/enum": ["intact", "partially_overwritten", "unrecoverable", "unknown"],
+    "/properties/magic_mismatches/items/type": "object",
+    "/properties/magic_mismatches/items/properties/severity/enum": ["info", "suspicious", "high"],
+    "/properties/magic_mismatches/items/properties/reasons/items/type": "string",
+    "/properties/anomalies/items/type": "object",
+    "/properties/anomalies/items/properties/kind/enum": ["orphan", "suspicious-meta", "walk-error"],
+    "/properties/files/items/type": "object",
+    "/properties/files/items/properties/kind/enum": ["file", "symlink", "other"],
+    "/properties/files/items/properties/status/enum": ["live", "deleted"],
+    "/properties/files/items/properties/recovery/enum": ["", "intact", "partially_overwritten", "unrecoverable", "unknown"],
+    "/properties/files/items/properties/allocated_ranges/items/type": "array",
+    "/properties/files/items/properties/allocated_ranges/items/minItems": 2,
+    "/properties/files/items/properties/allocated_ranges/items/prefixItems/0/type": "integer",
+    "/properties/files/items/properties/allocated_ranges/items/prefixItems/1/type": "integer",
+    "/properties/files/items/properties/allocated_ranges/items/items": false,
+    "/properties/files/items/properties/meta/additionalProperties/type": "string"
+  }
+}

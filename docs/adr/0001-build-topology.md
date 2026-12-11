@@ -202,8 +202,9 @@ dependencies:
 | 0 | sutram-io, sutram-magic, sutram-compress, sutram-artifacts |
 | 1 | sutram-fs |
 | 2 | sutram-part, -fat, -exfat, -ntfs, -ext4, -xfs, -btrfs, -f2fs, -hfs, -apfs, -archive, -reputation |
-| 3 | sutram-aff4, sutram-analyze (dev-dep on sutram-fat), sutram-capi, sutram-cli, sutram-fsd |
+| 3 | sutram-aff4, sutram-analyze (dev-dep on sutram-fat), sutram-capi, sutram-fsd |
 | 4 | sutram-report |
+| 5 | sutram-cli (dev-dep on sutram-report) |
 
 Excluded:
 

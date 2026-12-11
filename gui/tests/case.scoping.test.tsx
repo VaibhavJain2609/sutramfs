@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { imageBookmarksKey, LEGACY_KEYS, migrateLegacyKeys, MIGRATION_KEY } from "@/lib/case";
+import { caseIdFor, caseKey, imageBookmarksKey, LEGACY_KEYS, migrateLegacyKeys, MIGRATION_KEY } from "@/lib/case";
 import { entry, mount } from "./fixtures";
 import { flush, renderWorkspace, reset } from "./workspace-harness";
 import { state } from "./walk-mock";
@@ -31,7 +31,7 @@ describe("localStorage case scoping (BUG-018)", () => {
     expect(a.map((x: { path: string }) => x.path)).toEqual(["/a-note.txt"]);
     expect(b.map((x: { path: string }) => x.path)).toEqual(["/b-note.txt"]);
     for (const k of Object.keys(localStorage)) {
-      if (k === MIGRATION_KEY || k === "sutramfs.recent-images") continue;
+      if (k.startsWith("sutramfs.migrated.")) continue;
       expect(k.startsWith("sutramfs.case.")).toBe(true);
     }
   });
@@ -45,15 +45,36 @@ describe("localStorage case scoping (BUG-018)", () => {
     expect(localStorage.getItem(LEGACY_KEYS[0])).toBe("y");
   });
 
-  it("clearCaseData forgets bookmarks and recent images", async () => {
+  it("retires unattributable global recents once, even after the original case migration", () => {
+    localStorage.setItem(MIGRATION_KEY, "1");
+    const legacy = "sutramfs.recent-images";
+    const aRecents = caseKey(caseIdFor(["/cases/A.dd"]), "recent-images");
+    localStorage.setItem(legacy, JSON.stringify(["/old/unknown-case.dd"]));
+    localStorage.setItem(aRecents, JSON.stringify(["/cases/A.dd"]));
+
+    expect(migrateLegacyKeys(localStorage, sessionStorage)).toBe(true);
+    expect(localStorage.getItem(legacy)).toBeNull();
+    expect(localStorage.getItem(aRecents)).toBe(JSON.stringify(["/cases/A.dd"]));
+    expect(Object.values(localStorage)).not.toContain(JSON.stringify(["/old/unknown-case.dd"]));
+
+    localStorage.setItem(legacy, "sentinel");
+    expect(migrateLegacyKeys(localStorage, sessionStorage)).toBe(false);
+    expect(localStorage.getItem(legacy)).toBe("sentinel");
+  });
+
+  it("clearCaseData forgets only the active case's bookmarks and recent images", async () => {
     state.mounts = [mount("m1", "/cases/A.dd")];
-    localStorage.setItem("sutramfs.recent-images", JSON.stringify(["/cases/A.dd"]));
+    const aRecents = caseKey(caseIdFor(["/cases/A.dd"]), "recent-images");
+    const bRecents = caseKey(caseIdFor(["/cases/B.dd"]), "recent-images");
+    localStorage.setItem(aRecents, JSON.stringify(["/cases/A.dd"]));
+    localStorage.setItem(bRecents, JSON.stringify(["/cases/B.dd"]));
     const h = renderWorkspace("");
     await flush();
     act(() => h.ws.toggleBookmark("m1", entry("/a.txt")));
     act(() => h.ws.clearCaseData());
     expect(h.ws.bookmarks).toEqual([]);
     expect(localStorage.getItem(imageBookmarksKey("/cases/A.dd"))).toBeNull();
-    expect(localStorage.getItem("sutramfs.recent-images")).toBeNull();
+    expect(localStorage.getItem(aRecents)).toBeNull();
+    expect(localStorage.getItem(bRecents)).toBe(JSON.stringify(["/cases/B.dd"]));
   });
 });

@@ -63,6 +63,53 @@ for part in open_partitions(disk)? {
 # Ok::<(), sutram_io::Error>(())
 ```
 
+## Android sparse CRC32 verification
+
+`SparseFile::from_android_sparse` opens the extent view without verifying
+checksums. Use `SparseFile::from_android_sparse_with_crc32(source, report)`
+to verify IEEE CRC32 during decode. The callback receives a `SparseCrc32Check`
+with the stored and computed values and either the zero-based checkpoint
+chunk index or the header scope. Use `check.matches()` to compare the values.
+
+Each checkpoint covers all expanded bytes before it (RAW bytes, repeated
+little-endian FILL words, and zeroes for DONT_CARE). A nonzero header
+`image_checksum` covers the entire expanded image. With no stored checksums
+the callback is not called. Verification streams RAW data through a fixed-size
+buffer. For FILL and DONT_CARE it uses a fixed table, with at most 62 checksum
+transitions and three individual bytes per extent. It does not expand these
+extents or cache input-dependent fill values.
+
+Verification supports Android sparse major version 1 and strictly requires
+CRC32 checkpoints to declare zero output blocks (`chunk_sz == 0`). Unsupported
+versions, malformed structures, truncation, and read failures return an error.
+Treat callbacks received before an error as checks of their prefixes only. If
+verification rejects an image, try `SparseFile::from_android_sparse` for
+forensic inspection without CRC32 verification.
+
+Use immutable evidence. The result applies to the bytes read at verification
+time, and the extent view still reads RAW data from the backing source. A
+mismatch does not identify which bytes changed or why.
+
+## Optional read cache
+
+Wrap a read-only `FileSource` for an **immutable regular file** with
+`CachedSource::new(source)` to coalesce small reads into 1 MiB pages. The
+cache checks file length on page fills, not hits, and stops caching after a
+change is detected. The caller must prevent writes: the check cannot detect
+same-length overwrites or races with writers. Devices, EWF and split images
+pass through.
+
+The default LRU budget is 64 MiB of page data (resident and in flight);
+`CachedSource::with_limits` changes both limits. A failed or short page
+fill retries only the original request. Cross-page reads also go straight
+to the inner source so range-specific errors stay visible.
+
+Sources that advertise `ByteSource::supports_read_ahead()` can also be
+cached. For those sources, caching individual `read_at` calls requires
+`ByteSource::supports_read_at_coalescing()` as well. Neither the CLI nor the
+engine enables this cache by default; set `SUTRAM_READ_CACHE=1` for an
+immutable regular raw image in the CLI.
+
 ## EWF (E01) support
 
 `ewf::EwfSource::open` turns an EnCase/FTK `.E01` image into a

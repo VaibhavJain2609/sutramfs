@@ -121,6 +121,15 @@ fn file_detail_hashes_and_provenance() {
 }
 
 #[test]
+fn json_report_declares_v1_schema() {
+    let r = report();
+    for json in [r.to_json(), r.to_json_pretty()] {
+        let rendered: serde_json::Value = serde_json::from_str(&json).expect("valid report JSON");
+        assert_eq!(rendered["schema_version"], "1.0.0");
+    }
+}
+
+#[test]
 fn json_output_shape() {
     let r = report();
     let j = r.to_json();

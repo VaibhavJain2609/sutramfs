@@ -664,31 +664,35 @@ mod carve_probe_tests {
         write(&mut data, bad.end, b"FILE");
         let src = TraceSource::new(data, bad.clone());
 
-        let actual: Vec<_> = carve(src.clone(), 0, end, STRIDE)
-            .into_iter()
-            .map(|item| match item {
-                Ok(h) => {
-                    assert_eq!(
-                        (h.kind, h.len, h.exact),
-                        (MagicType::NtfsMftRecord, 1024, true)
-                    );
-                    assert_eq!(&h.header[..4], b"FILE");
-                    Ok(h.offset)
-                }
-                Err(FsError::Io(e)) => Err(e.to_string()),
-                Err(e) => panic!("unexpected error: {e}"),
-            })
-            .collect();
-        assert_eq!(
-            actual,
-            [
-                Err(format!("unreadable {first_fail}+{HEADER}")), // lookahead: no retry
-                Ok(first_fail), // iterator's 512-byte retry sees the same signature
-                Err(format!("unreadable {}+{STRIDE}", bad.start)),
-                Err(format!("unreadable {}+{STRIDE}", bad.start + STRIDE)),
-                Ok(bad.end),
-            ]
-        );
+        let outcomes = |source| {
+            carve(source, 0, end, STRIDE)
+                .into_iter()
+                .map(|item| match item {
+                    Ok(h) => {
+                        assert_eq!(
+                            (h.kind, h.len, h.exact),
+                            (MagicType::NtfsMftRecord, 1024, true)
+                        );
+                        assert_eq!(&h.header[..4], b"FILE");
+                        Ok(h.offset)
+                    }
+                    Err(FsError::Io(e)) => Err(e.to_string()),
+                    Err(e) => panic!("unexpected error: {e}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = [
+            Err(format!("unreadable {first_fail}+{HEADER}")), // lookahead: no retry
+            Ok(first_fail), // iterator's 512-byte retry sees the same signature
+            Err(format!("unreadable {}+{STRIDE}", bad.start)),
+            Err(format!("unreadable {}+{STRIDE}", bad.start + STRIDE)),
+            Ok(bad.end),
+        ];
+        let cached = sutram_io::CachedSource::new(src.clone());
+        assert!(cached.supports_read_ahead());
+        assert_eq!(outcomes(Arc::new(cached)), expected);
+        src.reads.lock().unwrap().clear();
+        assert_eq!(outcomes(src.clone()), expected);
 
         let reads = src.reads.lock().unwrap();
         assert_eq!(

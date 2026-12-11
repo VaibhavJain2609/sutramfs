@@ -8,6 +8,11 @@
     {"name": "hfs.dd",    "path": "images/hfs.dd",    "fs": "hfs",   "id_mode": "inode",  "case_insensitive": true,  "tsk_fs": "hfs"},
     {"name": "ext4.img",  "path": "images/ext4.img",  "fs": "ext4",  "id_mode": "inode",  "case_insensitive": false, "tsk_fs": "ext4"},
     {"name": "ext4-gen.img", "path": "images/ext4-gen.img", "fs": "ext4", "id_mode": "inode", "case_insensitive": false, "tsk_fs": "ext4",
-     "generated_by": "make_ext4.py", "expect": "live files only (mke2fs -d cannot create deleted entries)"}
+     "generated_by": "make_ext4.py", "expect": "live files only (mke2fs -d cannot create deleted entries)"},
+    {"name": "fat16-partial.img", "path": "images/fat16-partial.img", "fs": "fat", "id_mode": "dirent", "case_insensitive": true, "tsk_fs": "fat16",
+     "generated_by": "make_fat_partial.py", "truth": "images/fat16-partial.truth.json"},
+    {"name": "xfs-partial.img", "path": "images/xfs-partial.img", "fs": "xfs", "id_mode": "inode", "case_insensitive": false,
+     "generated_by": "make_xfs_partial.py", "generate_note": "generate with the Docker command in differential/README.md",
+     "truth": "images/xfs-partial.truth.json", "tsk_skip": "XFS is not supported by the TSK reference"}
   ]
 }

@@ -78,6 +78,8 @@ class Tsk(ReferenceTool):
         return {m.group(1) for m in re.finditer(r"^\s+(\w+)\s+\(", out, re.M)}
 
     def supports_image(self, image: Path, cfg: dict) -> tuple[bool, str]:
+        if cfg.get("tsk_skip"):
+            return False, cfg["tsk_skip"]
         if cfg.get("container") == "ewf" and "ewf" not in self.image_types():
             return False, "TSK built without libewf (img_stat -i list has no 'ewf')"
         return True, ""

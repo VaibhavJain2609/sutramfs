@@ -156,6 +156,22 @@ export function timelineBuckets(a: TimelineIndex, b: TimelineIndex) {
   return { step, days };
 }
 
+// Keep the index chronological for bucket/range queries. Only the displayed
+// sequence gives present-zero times priority over newer or pre-epoch events.
+function* epochFirst({ index, first, last }: ReturnType<typeof bounds>) {
+  const epochStart = Math.max(first, countBefore(index, (e) => e.nanos > 0));
+  const epochEnd = Math.min(last, countBefore(index, (e) => e.nanos >= 0));
+  if (epochStart >= epochEnd) {
+    yield* indexRange(index, first, last);
+    return;
+  }
+  yield* indexRange(index, epochStart, epochEnd);
+  yield* indexRange(index, first, epochStart);
+  yield* indexRange(index, epochEnd, last);
+}
+
+const compareDisplay = (a: Event, b: Event) => Number(b.nanos === 0) - Number(a.nanos === 0) || compare(a, b);
+
 export function timelineWindow(a: TimelineIndex, b: TimelineIndex, day: number | null, step: number) {
   const start = day ?? -Infinity, end = day === null ? Infinity : day + step;
   const x = bounds(a.ordered, start, end), y = bounds(b.ordered, start, end);
@@ -163,13 +179,13 @@ export function timelineWindow(a: TimelineIndex, b: TimelineIndex, day: number |
     length: (x.last - x.first) + (y.last - y.first),
     // Merge lazily on read: a flush cannot re-copy all previous events.
     *events(limit = Infinity): IterableIterator<Event> {
-      const ai = indexRange(x.index, x.first, x.last), bi = indexRange(y.index, y.first, y.last);
+      const ai = epochFirst(x), bi = epochFirst(y);
       let nextA = ai.next(), nextB = bi.next();
       while (limit-- > 0 && (!nextA.done || !nextB.done)) {
-        if (nextB.done || (!nextA.done && compare(nextA.value, nextB.value) < 0)) {
+        if (!nextA.done && (nextB.done || compareDisplay(nextA.value, nextB.value) < 0)) {
           yield nextA.value;
           nextA = ai.next();
-        } else {
+        } else if (!nextB.done) {
           yield nextB.value;
           nextB = bi.next();
         }

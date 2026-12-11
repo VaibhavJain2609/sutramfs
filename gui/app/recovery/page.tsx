@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { api, isTauri, type ExportProgress, type RebuildRow } from "@/lib/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, entrySelector, isTauri, missingIdentity, type ExportProgress, type RebuildRow } from "@/lib/api";
 import { useMounts } from "@/lib/mounts";
 import { useToast } from "@/lib/toast";
 import { useWalk, useWorkspace } from "@/lib/workspace";
@@ -10,6 +10,7 @@ import { useActivity } from "@/lib/activity";
 import { csvCell, escapeLine, saveBlob } from "@/lib/download";
 import { basename, dirname, errMsg, fmtBytes, fmtCount } from "@/lib/format";
 import { entryState, isGone, recoverPct, recoveryBucket, recoveryLocation } from "@/lib/findings";
+import { pruneSelection, rowKey, selectedVisible } from "@/lib/selection";
 import type { FsEntry } from "@/lib/types";
 import {
   Button, Card, Check, Empty, Err, Field, inputCls, LinkButton, PageHeader, ProgressBar,
@@ -21,20 +22,19 @@ import { WalkNotice } from "@/components/walk-notice";
 const PAGE = 300;
 const TONE = { Intact: "var(--color-success-dot)", Partial: "var(--color-partial)", Lost: "var(--color-dot)", Unknown: "var(--color-line-strong)" };
 
-function key(e: FsEntry) {
-  return `${e.entry_ref ?? e.entry_id}|${e.path}`;
-}
+const normalizeSearch = (value: string) => value.trim().toLowerCase();
 
 function DeletedFiles() {
   const { mounts } = useMounts();
   const toast = useToast();
-  const { volume, setVolume, ensureWalk, addLog, addExport } = useWorkspace();
+  const { volume, setVolume, ensureWalk, addLog, addExport, caseId } = useWorkspace();
   const walk = useWalk(volume);
   const mount = mounts.find((m) => m.id === volume);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [manifest, setManifest] = useState(true);
   const [times, setTimes] = useState(true);
   const [only, setOnly] = useState<"all" | "Intact" | "Partial" | "Lost">("all");
+  const [search, setSearch] = useState("");
   const [shown, setShown] = useState(PAGE);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -56,33 +56,68 @@ function DeletedFiles() {
     for (const e of gone) b[recoveryBucket(e)]++;
     return b;
   }, [gone]);
-  const rows = only === "all" ? gone : gone.filter((e) => recoveryBucket(e) === only);
-  const chosen = gone.filter((e) => sel.has(key(e)));
+  const query = normalizeSearch(search);
+  const rows = useMemo(() => {
+    if (only === "all" && !query) return gone;
+    const suffix = query.startsWith("*") ? query.slice(1) : null;
+    return gone.filter((e) => {
+      if (only !== "all" && recoveryBucket(e) !== only) return false;
+      if (!query) return true;
+      const name = (e.name || basename(e.path)).toLowerCase();
+      return suffix === null ? name.includes(query) : name.endsWith(suffix);
+    });
+  }, [gone, only, query]);
+  const visible = useMemo(() => rows.slice(0, shown), [rows, shown]);
+  // "Select all" acts on the shown page; an export acts on every checked row
+  // that passes the filter, and the button states that exact count.
+  const recoverable = useMemo(() => visible.filter((e) => recoveryBucket(e) !== "Lost"), [visible]);
+  const filteredRecoverable = useMemo(() => rows.filter((e) => recoveryBucket(e) !== "Lost"), [rows]);
+  const chosen = useMemo(() => selectedVisible(filteredRecoverable, sel), [filteredRecoverable, sel]);
+
+  // Re-validate the selection when the filter changes, against every row it
+  // keeps. Streaming rows re-sort the page and must not uncheck anything.
+  const filteredRef = useRef(filteredRecoverable);
+  filteredRef.current = filteredRecoverable;
+  useEffect(() => {
+    setSel((checked) => pruneSelection(checked, filteredRef.current));
+  }, [only, query]);
 
   const recover = async () => {
     if (!chosen.length) return;
+    // Record the export in the case it started in, even if it finishes later (BUG-022).
+    const startCase = caseId;
+    // Each row is read through its pinned record selector, so a live file or
+    // a deleted twin at the same path cannot stand in for it (FSS-665). A row
+    // without exact identity is refused by name rather than read by path.
+    const sendable = chosen.filter((e) => entrySelector(e));
+    const refused = chosen.filter((e) => !entrySelector(e)).map((e) => ({ row: describeRow(e), error: missingIdentity(e) }));
     setErr(null);
-    setProgress({ done: 0, total: chosen.length, current: "" });
+    setProgress({ done: 0, total: sendable.length, current: "" });
     try {
-      const res = await api.recoverEntries(volume, chosen, { manifest, onProgress: setProgress });
+      const res = sendable.length
+        ? await api.recoverEntries(volume, sendable, { manifest, onProgress: setProgress })
+        : { dir: null, files: [], manifest: null };
       if (!res) return;
-      const failed = res.files.filter((f) => f.error);
       const protocolErrors = res.protocol_errors ?? [];
-      const errors = [...failed.map((f) => `${f.source}: ${f.error}`), ...protocolErrors.map(escapeLine)];
-      for (const [index, f] of res.files.entries()) {
-        if (f.error) continue;
+      const exported: FsEntry[] = [];
+      for (const [i, f] of res.files.entries()) {
         // Result rows preserve request order, even for identical source paths.
-        const e = chosen[index];
+        const e = sendable[i]?.path === f.source ? sendable[i] : undefined;
+        if (f.error) {
+          refused.push({ row: e ? describeRow(e) : f.source, error: f.error });
+          continue;
+        }
+        if (e) exported.push(e);
         addExport({
           t: Date.now(), mount: volume, path: f.source, name: basename(f.source), bytes: f.bytes || e?.size || 0,
           sha256: f.sha256 ?? undefined,
           modified: e?.timestamps.modified.has_value ? e?.timestamps.modified.unix_nanos : undefined,
           created: e?.timestamps.created.has_value ? e?.timestamps.created.unix_nanos : undefined,
-        });
+        }, startCase);
       }
       if (times) {
         const head = "path,state,recovery,size,created_utc,modified_utc,accessed_utc,changed_utc,deleted_utc\n";
-        const body = chosen
+        const body = exported
           .map((e) => {
             const t = e.timestamps;
             const iso = (x: typeof t.modified) => (x.has_value ? new Date(x.unix_nanos / 1e6).toISOString() : "");
@@ -91,10 +126,15 @@ function DeletedFiles() {
           .join("\n");
         saveBlob("original-timestamps.csv", head + body, "text/csv");
       }
+      const ok = exported.length;
+      const total = chosen.length;
       const protocolNote = protocolErrors.length ? " (batch protocol error)" : "";
-      addLog(`Recovered ${res.files.length - failed.length} files${manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}${protocolNote}`);
+      const failures = refused.map(({ row, error }) => `${escapeLine(row)}: ${escapeLine(error)}`);
+      addLog(`Recovered ${ok} file${ok === 1 ? "" : "s"}${manifest && res.manifest ? " with a SHA-256 manifest" : ""}${res.dir ? ` to ${res.dir}` : ""}${refused.length ? `; ${refused.length} not recovered` : ""}${protocolNote}`, startCase);
+      for (const line of failures) addLog(`Not recovered: ${line}`, startCase);
+      const errors = [...failures, ...protocolErrors.map(escapeLine)];
       if (errors.length) setErr(errors.join("\n"));
-      toast.push(`Recovered ${res.files.length - failed.length} of ${res.files.length} files${protocolNote}`, errors.length ? "error" : "success");
+      toast.push(`Recovered ${ok} of ${total} files${protocolNote}`, errors.length ? "error" : "success");
       setSel(new Set());
     } catch (e) {
       setErr(errMsg(e));
@@ -143,7 +183,11 @@ function DeletedFiles() {
           <Segmented
             label="Recoverability"
             value={only}
-            onChange={(v) => { setOnly(v); setShown(PAGE); }}
+            onChange={(v) => {
+              if (v === only) return;
+              setOnly(v);
+              setShown(PAGE);
+            }}
             options={[
               { value: "all", label: "All" },
               { value: "Intact", label: "Intact" },
@@ -151,7 +195,17 @@ function DeletedFiles() {
               { value: "Lost", label: "Lost" },
             ]}
           />
-          <Button size="sm" variant="ghost" onClick={() => setSel(new Set(rows.filter((e) => recoveryBucket(e) !== "Lost").map(key)))}>
+          <input
+            aria-label="Filter deleted files"
+            className={`${inputCls} w-48`}
+            placeholder="Name or *.pdf"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              if (normalizeSearch(e.target.value) !== query) setShown(PAGE);
+            }}
+          />
+          <Button size="sm" variant="ghost" disabled={!recoverable.length} onClick={() => setSel(new Set(recoverable.map(rowKey)))}>
             Select all recoverable
           </Button>
           <span className="ml-auto text-[12.5px] text-[var(--color-muted)]">{fmtCount(rows.length)} deleted files</span>
@@ -168,8 +222,8 @@ function DeletedFiles() {
               </tr>
             </thead>
             <tbody>
-              {rows.slice(0, shown).map((e) => {
-                const k = key(e);
+              {visible.map((e) => {
+                const k = rowKey(e);
                 const p = recoverPct(e);
                 const b = recoveryBucket(e);
                 const lost = b === "Lost";
@@ -238,6 +292,11 @@ function DeletedFiles() {
       <Err msg={err} />
     </>
   );
+}
+
+/** A row named for the examiner: its path and walk record number. */
+function describeRow(e: FsEntry): string {
+  return `${e.path} (record #${e.entry_id})`;
 }
 
 function RebuildTree() {

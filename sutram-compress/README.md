@@ -18,6 +18,7 @@ garbage over every codec to prove it.
 | `lzvn`  | Apple LZVN | HFS+/APFS decmpfs types 7/8 | in-crate safe port of Apple's `lzvn_decode_base.c` (BSD) |
 | `lzfse` | Apple LZFSE | decmpfs types 11/12 | **stub** — see Limitations |
 | `lz4`   | LZ4 block + LZ4 frame (with XXH32 checksums) | f2fs, squashfs | in-crate decoder incl. linked-block frames and skippable frames |
+| `snappy` | Raw Snappy block (not framed Snappy) | No in-tree callers | in-crate decoder |
 | `zlib`  | RFC 1950 zlib / RFC 1951 raw deflate | decmpfs types 3/4, ZIP, EWF | `miniz_oxide` + `std::io::Read` streaming adapters |
 | `zstd`  | Zstandard frames | btrfs, squashfs | `ruzstd` (feature `zstd`, default on) |
 
@@ -69,6 +70,18 @@ allocated up front — a 1 GiB bound costs nothing on a 1 KiB stream.
 - LZ4 frame decoding validates header/block/content checksums when
   present but does not verify optional dictionary IDs (dict-dependent
   frames are rare in filesystem use).
+
+## Fuzzing raw Snappy
+
+From `sutram-compress/`, with `cargo-fuzz` and a nightly Rust toolchain:
+
+```sh
+cargo +nightly fuzz run snappy_decompress -- -max_total_time=3600 -max_len=65536
+```
+
+The harness caps decoded output at 1 MiB and checks successful output against
+both the declared size and a just-below-size limit. It is not part of the
+normal build or test suite.
 
 ## License
 

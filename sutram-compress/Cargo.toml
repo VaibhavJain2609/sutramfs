@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
-description = "Pure-Rust decompression codecs for forensic filesystem parsing (LZNT1, LZO1X, LZVN, LZ4, zlib; LZFSE/zstd optional)"
+description = "Pure-Rust decompression codecs for forensic filesystem parsing (LZNT1, LZO1X, LZVN, LZ4, Snappy, zlib; LZFSE/zstd optional)"
 keywords = ["compression", "decompression", "forensics", "lznt1", "lzvn"]
 categories = ["compression"]
 

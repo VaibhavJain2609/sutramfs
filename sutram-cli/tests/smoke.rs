@@ -29,6 +29,8 @@ mod ntfs_img;
 mod apfs_img;
 #[path = "../../sutram-part/tests/common/mod.rs"]
 mod part_img;
+#[path = "../../sutram-report/tests/schema_support/mod.rs"]
+mod schema_support;
 
 use std::process::{Command, Output};
 
@@ -281,6 +283,116 @@ fn smoke_ntfs() {
 fn smoke_apfs() {
     let img = apfs_img::build_image(false);
     smoke("apfs", &img, "apfs", "APFS", "/photo.png", "IHDRtest");
+}
+
+#[test]
+fn generated_reports_for_ten_fixtures_validate() {
+    use std::sync::Arc;
+    use sutram_fs::FsParser;
+    use sutram_io::ByteSource;
+    use sutram_report::{generate, ReportOptions};
+
+    let validator = schema_support::closed_validator(schema_support::schema());
+    let validate =
+        |fs_type: &str, path: &str, parser: &dyn FsParser, image: Arc<dyn ByteSource>| {
+            let image_size = image.len();
+            let fs = parser
+                .mount(image)
+                .unwrap_or_else(|e| panic!("{fs_type} fixture must mount: {e}"));
+            let report = generate(fs.as_ref(), &ReportOptions::default());
+            assert_eq!(report.volume.fs_type, fs_type);
+            assert_eq!(report.volume.image_size, image_size);
+            assert!(
+                report.census.files > 0,
+                "{fs_type}: fixture must contain files"
+            );
+            assert_eq!(
+                report.census.walk_errors, 0,
+                "{fs_type}: unexpected walk errors: {:?}",
+                report.anomalies
+            );
+            let value: serde_json::Value =
+                serde_json::from_str(&report.to_json()).expect("parse report JSON");
+            schema_support::assert_valid(&validator, fs_type, &value);
+            let file = value["files"]
+                .as_array()
+                .expect("file detail rows")
+                .iter()
+                .find(|file| file["path"] == path && file["status"] == "live")
+                .unwrap_or_else(|| panic!("{fs_type}: missing live file detail for {path}"));
+            assert!(
+                file["sha256"].is_string(),
+                "{fs_type}: missing hash for {path}"
+            );
+            assert_eq!(
+                file["hashed_bytes"], file["size"],
+                "{fs_type}: incomplete hash for {path}"
+            );
+        };
+    validate(
+        "FAT32",
+        "/HELLO.TXT",
+        &sutram_fat::FatParser,
+        Arc::new(fat_img::build_fat32()),
+    );
+    validate(
+        "FAT16",
+        "/FILE16.TXT",
+        &sutram_fat::FatParser,
+        Arc::new(fat_img::build_fat16()),
+    );
+    validate(
+        "exFAT",
+        "/HELLO.TXT",
+        &sutram_exfat::ExFatParser,
+        Arc::new(exfat_img::build_exfat()),
+    );
+    validate(
+        "EXT4",
+        "/hello.txt",
+        &sutram_ext4::Ext4Parser,
+        Arc::new(ext4_img::build_ext4()),
+    );
+    validate(
+        "BTRFS",
+        "/hello.txt",
+        &sutram_btrfs::BtrfsParser,
+        Arc::new(btrfs_img::build_image()),
+    );
+    validate(
+        "F2FS",
+        "/hello.txt",
+        &sutram_f2fs::F2fsParser,
+        f2fs_img::image(),
+    );
+    validate(
+        "XFS v5",
+        "/hello.txt",
+        &sutram_xfs::XfsParser,
+        Arc::new(xfs_image()),
+    );
+    validate(
+        "HFS+",
+        "/hello.txt",
+        &sutram_hfs::HfsParser,
+        Arc::new(hfs_img::build_hfsplus()),
+    );
+    let mut ntfs = ntfs_img::build_ntfs();
+    // This corpus deliberately tears the first sector trailer of FILE 72
+    // for lenient-walk tests. Undo that mutation for the clean report case.
+    ntfs[ntfs_img::rec_off(72) + ntfs_img::BPS - 2] ^= 0xFF;
+    validate(
+        "NTFS",
+        "/HELLO.TXT",
+        &sutram_ntfs::NtfsParser,
+        Arc::new(ntfs),
+    );
+    validate(
+        "APFS",
+        "/photo.png",
+        &sutram_apfs::ApfsParser,
+        Arc::new(apfs_img::build_image(false)),
+    );
 }
 
 // ---- partition tables -----------------------------------------------------

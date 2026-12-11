@@ -75,8 +75,8 @@ export default function CarvingPage() {
     if (!image.trim()) return;
     const img = image.trim();
     const part = partition.trim();
-    // Only the newest run may write its result, and only while its volume
-    // stays mounted (BUG-016).
+    // Only the newest run may write its result, and only if the selected
+    // volume and mounts did not change while it ran (BUG-016).
     const write = claimCarve();
     setCarving(true);
     setErr(null);
@@ -91,7 +91,10 @@ export default function CarvingPage() {
         len: mode === "range" ? len : undefined,
         align,
       });
-      if (!write({ image: img, partition: part, baseOffset: res.base_offset ?? 0, hits: res.hits, log: res.log, at: Date.now() })) return;
+      if (!write({ image: img, partition: part, baseOffset: res.base_offset ?? 0, hits: res.hits, log: res.log, at: Date.now() })) {
+        toast.push(`Discarded the carve of ${basename(img)}: the volume or mounts changed while it ran`, "error");
+        return;
+      }
       addLog(`Carved ${basename(image)}${partition ? ` partition ${partition}` : ""} (${mode}): ${res.hits.length} signature hits`);
       toast.push(`${fmtCount(res.hits.length)} signature hits`, "success");
     } catch (e) {

@@ -47,6 +47,9 @@ FLAGS
   --unallocated       (carve) scan the filesystem's unallocated ranges
   --align A           (carve) probe alignment in bytes (default: 512)
 
+ENVIRONMENT
+  SUTRAM_READ_CACHE=1  opt into a 64 MiB read cache for immutable regular raw images
+
 EXAMPLES
   sutramfs detect disk.dd
   sutramfs parts disk.dd
