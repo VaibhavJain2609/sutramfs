@@ -40,6 +40,23 @@ fn name83_basics() {
 }
 
 #[test]
+fn name83_nt_case_flags() {
+    let mut e = entry(b"HELLO   TXT", false);
+    for (flags, expected) in [
+        (0x00, "HELLO.TXT"),
+        (0x08, "hello.TXT"),
+        (0x10, "HELLO.txt"),
+        (0x18, "hello.txt"),
+    ] {
+        e.nt_case_flags = flags;
+        let alias = dirent::name83(&e);
+        assert_eq!(alias, "HELLO.TXT", "raw alias for flags {flags:#04x}");
+        let display = dirent::cased_name83(&e).unwrap_or(alias);
+        assert_eq!(display, expected, "display name for flags {flags:#04x}");
+    }
+}
+
+#[test]
 fn name83_control_bytes_sanitised() {
     let e = entry(b"A\x01B     TXT", false);
     assert_eq!(dirent::name83(&e), "A_B.TXT");
