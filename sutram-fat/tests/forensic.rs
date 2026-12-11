@@ -93,13 +93,11 @@ fn live_lfn_starts_fresh_after_deleted_residue() {
 
 #[test]
 fn deleted_lfn_recovers_two_slots_in_a_subdirectory() {
-    let mut img = common::build_fat32();
-    let sub = common::clus_off(11);
-    let name = "._deleted2.dat";
-    write_deleted_lfn(&mut img, sub, 3, name, b"_DELET~1DAT");
-    let offset = (sub + 5 * 32) as u64;
+    let (img, offset) = common::build_fat32_with_deleted_lfn();
     let e = entry_at(img, offset);
+    let name = "._deleted2.dat";
     assert_eq!(e.path, "/SUBDIR/._deleted2.dat");
+    assert_eq!(e.name, name);
     assert_eq!(e.disk_offset, offset);
     assert!(e.is_deleted());
     assert_eq!(e.meta["deleted_marker"], "0xe5");
@@ -115,7 +113,7 @@ fn deleted_lfn_missing_tail_is_flagged_without_changing_display() {
     let root = 5 * 512;
     for (alias, valid) in [(b"DELETE~1TXT", true), (b"/ELETE~1TXT", false)] {
         let mut img = common::build_fat12();
-        write_deleted_lfn(&mut img, root, 1, "abcdefghijklm.tail", alias);
+        common::write_deleted_lfn(&mut img, root, 1, "abcdefghijklm.tail", alias);
         // Reuse the first physical slot, which held the logical tail.
         common::dirent(
             &mut img,
@@ -183,7 +181,7 @@ fn deleted_lfn_recovers_three_slots_in_reverse_table_order() {
     let root = 5 * 512;
     // The supplementary character straddles the first two logical chunks.
     let name = "._abcdefghij💾 across three slots.txt";
-    write_deleted_lfn(&mut img, root, 1, name, b"DELETE~1TXT");
+    common::write_deleted_lfn(&mut img, root, 1, name, b"DELETE~1TXT");
     let e = entry_at(img, (root + 4 * 32) as u64);
     assert_eq!(e.name, name);
     assert_eq!(e.path, format!("/{name}"));
@@ -219,7 +217,7 @@ fn deleted_lfn_rejects_inconsistent_candidates() {
         } else {
             "._deleted2.txt"
         };
-        write_deleted_lfn(&mut img, root, 1, name, alias);
+        common::write_deleted_lfn(&mut img, root, 1, name, alias);
         match problem {
             "checksum" => img[root + 32 + 13] ^= 1,
             "mixed" => img[root + 32] = 0x42,
@@ -255,7 +253,7 @@ fn deleted_lfn_checks_slot_and_utf16_unit_limits() {
     for (len, recovers) in [(13usize, true), (255, true), (256, false), (273, false)] {
         let mut img = common::build_fat16();
         let name = "a".repeat(len);
-        write_deleted_lfn(&mut img, root, 1, &name, b"\x05ELETE~1TXT");
+        common::write_deleted_lfn(&mut img, root, 1, &name, b"\x05ELETE~1TXT");
         let e = entry_at(img, (root + (1 + len.div_ceil(13)) * 32) as u64);
         // The original 0x05 lead escape may be inferred, but isn't used in the fallback.
         assert_eq!(e.meta["dos_name"], "_ELETE~1.TXT");
@@ -273,30 +271,6 @@ fn deleted_lfn_checks_slot_and_utf16_unit_limits() {
             "{len}"
         );
     }
-}
-
-fn write_deleted_lfn(img: &mut [u8], dir: usize, start: usize, name: &str, alias: &[u8; 11]) {
-    let units: Vec<_> = name.encode_utf16().collect();
-    let checksum = common::lfn_checksum(alias);
-    for (i, chunk) in units.chunks(13).rev().enumerate() {
-        common::lfn(img, dir, start + i, 0, checksum, chunk, true);
-    }
-    common::dirent(
-        img,
-        dir,
-        start + units.len().div_ceil(13),
-        alias,
-        common::ATTR_ARCHIVE,
-        0,
-        0,
-        true,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-    );
 }
 
 fn entry_at(img: Vec<u8>, offset: u64) -> FsEntry {
