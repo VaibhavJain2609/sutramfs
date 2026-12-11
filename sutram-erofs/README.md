@@ -72,7 +72,8 @@ NIDs at 262,144, and do not revisit directories. A shared 4,000,000-unit walk
 budget counts directory blocks, dirents, inode lookups, mapping segments, and
 bounded data previews, including work repeated for hardlinked files. Exhaustion stops the walk with an
 explicit error. Provenance and reads also cap chunk maps at 262,144 records per
-inode. CLI and FSD integration are deferred.
+inode. The `sutramfs` CLI and `sutram-fsd` daemon register this parser; the same
+layout and compression limits apply through both.
 
 The layout was checked against the [Linux EROFS documentation][format], the
 [on-disk structures][linux], and the [erofs-utils formatter][mkfs]. The default
