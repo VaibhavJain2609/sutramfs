@@ -14,6 +14,9 @@ pub(crate) const ATTR_VOLUME_ID: u8 = 0x08;
 pub(crate) const ATTR_DIR: u8 = 0x10;
 pub(crate) const ATTR_LFN: u8 = 0x0F;
 
+const NT_LOWERCASE_BASE: u8 = 0x08;
+const NT_LOWERCASE_EXT: u8 = 0x10;
+
 /// What a 32-byte directory slot decodes to.
 pub(crate) enum Slot {
     /// byte0 = 0x00 — end-of-directory marker. Anything after it is
@@ -45,6 +48,8 @@ pub(crate) struct DirEntry {
     /// Raw 8.3 name bytes.
     pub raw_name: [u8; 11],
     pub attr: u8,
+    /// Raw NT reserved byte, including the 8.3 lowercase flags.
+    pub nt_case_flags: u8,
     pub first_cluster: u32,
     pub size: u32,
     pub crt_tenth: u8,
@@ -100,6 +105,7 @@ pub(crate) fn parse_slot(buf: &[u8]) -> Slot {
         deleted,
         raw_name,
         attr,
+        nt_case_flags: buf[12],
         first_cluster: cluster,
         size: le::u32(buf, 28).unwrap_or(0),
         crt_tenth: buf[13],
@@ -111,16 +117,30 @@ pub(crate) fn parse_slot(buf: &[u8]) -> Slot {
     })
 }
 
-/// Render an 8.3 name as `NAME.EXT`. For deleted entries the first byte
-/// is `0xE5`; we substitute `_` (TSK convention) — the original byte is
-/// documented by `meta["deleted_marker"]`.
+/// Render the undecorated 8.3 alias as `NAME.EXT`.
 pub(crate) fn name83(e: &DirEntry) -> String {
+    render_name83(e, 0)
+}
+
+/// Render the short display name when either NT lowercase bit is set.
+pub(crate) fn cased_name83(e: &DirEntry) -> Option<String> {
+    (e.nt_case_flags & (NT_LOWERCASE_BASE | NT_LOWERCASE_EXT) != 0)
+        .then(|| render_name83(e, e.nt_case_flags))
+}
+
+fn render_name83(e: &DirEntry, case_flags: u8) -> String {
     let mut b = e.raw_name;
     if b[0] == 0x05 {
         b[0] = 0xE5; // escaped lead byte
     }
     if e.deleted {
-        b[0] = b'_';
+        b[0] = b'_'; // lost first byte (TSK convention)
+    }
+    if case_flags & NT_LOWERCASE_BASE != 0 {
+        b[..8].make_ascii_lowercase();
+    }
+    if case_flags & NT_LOWERCASE_EXT != 0 {
+        b[8..].make_ascii_lowercase();
     }
     let base = String::from_utf8_lossy(&b[0..8]);
     let ext = String::from_utf8_lossy(&b[8..11]);
@@ -130,6 +150,66 @@ pub(crate) fn name83(e: &DirEntry) -> String {
         util::sanitize_name(base)
     } else {
         util::sanitize_name(&format!("{base}.{ext}"))
+    }
+}
+
+pub(crate) struct ResolvedName {
+    pub(crate) display_override: Option<String>,
+    pub(crate) lfn: Option<String>,
+    pub(crate) lfn_checksum_ok: Option<bool>,
+}
+
+/// The adjacent run of LFN slots before the next short entry.
+#[derive(Default)]
+pub(crate) struct PendingLfn {
+    parts: Vec<LfnPart>,
+    pub(crate) partial: bool,
+    overflow: bool,
+}
+
+impl PendingLfn {
+    pub(crate) fn clear(&mut self) {
+        self.parts.clear();
+        self.partial = false;
+        self.overflow = false;
+    }
+
+    pub(crate) fn push(&mut self, part: LfnPart) {
+        // FAT allows a 255-code-unit name in at most 20 slots.
+        const MAX_LFN_SLOTS: usize = 255_usize.div_ceil(13);
+        self.partial |= part.deleted;
+        if self.parts.len() < MAX_LFN_SLOTS {
+            self.parts.push(part);
+        } else {
+            self.overflow = true;
+        }
+    }
+
+    /// Use the same display name in the walk and live allocation scan.
+    /// Trust LFN parts only when every checksum matches the raw 8.3 alias.
+    pub(crate) fn resolve(&self, e: &DirEntry) -> ResolvedName {
+        let lfn = if self.overflow {
+            None
+        } else {
+            assemble_lfn(&self.parts)
+        };
+        let lfn_checksum_ok = lfn.as_ref().map(|_| {
+            let expected = e
+                .raw_name
+                .iter()
+                .fold(0u8, |sum, &byte| sum.rotate_right(1).wrapping_add(byte));
+            self.parts.iter().all(|part| part.checksum == expected)
+        });
+        let display_override = lfn
+            .as_ref()
+            .filter(|_| lfn_checksum_ok == Some(true))
+            .cloned()
+            .or_else(|| cased_name83(e));
+        ResolvedName {
+            display_override,
+            lfn,
+            lfn_checksum_ok,
+        }
     }
 }
 

@@ -77,6 +77,77 @@ fn lfn_name_recovers() {
 }
 
 #[test]
+fn nt_case_flags_render_short_name_components_independently() {
+    let mut img = common::build_fat32();
+    let root = common::clus_off(2);
+    let cases = [
+        (1, 0x00, "HELLO.TXT", "HELLO.TXT", "0x00"),
+        (7, 0x08, "NEWFILE.TXT", "newfile.TXT", "0x08"),
+        (9, 0x10, "HOLDER.BIN", "HOLDER.bin", "0x10"),
+        (13, 0x18, "EVIL.DOC", "evil.doc", "0x18"),
+    ];
+    for (slot, flags, _, _, _) in cases {
+        img[root + slot * 32 + 12] = flags;
+    }
+    let fs = FatParser.mount(Arc::new(img)).unwrap();
+    let entries: Vec<_> = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+    // Check names by slot so mismatches identify which flags were ignored.
+    for (slot, flags, alias, name, _) in cases {
+        let offset = (root + slot * 32) as u64;
+        let e = entries.iter().find(|e| e.disk_offset == offset).unwrap();
+        assert_eq!(e.name, name, "short name for flags {flags:#04x}");
+        assert_eq!(e.path, format!("/{name}"));
+        assert_eq!(e.meta["dos_name"], alias);
+    }
+    for (_, _, _, name, flags_hex) in cases {
+        assert_eq!(find(&entries, name).meta["nt_case_flags"], flags_hex);
+    }
+}
+
+#[test]
+fn nt_case_flags_preserve_valid_live_lfn() {
+    let mut img = common::build_fat32();
+    let root = common::clus_off(2);
+    img[root + 4 * 32 + 12] = 0x18; // raw alias LONGFI~1TXT still binds the LFN
+    let fs = FatParser.mount(Arc::new(img)).unwrap();
+    let entries: Vec<_> = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+    let e = find(&entries, "Long File Name.txt");
+    assert_eq!(e.path, "/Long File Name.txt");
+    assert_eq!(e.meta["dos_name"], "LONGFI~1.TXT");
+    assert_eq!(e.meta["lfn"], "Long File Name.txt");
+    assert_eq!(e.meta["lfn_checksum_ok"], "true");
+    assert_eq!(e.meta["nt_case_flags"], "0x18");
+}
+
+#[test]
+fn nt_case_flags_render_directory_and_descendant_paths() {
+    let mut img = common::build_fat32();
+    let root = common::clus_off(2);
+    img[root + 10 * 32 + 12] = 0x88; // reserved bit does not affect rendering
+    let fs = FatParser.mount(Arc::new(img)).unwrap();
+    let entries: Vec<_> = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+    let dir = find(&entries, "subdir");
+    assert_eq!(dir.path, "/subdir");
+    assert_eq!(dir.meta["dos_name"], "SUBDIR");
+    assert_eq!(dir.meta["nt_case_flags"], "0x88");
+    assert_eq!(find(&entries, "INNER.TXT").path, "/subdir/INNER.TXT");
+}
+
+#[test]
+fn nt_case_flags_keep_deleted_alias_marker() {
+    let mut img = common::build_fat32();
+    let root = common::clus_off(2);
+    img[root + 5 * 32 + 12] = 0x18;
+    let fs = FatParser.mount(Arc::new(img)).unwrap();
+    let entries: Vec<_> = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+    let e = find(&entries, "_eleted.txt");
+    assert_eq!(e.path, "/_eleted.txt");
+    assert_eq!(e.meta["dos_name"], "_ELETED.TXT");
+    assert_eq!(e.meta["deleted_marker"], "0xe5");
+    assert_eq!(e.meta["nt_case_flags"], "0x18");
+}
+
+#[test]
 fn timestamps_decode() {
     let entries = all_entries();
     let e = find(&entries, "HELLO.TXT");
@@ -142,6 +213,128 @@ fn deleted_partially_overwritten() {
     let mut buf = Vec::new();
     mount().read_file(e).unwrap().read_to_end(&mut buf).unwrap();
     assert_eq!(&buf[..29], b"old file tail survives here!!");
+}
+
+#[test]
+fn recovery_owner_path_matches_cased_walk_path() {
+    let mut img = common::build_fat32();
+    let root = common::clus_off(2);
+    img[root + 7 * 32 + 12] = 0x08;
+    img[root + 10 * 32 + 12] = 0x08;
+    let sub = common::clus_off(11);
+    img[sub + 2 * 32 + 12] = 0x10;
+    common::dirent(
+        &mut img,
+        sub,
+        3,
+        b"OLDINNERTXT",
+        common::ATTR_ARCHIVE,
+        12,
+        4,
+        true,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    );
+    let fs = FatParser.mount(Arc::new(img)).unwrap();
+    let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+    for (deleted, owner, cluster) in [
+        ("_LDFILE.TXT", "/newfile.TXT", 7),
+        ("_LDINNER.TXT", "/subdir/INNER.txt", 12),
+    ] {
+        assert!(entries.iter().any(|e| e.path == owner && !e.is_deleted()));
+        let old = find(&entries, deleted);
+        assert_eq!(
+            old.meta["recovery_note_0"],
+            format!("1 cluster(s) reallocated to live file(s): {cluster}→{owner}")
+        );
+    }
+}
+
+#[test]
+fn recovery_owner_path_prefers_only_checksum_valid_live_lfn() {
+    for (valid, expected) in [(true, "/Long File Name.txt"), (false, "/longfi~1.txt")] {
+        let mut img = common::build_fat32();
+        let root = common::clus_off(2);
+        img[root + 4 * 32 + 12] = 0x18;
+        if !valid {
+            img[root + 2 * 32 + 13] ^= 1;
+        }
+        // Point _ONE.BIN at the data owned by the live entry with an LFN.
+        img[root + 8 * 32 + 26..root + 8 * 32 + 28].copy_from_slice(&6u16.to_le_bytes());
+        let fs = FatParser.mount(Arc::new(img)).unwrap();
+        let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+        assert!(entries
+            .iter()
+            .any(|e| e.path == expected && !e.is_deleted()));
+        assert_eq!(
+            find(&entries, "_ONE.BIN").meta["recovery_note_0"],
+            format!("1 cluster(s) reallocated to live file(s): 6→{expected}")
+        );
+    }
+}
+
+#[test]
+fn recovery_owner_path_falls_back_after_maximum_lfn_slots() {
+    let alias = b"HOLDER  BIN";
+    let checksum = common::lfn_checksum(alias);
+    let slots_per_cluster = common::BPS / 32;
+    for (name_len, use_lfn) in [(255, true), (261, false)] {
+        let mut img = common::build_fat32();
+        common::set_fat(&mut img, 2, 5);
+        common::set_fat(&mut img, 5, 0x0FFF_FFFF);
+        let name = "x".repeat(name_len);
+        let units = name.encode_utf16().collect::<Vec<_>>();
+        let slots = units.len().div_ceil(13);
+        for (i, part) in units.chunks(13).rev().enumerate() {
+            let (cluster, slot) = if 9 + i < slots_per_cluster {
+                (2, 9 + i)
+            } else {
+                (5, 9 + i - slots_per_cluster)
+            };
+            let seq = (slots - i) as u8 | if i == 0 { 0x40 } else { 0 };
+            common::lfn(
+                &mut img,
+                common::clus_off(cluster),
+                slot,
+                seq,
+                checksum,
+                part,
+                false,
+            );
+        }
+        let tail = common::clus_off(5);
+        let short_slot = 9 + slots - slots_per_cluster;
+        common::dirent(
+            &mut img,
+            tail,
+            short_slot,
+            alias,
+            common::ATTR_ARCHIVE,
+            9,
+            50,
+            false,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        );
+        img[tail + short_slot * 32 + 12] = 0x18;
+
+        let fs = FatParser.mount(Arc::new(img)).unwrap();
+        let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+        let owner = find(&entries, if use_lfn { &name } else { "holder.bin" });
+        assert_eq!(owner.meta["dos_name"], "HOLDER.BIN");
+        assert_eq!(
+            find(&entries, "_ONE.BIN").meta["recovery_note_0"],
+            format!("1 cluster(s) reallocated to live file(s): 9→{}", owner.path)
+        );
+    }
 }
 
 #[test]
@@ -306,23 +499,22 @@ fn cyclic_directory_chain_terminates() {
 }
 
 #[test]
-fn lfn_checksum_mismatch_falls_back_to_short_name() {
+fn nt_case_flags_lfn_checksum_mismatch_falls_back_to_short_name() {
     let mut img = common::build_fat32();
     let root = common::clus_off(2);
     // Reuse the "Long File Name.txt" slots but corrupt the checksum byte in
     // the second LFN slot — the binding no longer verifies.
     let slot2 = root + 2 * 32;
     img[slot2 + 13] ^= 0xFF;
+    img[root + 4 * 32 + 12] = 0x10;
     let src: Arc<dyn ByteSource> = Arc::new(img);
     let fs = FatParser.mount(src).unwrap();
     let entries: Vec<_> = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
-    // Name falls back to the 8.3 form; the residue is still recorded.
-    let e = entries
-        .iter()
-        .find(|e| e.name == "LONGFI~1.TXT")
-        .expect("8.3 fallback name should be emitted");
+    // Name falls back to the cased 8.3 form; the residue is still recorded.
+    let e = find(&entries, "LONGFI~1.txt");
+    assert_eq!(e.meta["dos_name"], "LONGFI~1.TXT");
     assert_eq!(e.meta["lfn_checksum_ok"], "false");
-    assert!(e.meta.contains_key("lfn"));
+    assert_eq!(e.meta["lfn"], "Long File Name.txt");
     assert!(!entries.iter().any(|e| e.name == "Long File Name.txt"));
 }
 

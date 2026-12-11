@@ -11,6 +11,7 @@ fn entry(name: &[u8; 11], deleted: bool) -> DirEntry {
         deleted,
         raw_name: *name,
         attr: 0x20,
+        nt_case_flags: 0,
         first_cluster: 3,
         size: 10,
         crt_tenth: 0,
@@ -36,6 +37,23 @@ fn name83_basics() {
     let mut e = entry(b"\x05APAN   TXT", false);
     e.raw_name[0] = 0x05;
     assert!(dirent::name83(&e).ends_with("APAN.TXT"));
+}
+
+#[test]
+fn name83_nt_case_flags() {
+    let mut e = entry(b"HELLO   TXT", false);
+    for (flags, expected) in [
+        (0x00, "HELLO.TXT"),
+        (0x08, "hello.TXT"),
+        (0x10, "HELLO.txt"),
+        (0x18, "hello.txt"),
+    ] {
+        e.nt_case_flags = flags;
+        let alias = dirent::name83(&e);
+        assert_eq!(alias, "HELLO.TXT", "raw alias for flags {flags:#04x}");
+        let display = dirent::cased_name83(&e).unwrap_or(alias);
+        assert_eq!(display, expected, "display name for flags {flags:#04x}");
+    }
 }
 
 #[test]
