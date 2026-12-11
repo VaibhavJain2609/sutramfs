@@ -10,20 +10,33 @@ const BLOCK_SIZE: u32 = 4096;
 const RAW_OFFSET: u64 = 28 + 12;
 
 fn image(chunks: &[(u16, u32, &[u8])], checksum: u32) -> Vec<u8> {
+    image_with_headers(chunks, checksum, BLOCK_SIZE, 28, 12)
+}
+
+fn image_with_headers(
+    chunks: &[(u16, u32, &[u8])],
+    checksum: u32,
+    block_size: u32,
+    file_hdr_size: u16,
+    chunk_hdr_size: u16,
+) -> Vec<u8> {
     let mut image = Vec::new();
     let blocks: u32 = chunks.iter().filter(|c| c.0 != CRC32).map(|c| c.1).sum();
     image.extend_from_slice(&0xED26_FF3Au32.to_le_bytes());
-    for field in [1u16, 0, 28, 12] {
+    for field in [1u16, 0, file_hdr_size, chunk_hdr_size] {
         image.extend_from_slice(&field.to_le_bytes());
     }
-    for field in [BLOCK_SIZE, blocks, chunks.len() as u32, checksum] {
+    for field in [block_size, blocks, chunks.len() as u32, checksum] {
         image.extend_from_slice(&field.to_le_bytes());
     }
+    image.resize(usize::from(file_hdr_size), 0xCC);
     for &(kind, blocks, payload) in chunks {
+        let header_end = image.len() + usize::from(chunk_hdr_size);
         image.extend_from_slice(&kind.to_le_bytes());
         image.extend_from_slice(&0u16.to_le_bytes());
         image.extend_from_slice(&blocks.to_le_bytes());
-        image.extend_from_slice(&(12 + payload.len() as u32).to_le_bytes());
+        image.extend_from_slice(&(u32::from(chunk_hdr_size) + payload.len() as u32).to_le_bytes());
+        image.resize(header_end, 0xEE);
         image.extend_from_slice(payload);
     }
     image
@@ -72,6 +85,75 @@ fn android_sparse_crc32_cumulative_and_full_image() {
         ]
     );
     assert!(checks.iter().all(SparseCrc32Check::matches));
+}
+
+// Reference over the literal expanded bytes: no crc32fast state or polynomial combines.
+fn reference_crc32(bytes: &[u8]) -> u32 {
+    let mut state = !0u32;
+    for &byte in bytes {
+        state ^= u32::from(byte);
+        for _ in 0..8 {
+            state = if state & 1 == 0 {
+                state >> 1
+            } else {
+                (state >> 1) ^ 0xEDB8_8320
+            };
+        }
+    }
+    !state
+}
+
+#[test]
+fn android_sparse_crc32_matches_literal_expansion_with_extended_headers() {
+    let block_size = BLOCK_SIZE as usize;
+    let raw: Vec<u8> = (0..block_size).map(|i| (i % 251) as u8).collect();
+    let a = [0x80, 0xA7, 0x19, 0x52];
+    let b = [0x01, 0x83, 0xF0, 0xFF];
+    let mut expanded = raw.clone();
+    expanded.extend(a.repeat(3 * block_size / a.len()));
+    expanded.resize(9 * block_size, 0);
+    let checkpoint = reference_crc32(&expanded).to_le_bytes();
+    expanded.extend(b.repeat(2 * block_size / b.len()));
+    expanded.extend(a.repeat(block_size / a.len()));
+    expanded.extend_from_slice(&raw);
+    expanded.resize(14 * block_size, 0);
+    let checksum = reference_crc32(&expanded);
+    assert_ne!(checksum, 0);
+    let chunks = [
+        (RAW, 1, raw.as_slice()),
+        (FILL, 3, a.as_slice()),
+        (DONT_CARE, 5, &[]),
+        (CRC32, 0, checkpoint.as_slice()),
+        (FILL, 2, b.as_slice()),
+        (FILL, 1, a.as_slice()),
+        (RAW, 1, raw.as_slice()),
+        (FILL, 1, &[0; 4]),
+    ];
+    let img = image_with_headers(&chunks, checksum, BLOCK_SIZE, 36, 20);
+    let (decoded, checks) = verify(img.clone());
+    assert_eq!(decoded.extents().len(), chunks.len() - 1);
+    assert_eq!(
+        checks,
+        [
+            SparseCrc32Check {
+                scope: SparseCrc32Scope::Checkpoint { chunk_index: 3 },
+                expected: u32::from_le_bytes(checkpoint),
+                computed: u32::from_le_bytes(checkpoint),
+            },
+            SparseCrc32Check {
+                scope: SparseCrc32Scope::ImageHeader,
+                expected: checksum,
+                computed: checksum,
+            },
+        ]
+    );
+    let ordinary = SparseFile::from_android_sparse(Arc::new(img)).unwrap();
+    for view in [decoded, ordinary] {
+        assert_eq!(view.len(), expanded.len() as u64);
+        let mut bytes = vec![0; expanded.len()];
+        view.read_exact_at(0, &mut bytes).unwrap();
+        assert_eq!(bytes, expanded);
+    }
 }
 
 #[test]
@@ -128,12 +210,27 @@ fn android_sparse_crc32_skips_work_proportional_to_huge_synthesized_regions() {
 
 #[test]
 fn android_sparse_crc32_handles_partial_fill_words() {
-    let mut img = image(&[(FILL, 3, &0xDEAD_BEEFu32.to_le_bytes())], 0x6735_E11C);
-    img[12..16].copy_from_slice(&3u32.to_le_bytes());
-    let (decoded, checks) = verify(img);
-    assert_eq!(decoded.len(), 9);
-    assert_eq!(checks.len(), 1);
-    assert!(checks[0].matches());
+    // The decoder also accepts odd block sizes. Exercise each tail length,
+    // including an extent shorter than one full word.
+    let pattern = [0xEF, 0xBE, 0xAD, 0xDE];
+    for blocks in 1..=4 {
+        let len = 3 * blocks as usize;
+        let mut expanded: Vec<u8> = pattern.into_iter().cycle().take(len).collect();
+        expanded.extend([0; 3]);
+        let checksum = reference_crc32(&expanded);
+        assert_ne!(checksum, 0);
+        let img = image_with_headers(
+            &[(FILL, blocks, &pattern), (DONT_CARE, 1, &[])],
+            checksum,
+            3,
+            28,
+            12,
+        );
+        let (decoded, checks) = verify(img);
+        assert_eq!(decoded.len(), expanded.len() as u64);
+        assert_eq!(checks.len(), 1);
+        assert!(checks[0].matches(), "{len} FILL bytes before zeroes");
+    }
 }
 
 #[test]

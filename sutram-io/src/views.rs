@@ -375,6 +375,65 @@ impl SparseCrc32Check {
     }
 }
 
+const CRC32_POLY: u32 = 0xEDB8_8320; // Reflected IEEE polynomial.
+
+const fn crc32_advance_bit(state: u32) -> u32 {
+    (state >> 1) ^ (CRC32_POLY & (state & 1).wrapping_neg())
+}
+
+// Polynomial multiplication modulo CRC32_POLY, with x^0 in the high bit.
+const fn crc32_multiply(mut a: u32, mut b: u32) -> u32 {
+    let mut result = 0;
+    let mut i = 0;
+    while i < u32::BITS {
+        result ^= b & (a >> 31).wrapping_neg();
+        a <<= 1;
+        b = crc32_advance_bit(b);
+        i += 1;
+    }
+    result
+}
+
+#[derive(Clone, Copy)]
+struct Crc32WordTransition {
+    shift: u32,
+    fill: u32,
+}
+
+// An extent's u64 length can contain at most 62 bits of full four-byte words.
+const CRC32_WORD_POWERS: usize = (u64::BITS - 2) as usize;
+
+// For 2^i copies of a word, the CRC state before the final XOR becomes
+// shift * state XOR fill * word (multiplication in the CRC polynomial ring).
+// A single little-endian word is XORed into the state before advancing it by
+// 32 polynomial steps. Composing a transition with itself squares its shift
+// and changes its fill coefficient from F to shift * F XOR F. This depends
+// on neither the word value nor the image, so the table is built at compile time.
+const fn crc32_word_transitions() -> [Crc32WordTransition; CRC32_WORD_POWERS] {
+    let mut one_word = 1 << 31; // x^0, the multiplicative identity.
+    let mut bit = 0;
+    while bit < u32::BITS {
+        one_word = crc32_advance_bit(one_word);
+        bit += 1;
+    }
+    let mut powers = [Crc32WordTransition {
+        shift: one_word,
+        fill: one_word,
+    }; CRC32_WORD_POWERS];
+    let mut i = 1;
+    while i < powers.len() {
+        let prev = powers[i - 1];
+        powers[i] = Crc32WordTransition {
+            shift: crc32_multiply(prev.shift, prev.shift),
+            fill: crc32_multiply(prev.shift, prev.fill) ^ prev.fill,
+        };
+        i += 1;
+    }
+    powers
+}
+
+static CRC32_WORD_TRANSITIONS: [Crc32WordTransition; CRC32_WORD_POWERS] = crc32_word_transitions();
+
 struct AndroidSparseCrc32<'a> {
     hasher: crc32fast::Hasher,
     buf: Box<[u8]>,
@@ -397,23 +456,25 @@ impl AndroidSparseCrc32<'_> {
         let pattern = value.to_le_bytes();
         let word_len = pattern.len() as u64;
         let mut words = len / word_len;
-        if words > 0 {
-            let mut span = crc32fast::Hasher::new();
-            span.update(&pattern);
+        if words != 0 {
+            let mut state = !self.hasher.clone().finalize();
             while words != 0 {
-                if words & 1 != 0 {
-                    self.hasher.combine(&span);
+                // A nonzero u64 divided by four has no set bits above bit 61.
+                let power = &CRC32_WORD_TRANSITIONS[words.trailing_zeros() as usize];
+                state = crc32_multiply(power.shift, state);
+                if value != 0 {
+                    state ^= crc32_multiply(power.fill, value);
                 }
-                words >>= 1;
-                // Only double if a larger span can be used. Its length is
-                // then at most `len`, even when the extent exceeds 2^63 bytes.
-                if words != 0 {
-                    span.combine(&span.clone());
-                }
+                words &= words - 1; // Remove the run we just applied.
             }
+            // The hasher's length is not needed: we only stream RAW/tail bytes
+            // or take snapshots, never combine Hasher instances.
+            self.hasher = crc32fast::Hasher::new_with_initial(!state);
         }
         let tail = (len % word_len) as usize;
-        self.hasher.update(&pattern[..tail]);
+        if tail != 0 {
+            self.hasher.update(&pattern[..tail]);
+        }
     }
 
     fn check(&mut self, scope: SparseCrc32Scope, expected: u32) {
@@ -509,11 +570,12 @@ impl SparseFile {
 
     /// Decode an Android sparse v1 image and opt in to IEEE CRC32 verification.
     ///
-    /// RAW bytes are streamed through a fixed-size buffer. Repeated little-endian
-    /// FILL words and zero DONT_CARE bytes are included with a logarithmic number
-    /// of CRC combines per extent. CRC32 chunks compare the cumulative checksum
-    /// without resetting it. A nonzero `image_checksum` is compared after the
-    /// complete expanded image.
+    /// RAW bytes are streamed through a fixed-size buffer. For FILL and
+    /// DONT_CARE, a fixed table gives one CRC transition per set bit in the
+    /// extent's count of four-byte words (at most 62), plus at most three tail
+    /// bytes. Each CRC32 checkpoint must declare zero output blocks and compares
+    /// the cumulative checksum without resetting it. A nonzero `image_checksum`
+    /// is compared after the complete expanded image.
     ///
     /// `report` receives matches and mismatches in order, not the location or
     /// cause of any damaged bytes. If there are no stored checksums (no CRC32
@@ -521,6 +583,8 @@ impl SparseFile {
     /// unsupported major version, malformed chunk, inconsistent expanded size,
     /// truncation or read error returns `Err` instead of a digest comparison for
     /// the affected scope. Earlier checkpoints may already have been reported.
+    /// If strict verification rejects the image, [`Self::from_android_sparse`]
+    /// may still open it for forensic inspection; that view is unverified.
     ///
     /// Use immutable evidence: the results apply only to the bytes read at
     /// verification time. The returned view still reads RAW data from the source.
