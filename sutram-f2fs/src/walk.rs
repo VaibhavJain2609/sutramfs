@@ -37,6 +37,13 @@ enum Phase {
     Done,
 }
 
+/// A dentry region's location in the directory's logical bytes and its
+/// backing block. The inline inode offset is physical provenance only.
+enum DentryLocation {
+    Inline { inode_offset: u64 },
+    Block { logical_index: u64 },
+}
+
 pub(crate) struct Walk<'m> {
     fs: &'m F2fsFs,
     queue: VecDeque<Result<FsEntry>>,
@@ -183,17 +190,19 @@ impl<'m> Walk<'m> {
                     None,
                     meta,
                 );
-                let android =
-                    if self.android_inode_usable(&inode) && self.fs.sit_marks_live(dentry_blk) {
-                        android.child(
-                            &de.name,
-                            !encrypted_parent,
-                            inode.mode & 0o170000 == 0o040000,
-                            context.filter(|ctx| ctx.fits_block_size(self.fs.sb.block_size)),
-                        )
-                    } else {
-                        AndroidPath::OTHER
-                    };
+                let android = if android != AndroidPath::OTHER
+                    && self.android_inode_usable(&inode)
+                    && self.fs.sit_marks_live(dentry_blk)
+                {
+                    android.child(
+                        &de.name,
+                        !encrypted_parent,
+                        inode.mode & 0o170000 == 0o040000,
+                        context.filter(|ctx| ctx.fits_block_size(self.fs.sb.block_size)),
+                    )
+                } else {
+                    AndroidPath::OTHER
+                };
                 android.add_meta(&mut entry.meta);
                 if entry.kind == EntryKind::Directory && self.visited.insert(de.ino) {
                     self.pending_dirs.push_back((path, de.ino, android));
@@ -369,54 +378,68 @@ impl<'m> Walk<'m> {
             }
             self.queue.push_back(Ok(self.root_entry(nid, &inode)));
         }
-        // Build the list of dentry-bearing regions: (blk, region_off_in_blk,
-        // bytes). Inline dentry dirs carry dentries inside the inode block.
-        let mut regions: Vec<(u64, u64, Vec<u8>)> = Vec::new();
         if inode.inline_flags & inline_flag::INLINE_DENTRY != 0 {
             let (start, len) = inode.inline_region(self.fs.sb.block_size as usize);
-            if let Some(region) = inode.raw.get(start..start + len) {
-                regions.push((inode.blk, start as u64, region.to_vec()));
-            }
-        } else {
-            for b in self.fs.dir_data_blocks(nid, &inode) {
-                match self.fs.read_block(b) {
-                    Ok(bytes) => {
-                        if let r @ Some(_) =
-                            self.scan_dentry_region(path, &inode, android, b, 0, &bytes)
-                        {
-                            return r;
-                        }
-                    }
-                    Err(e) => {
-                        if let r @ Some(_) = self.fail(e) {
-                            return r;
-                        }
+            let region = inode.raw.get(start..start.checked_add(len)?)?;
+            return self.scan_dentry_region(
+                path,
+                &inode,
+                android,
+                inode.blk,
+                DentryLocation::Inline {
+                    inode_offset: start as u64,
+                },
+                region,
+            );
+        }
+        for (logical_index, physical) in self.fs.dir_data_blocks(nid, &inode) {
+            let blk = u64::from(physical);
+            match self.fs.read_block(blk) {
+                Ok(bytes) => {
+                    if let r @ Some(_) = self.scan_dentry_region(
+                        path,
+                        &inode,
+                        android,
+                        blk,
+                        DentryLocation::Block { logical_index },
+                        &bytes,
+                    ) {
+                        return r;
                     }
                 }
-            }
-            return None;
-        }
-        for (blk, base, bytes) in regions {
-            if let r @ Some(_) = self.scan_dentry_region(path, &inode, android, blk, base, &bytes) {
-                return r;
+                Err(e) => {
+                    if let r @ Some(_) = self.fail(e) {
+                        return r;
+                    }
+                }
             }
         }
         None
     }
 
-    /// Parse one dentry-bearing region and queue its entries.
-    /// `base` is the region's byte offset inside block `blk` (0 for whole
-    /// blocks; >0 for the inode's inline region) so provenance offsets stay
-    /// absolute.
+    /// Parse the full region for listing, even if i_size does not cover it.
+    /// Only the Android ancestry check uses the size-limited byte budget.
     fn scan_dentry_region(
         &mut self,
         path: &str,
         inode: &Inode,
         android: AndroidPath,
         blk: u64,
-        base: u64,
+        location: DentryLocation,
         bytes: &[u8],
     ) -> Option<Result<FsEntry>> {
+        let (base, logical_start) = match location {
+            DentryLocation::Inline { inode_offset } => (inode_offset, Some(0)),
+            DentryLocation::Block { logical_index } => {
+                (0, logical_index.checked_mul(self.fs.sb.block_size))
+            }
+        };
+        let evidence = if android == AndroidPath::OTHER {
+            None
+        } else {
+            dentry::DentryLayout::for_len(bytes.len())
+                .zip(logical_start.and_then(|start| inode.size.checked_sub(start)))
+        };
         match dentry::parse_dentries(bytes, 0, bytes.len(), self.fs.sb.max_nid()) {
             Ok((des, errs)) => {
                 for e in errs {
@@ -430,6 +453,13 @@ impl<'m> Walk<'m> {
                     if !de.live && !self.seen_residue.insert((blk, de.slot)) {
                         continue;
                     }
+                    let android = if evidence.is_some_and(|(layout, in_size)| {
+                        layout.live_entry_fits(&de, bytes, in_size)
+                    }) {
+                        android
+                    } else {
+                        AndroidPath::OTHER
+                    };
                     // Fix provenance for regions nested inside a block.
                     let mut de = de;
                     de.rec_off += base;

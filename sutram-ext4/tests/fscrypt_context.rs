@@ -283,25 +283,149 @@ fn fscrypt_context_ext4_does_not_attribute_a_live_xattr_block_to_a_deleted_inode
     assert!(!deleted.meta.contains_key("fscrypt_key_id"));
 }
 
+fn crc(mut crc: u32, bytes: &[u8]) -> u32 {
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0x82f63b78 & (0u32.wrapping_sub(crc & 1)));
+        }
+    }
+    crc
+}
+
+fn checksum_group(img: &mut [u8], seed: u32, group: u32, desc_size: usize) {
+    let off = common::blk_off(common::GDT_BLK) + group as usize * desc_size;
+    common::w16(img, off + 0x1e, 0);
+    let csum = crc(crc(seed, &group.to_le_bytes()), &img[off..off + desc_size]);
+    common::w16(img, off + 0x1e, csum as u16);
+}
+
+fn checksummed_census(desc_size: usize, with_uninit_group: bool) -> (Vec<u8>, u32) {
+    let mut img = fixture();
+    let sb = 1024;
+    img[sb + 0x65] |= 4; // RO_COMPAT_METADATA_CSUM
+    img[sb + 0x175] = 1; // CRC32C
+    let seed = if desc_size == 64 {
+        img[sb + 0x60] |= 0x80; // INCOMPAT_64BIT
+        img[sb + 0x61] |= 0x20; // INCOMPAT_CSUM_SEED
+        common::w16(&mut img, sb + 0xfe, 64);
+        let seed = 0x1234_5678;
+        common::w32(&mut img, sb + 0x270, seed);
+        seed
+    } else {
+        crc(!0, &img[sb + 0x68..sb + 0x78])
+    };
+    let bitmap = common::blk_off(common::IBM_BLK);
+    let bitmap_end = bitmap + common::IPG as usize / 8;
+    let gdt = common::blk_off(common::GDT_BLK);
+    let csum = crc(seed, &img[bitmap..bitmap_end]);
+    assert_ne!(csum as u16, 0);
+    common::w16(&mut img, gdt + 0x1a, csum as u16);
+    if desc_size == 64 {
+        assert_ne!(csum >> 16, 0);
+        common::w16(&mut img, gdt + 0x3a, (csum >> 16) as u16);
+    }
+    checksum_group(&mut img, seed, 0, desc_size);
+    if with_uninit_group {
+        common::w32(&mut img, sb, 2 * common::IPG);
+        common::w32(&mut img, sb + 0x20, 128);
+        common::w32(&mut img, sb + 0x24, 128);
+        let gd = gdt + desc_size;
+        common::w32(&mut img, gd, 131);
+        common::w32(&mut img, gd + 4, 132);
+        common::w32(&mut img, gd + 8, 133);
+        common::w16(&mut img, gd + 0x0e, common::IPG as u16);
+        common::w16(&mut img, gd + 0x12, 1); // BG_INODE_UNINIT; no bitmap checksum
+        checksum_group(&mut img, seed, 1, desc_size);
+    }
+    let csum = crc(!0, &img[sb..sb + 0x3fc]);
+    common::w32(&mut img, sb + 0x3fc, csum);
+
+    // Only inode 12 is encrypted; its policy context lives in the inode body.
+    for ino in [11, 14] {
+        common::w32(
+            &mut img,
+            common::inode_off(ino) + 32,
+            common::EXT4_EXTENTS_FL,
+        );
+    }
+    for ino in 1..=common::IPG {
+        let bit = ino as usize - 1;
+        if img[bitmap + bit / 8] & (1 << (bit % 8)) == 0 {
+            continue;
+        }
+        let off = common::inode_off(ino);
+        let raw = &img[off..off + common::INODE_SIZE];
+        let csum = crc(crc(crc(seed, &ino.to_le_bytes()), &raw[0x64..0x68]), raw);
+        let has_high = raw[0x80] >= 4;
+        common::w16(&mut img, off + 0x7c, csum as u16);
+        if has_high {
+            common::w16(&mut img, off + 0x82, (csum >> 16) as u16);
+        }
+    }
+    (img, seed)
+}
+
+#[test]
+fn fscrypt_context_ext4_census_verifies_checksummed_inode_bitmaps() {
+    for desc_size in [32, 64] {
+        let (img, _) = checksummed_census(desc_size, true);
+        let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
+        let info = fs.info();
+        assert_eq!(info.meta["gdt_csum_bad"], "0");
+        assert_eq!(info.meta["fscrypt_key_counts_complete"], "true");
+        assert_eq!(info.meta["fscrypt_key_counts"], "abababababababab:1");
+    }
+}
+
+#[test]
+fn fscrypt_context_ext4_census_excludes_bitmap_with_checksum_mismatch() {
+    for desc_size in [32, 64] {
+        let (mut img, _) = checksummed_census(desc_size, false);
+        // Simulate a stale allocation bit for unencrypted inode 11. The
+        // encrypted inode's bit and its valid context are unchanged.
+        img[common::blk_off(common::IBM_BLK) + 1] ^= 1 << 2;
+        let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
+        let info = fs.info();
+        assert_eq!(info.meta["fscrypt_key_counts_complete"], "false");
+        assert_eq!(info.meta["fscrypt_key_counts"], "");
+    }
+}
+
+#[test]
+fn fscrypt_context_ext4_census_excludes_bitmap_with_unverified_checksum_field() {
+    for desc_size in [32, 64] {
+        let (mut img, seed) = checksummed_census(desc_size, false);
+        let gdt = common::blk_off(common::GDT_BLK);
+        // In the 64-byte case, keep the valid low half: a zero high half
+        // is still part of the stored 32-bit checksum, not a width signal.
+        let half = if desc_size == 64 { 0x3a } else { 0x1a };
+        common::w16(&mut img, gdt + half, 0);
+        checksum_group(&mut img, seed, 0, desc_size);
+        let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
+        let info = fs.info();
+        assert_eq!(info.meta["gdt_csum_bad"], "0");
+        assert_eq!(info.meta["fscrypt_key_counts_complete"], "false");
+        assert_eq!(info.meta["fscrypt_key_counts"], "");
+    }
+}
+
+#[test]
+fn fscrypt_context_ext4_census_excludes_unavailable_bitmap() {
+    let (mut img, seed) = checksummed_census(32, false);
+    let gdt = common::blk_off(common::GDT_BLK);
+    common::w32(&mut img, gdt + 4, common::TOTAL_BLOCKS);
+    checksum_group(&mut img, seed, 0, 32);
+    let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
+    let info = fs.info();
+    assert_eq!(info.meta["fscrypt_key_counts_complete"], "false");
+    assert_eq!(info.meta["fscrypt_key_counts"], "");
+}
+
 #[test]
 fn fscrypt_context_ext4_census_does_not_mutate_the_checksum_read_counter() {
-    let mut img = fixture();
-    img[1024 + 0x65] |= 4; // RO_COMPAT_METADATA_CSUM
-                           // Supply a valid descriptor checksum so the census reaches the bad inode.
-    fn crc(mut crc: u32, bytes: &[u8]) -> u32 {
-        for &b in bytes {
-            crc ^= u32::from(b);
-            for _ in 0..8 {
-                crc = (crc >> 1) ^ (0x82f63b78 & (0u32.wrapping_sub(crc & 1)));
-            }
-        }
-        crc
-    }
-    let seed = crc(!0, &img[1024 + 0x68..1024 + 0x78]);
-    let gdt = common::blk_off(common::GDT_BLK);
-    let gdt_csum = crc(crc(seed, &0u32.to_le_bytes()), &img[gdt..gdt + 32]);
-    common::w16(&mut img, gdt + 30, gdt_csum as u16);
-    common::w16(&mut img, common::inode_off(11) + 0x7c, 1); // bad stored inode checksum
+    let (mut img, _) = checksummed_census(32, false);
+    img[common::inode_off(11) + 0x7c] ^= 1; // bad stored inode checksum
     let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
     let first = fs.info();
     assert_eq!(first.meta["gdt_csum_bad"], "0");

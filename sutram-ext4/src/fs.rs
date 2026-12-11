@@ -504,6 +504,7 @@ impl Ext4Fs {
             && self.sb.feature_incompat & superblock::INCOMPAT_RECOVER == 0;
         let mut counts = KeyCounts::new("allocated_inode_slots", complete);
         let per_group = self.sb.inodes_per_group;
+        let bitmap_seed = self.sb.csum_seed();
         let expects_group_checksum = self.sb.feature_ro_compat
             & (superblock::RO_GDT_CSUM | superblock::RO_METADATA_CSUM)
             != 0;
@@ -512,7 +513,7 @@ impl Ext4Fs {
                 counts.incomplete();
                 break;
             };
-            if gd.csum_ok == Some(false) {
+            if gd.csum_ok == Some(false) || (bitmap_seed.is_some() && gd.csum_ok.is_none()) {
                 counts.incomplete();
                 continue;
             }
@@ -527,10 +528,30 @@ impl Ext4Fs {
                     continue;
                 }
             }
+            if gd.inode_bitmap == 0
+                || gd.inode_bitmap >= self.sb.blocks_count
+                || gd.inode_bitmap.checked_mul(self.sb.block_size).is_none()
+            {
+                counts.incomplete();
+                continue;
+            }
             let Ok(bitmap) = self.inode_bitmap(group) else {
                 counts.incomplete();
                 continue;
             };
+            if let Some(seed) = bitmap_seed {
+                // ext4 covers s_inodes_per_group / 8 bytes, not the whole block.
+                // Do not consume allocation bits outside the checksummed bytes.
+                let bytes = (per_group / 8) as usize;
+                if per_group % 8 != 0
+                    || !bitmap
+                        .get(..bytes)
+                        .is_some_and(|b| gd.inode_bitmap_csum_ok(seed, b))
+                {
+                    counts.incomplete();
+                    continue;
+                }
+            }
             let base = group * per_group;
             let slots = (limit - base).min(per_group);
             for index in 0..slots {

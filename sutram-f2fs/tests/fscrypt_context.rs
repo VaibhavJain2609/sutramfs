@@ -184,6 +184,85 @@ fn fscrypt_context_f2fs_labels_only_a_corroborated_android_root() {
 }
 
 #[test]
+fn fscrypt_context_f2fs_android_ancestry_requires_in_size_dentries() {
+    const INLINE_START: usize = 364;
+    const INLINE_LEN: usize = 4052 - INLINE_START;
+    // The two-slot name follows `.` and `..`. Require all four filename
+    // slots through the end of this name, including its last slot's padding.
+    const BLOCK_ENTRY_END: usize = BLK - 214 * 8 + 4 * 8;
+    const INLINE_ENTRY_END: usize = INLINE_LEN - 192 * 8 + 4 * 8;
+    for (inline, dir_size, continuation_live, expected) in [
+        (false, 2 * BLK, true, Some("DE")),
+        (false, BLK + BLOCK_ENTRY_END, true, Some("DE")),
+        (false, BLK + BLOCK_ENTRY_END - 1, true, None),
+        (false, BLK, true, None),
+        (false, 2 * BLK, false, None),
+        (true, INLINE_ENTRY_END, true, Some("DE")),
+        (true, INLINE_ENTRY_END - 1, true, None),
+        (true, 0, true, None),
+    ] {
+        let mut img = image().as_ref().clone();
+        set_sit_liveness(&mut img, None);
+        let root = ROOT_DENTRY_BLK as usize * BLK;
+        img[root..root + BLK].fill(0);
+        write_dentries(
+            &mut img[root..root + BLK],
+            0,
+            BLK,
+            &[
+                (b".", ROOT_NID, 2, true),
+                (b"..", ROOT_NID, 2, true),
+                (b"user_de", SUBDIR_NID, 2, true),
+            ],
+        );
+        let dir = SUBDIR_INODE_BLK as usize * BLK;
+        img[dir + 16..dir + 24].copy_from_slice(&(dir_size as u64).to_le_bytes());
+        img[dir + 360..dir + 364].fill(0);
+        let (off, len) = if inline {
+            img[dir + 3] |= 0x04; // INLINE_DENTRY
+            (dir + INLINE_START, INLINE_LEN)
+        } else {
+            // The only present extent is logical block 1, not block 0.
+            img[dir + 364..dir + 368].copy_from_slice(&(SUBDIR_DENTRY_BLK as u32).to_le_bytes());
+            (SUBDIR_DENTRY_BLK as usize * BLK, BLK)
+        };
+        let region = &mut img[off..off + len];
+        region.fill(0);
+        write_dentries(
+            region,
+            0,
+            len,
+            &[
+                (b".", SUBDIR_NID, 2, true),
+                (b"..", ROOT_NID, 2, true),
+                (b"4294967295", VAULT_NID, 2, true),
+            ],
+        );
+        if !continuation_live {
+            region[0] &= !(1 << 3);
+        }
+        let vault = VAULT_INODE_BLK as usize * BLK;
+        img[vault + 84..vault + 88].copy_from_slice(&SUBDIR_NID.to_le_bytes());
+        let fs = F2fsParser.mount(Arc::new(img)).unwrap();
+        let entry = fs
+            .walk()
+            .map(Result::unwrap)
+            .find(|e| e.path == "/user_de/4294967295")
+            .expect("the directory row remains visible regardless of ancestry evidence");
+        assert_eq!(entry.status, sutram_fs::FsEntryStatus::Live);
+        assert_eq!(entry.meta["fscrypt_version"], "1");
+        assert_eq!(
+            entry
+                .meta
+                .get("fscrypt_android_storage")
+                .map(String::as_str),
+            expected,
+            "inline={inline}, dir_size={dir_size}, continuation_live={continuation_live}"
+        );
+    }
+}
+
+#[test]
 fn fscrypt_context_f2fs_old_flags_do_not_prove_encryption() {
     let mut img = image().as_ref().clone();
     let off = HELLO_INODE_BLK as usize * BLK;

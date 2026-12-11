@@ -502,15 +502,13 @@ impl F2fsFs {
         (coalesce(ranges), notes)
     }
 
-    /// The data blocks of a directory inode — each is a dentry block.
-    /// For `INLINE_DENTRY` dirs returns an empty list (the caller uses the
-    /// inline region instead).
-    pub(crate) fn dir_data_blocks(&self, nid: u32, inode: &Inode) -> Vec<u64> {
+    /// Dentry blocks as (logical index, physical block), including mapped
+    /// blocks outside i_size for forensic listing. Inline dirs have no list.
+    pub(crate) fn dir_data_blocks(&self, nid: u32, inode: &Inode) -> Vec<(u64, u32)> {
         if inode.inline_flags & inline_flag::INLINE_DENTRY != 0 {
             return Vec::new();
         }
-        let (extents, _) = self.extents(nid, inode);
-        extents.into_iter().map(|(_, b)| b as u64).collect()
+        self.extents(nid, inode).0
     }
 
     /// Parse all xattrs reachable from an inode (block + inline regions).
