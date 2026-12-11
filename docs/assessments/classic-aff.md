@@ -35,9 +35,10 @@ competitor-matrix entry yet (FSS-772). What we do know:
 - AFFLIB v3 is still maintained (3.7.22 is installed here) and is
   in Homebrew and the major Linux distributions. Examiners who hold AFF
   evidence can convert it with a tool that is maintained.
-- Converting is lossless for the image data, the stored hashes can be checked,
-  and SUTRAM-FS then reads the result exactly like the original raw image
-  (results below).
+- For the tested FAT32 fixture, conversion reproduced the original image
+  bytes by SHA-256, the stored hashes verified, and SUTRAM-FS produced the
+  same listing as for the original raw image (results below). These results
+  do not establish losslessness for every AFF image.
 
 A native reader would mean writing a segment parser for both page codecs,
 encryption and signature handling, and a bad-sector map. Conversion already
@@ -79,8 +80,9 @@ requires a hash check. FSS-1074's rejection message says the same.
 
 ## Metadata to keep separately
 
-Converting to raw keeps the image data and nothing else. Before converting,
-keep the following as case records, because the raw image cannot hold them:
+Raw output contains image data, not the AFF metadata below. The fixture
+results do not guarantee preservation of image data for damaged or untested
+inputs. Before converting, keep the following as case records:
 
 - **Stored hashes** (`md5`, `sha1`, `sha256` segments). These are the
   acquisition tool's claims; `affverify` checks them against the data.
@@ -105,7 +107,7 @@ keep the following as case records, because the raw image cannot hold them:
 affinfo -a evidence.aff > evidence.affinfo.txt      # keep: metadata + stored hashes
 affverify evidence.aff > evidence.affverify.txt     # see below: needs two VERIFIES lines
 affconvert -r evidence.aff                          # writes evidence.raw (input must end .aff/.raw)
-shasum -a 256 evidence.raw > evidence.raw.sha256
+shasum -a 256 evidence.raw > evidence.raw.sha256     # record the derived image's digest
 md5 evidence.raw                                    # compare with the stored MD5 in affinfo output
 sutramfs detect evidence.raw
 ```
@@ -116,6 +118,12 @@ conversion only if the output has both `Calculated SHA1: … VERIFIES` and
 `Calculated MD5: … VERIFIES`. Anything else, including no hash lines, means
 the image is unverified: record that in the case notes rather than treating
 the raw copy as verified.
+
+The SHA-256 command records a digest for the derived raw image; it does not by
+itself verify that image against an independently known expected SHA-256. If a
+trusted expected digest of the original image data is available, compare it
+with the recorded raw digest and record the result. The stored MD5 comparison
+above is a separate check against the AFF's stored claim.
 
 For an AFD, run `affconvert -r` on the `.afd` directory. Record the commands,
 tool versions and hashes in the case notes.

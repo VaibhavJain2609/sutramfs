@@ -123,11 +123,15 @@ conversion to raw (see `docs/assessments/classic-aff.md`).
 
 ```sh
 python3 differential/aff_check.py differential/images/fat32.dd \
-    --sutramfs sutram-cli/target/release/sutramfs
+    --sutramfs /path/to/sutramfs
 ```
 
-It builds AFF (zlib), AFF (LZMA) and AFD variants of the raw image and checks
-that `affconvert -r` and `affcat` reproduce its SHA-256, that `affverify`
+Use the path to the CLI binary actually built, including the configured target
+directory and profile. For example, with `CARGO_TARGET_DIR=/tmp/sutram-target`
+and a debug build, use `/tmp/sutram-target/debug/sutramfs`.
+
+For the supplied fixture, it builds AFF (zlib), AFF (LZMA) and AFD variants
+and checks that `affconvert -r` and `affcat` reproduce the source SHA-256, that `affverify`
 accepts the stored hashes, and that TSK on the AFF and SUTRAM-FS on the
 converted raw produce the same listings as on the source. It also removes one
 page and records how each converter handles the damage. It exits non-zero if
