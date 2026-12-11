@@ -9,7 +9,7 @@
   "case_insensitive": true,
   "tsk_fs": "fat"
  },
- "generated_at": "2026-12-07T06:11:06Z",
+ "generated_at": "2026-12-10T05:49:48Z",
  "image_sha256": "4897ee5289a736f1999f391cfa1c9e7cc81154712713e1c82abb507883060ecc",
  "image_bytes": 41943040,
  "sutram_detect": {
@@ -30,16 +30,16 @@
    "block_size": "512",
    "blocks": "80628",
    "free_blocks": "80550",
+   "meta.reserved_sectors": "32",
+   "meta.media": "0xf0",
+   "meta.sectors_per_cluster": "1",
+   "meta.oem": "BSD  4.4",
+   "meta.fat_variant": "FAT32",
+   "meta.root_entries": "0",
+   "meta.num_fats": "2",
    "meta.bytes_per_sector": "512",
    "meta.total_sectors": "81920",
-   "meta.sectors_per_cluster": "1",
-   "meta.reserved_sectors": "32",
-   "meta.fat_size_sectors": "630",
-   "meta.root_entries": "0",
-   "meta.media": "0xf0",
-   "meta.fat_variant": "FAT32",
-   "meta.num_fats": "2",
-   "meta.oem": "BSD  4.4"
+   "meta.fat_size_sectors": "630"
   },
   "hash_notes": []
  },
@@ -188,11 +188,11 @@
       },
       "addr": 661568,
       "meta": {
-       "attributes": "0x12",
        "lfn": ".fseventsd",
-       "hidden": "true",
        "dos_name": "FSEVEN~1",
-       "lfn_checksum_ok": "true"
+       "lfn_checksum_ok": "true",
+       "hidden": "true",
+       "attributes": "0x12"
       },
       "time_raw": {
        "m": {
@@ -264,9 +264,9 @@
       "hash_bytes": 37,
       "meta": {
        "slack_offset": "0xa2e25",
-       "attributes": "0x20",
        "slack_len": "475",
-       "dos_name": "HELLO.TXT"
+       "dos_name": "HELLO.TXT",
+       "attributes": "0x20"
       },
       "time_raw": {
        "m": {
@@ -337,9 +337,9 @@
       "sha256": "30d458ad78d93d7a56178726c3700e0d056f2ab1eb00101cc70385bb6c7e4d5b",
       "hash_bytes": 19,
       "meta": {
-       "slack_len": "493",
        "dos_name": "FAKE.EXE",
        "slack_offset": "0xa4013",
+       "slack_len": "493",
        "attributes": "0x20"
       },
       "time_raw": {
@@ -407,8 +407,8 @@
       },
       "addr": 661792,
       "meta": {
-       "attributes": "0x10",
-       "dos_name": "SUBDIR"
+       "dos_name": "SUBDIR",
+       "attributes": "0x10"
       },
       "time_raw": {
        "m": {
@@ -475,8 +475,8 @@
       },
       "addr": 661792,
       "meta": {
-       "attributes": "0x10",
-       "dos_name": "SUBDIR"
+       "dos_name": "SUBDIR",
+       "attributes": "0x10"
       },
       "time_raw": {
        "m": {
@@ -683,10 +683,10 @@
       "sha256": "370a8c04b8a65bb4494275eec227f1b694db04c76da6b0b8ae88ed1ab19790a3",
       "hash_bytes": 7,
       "meta": {
+       "dos_name": "NESTED.MD",
        "slack_offset": "0xa9a07",
        "attributes": "0x20",
-       "slack_len": "505",
-       "dos_name": "NESTED.MD"
+       "slack_len": "505"
       },
       "time_raw": {
        "m": {
@@ -757,11 +757,11 @@
       "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
       "hash_bytes": 4096,
       "meta": {
-       "attributes": "0x22",
-       "hidden": "true",
        "dos_name": "_NESTE~3.MD",
-       "lfn": "._nested.md",
-       "lfn_checksum_ok": "true"
+       "lfn_checksum_ok": "true",
+       "hidden": "true",
+       "attributes": "0x22",
+       "lfn": "._nested.md"
       },
       "time_raw": {
        "m": {
@@ -832,11 +832,11 @@
       "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
       "hash_bytes": 4096,
       "meta": {
-       "lfn": "._deep",
-       "dos_name": "_DEE~3",
        "hidden": "true",
+       "attributes": "0x22",
        "lfn_checksum_ok": "true",
-       "attributes": "0x22"
+       "dos_name": "_DEE~3",
+       "lfn": "._deep"
       },
       "time_raw": {
        "m": {
@@ -907,10 +907,10 @@
       "sha256": "bf2321469469ab0936ac8563f3c01753e9916a63c685ae8b67982eae7fe88709",
       "hash_bytes": 5001,
       "meta": {
-       "slack_len": "119",
+       "dos_name": "BIG.BIN",
        "slack_offset": "0xa8989",
-       "attributes": "0x20",
-       "dos_name": "BIG.BIN"
+       "slack_len": "119",
+       "attributes": "0x20"
       },
       "time_raw": {
        "m": {
@@ -981,11 +981,11 @@
       "sha256": "1bdbea4d986a9f17ef71e3695c5e9be1285016e4a0c2ac4006016ec49461c41c",
       "hash_bytes": 4096,
       "meta": {
-       "lfn_checksum_ok": "true",
-       "dos_name": "_BI~3.BIN",
-       "lfn": "._big.bin",
        "hidden": "true",
-       "attributes": "0x22"
+       "lfn": "._big.bin",
+       "dos_name": "_BI~3.BIN",
+       "attributes": "0x22",
+       "lfn_checksum_ok": "true"
       },
       "time_raw": {
        "m": {
@@ -1056,11 +1056,11 @@
       "sha256": "80889c580a9a5e8f7b502fed555eea4df77ee2c4ba23c3cf6fce1698e6e4ef0f",
       "hash_bytes": 10,
       "meta": {
-       "deleted_marker": "0xe5",
        "attributes": "0x20",
-       "dos_name": "_ELETED2.DAT",
+       "slack_offset": "0xabe0a",
        "slack_len": "502",
-       "slack_offset": "0xabe0a"
+       "dos_name": "_ELETED2.DAT",
+       "deleted_marker": "0xe5"
       },
       "time_raw": {
        "m": {
@@ -1131,11 +1131,11 @@
       "sha256": "e83b60886c9ebe3ac99d1c61cac7e379c67e0dbb6330b736ff57a434c077a492",
       "hash_bytes": 16,
       "meta": {
-       "deleted_marker": "0xe5",
        "slack_len": "496",
        "dos_name": "_ELETEME.TXT",
-       "slack_offset": "0xaac10",
-       "attributes": "0x20"
+       "deleted_marker": "0xe5",
+       "attributes": "0x20",
+       "slack_offset": "0xaac10"
       },
       "time_raw": {
        "m": {
@@ -1206,14 +1206,14 @@
       "sha256": "25b80f4ea8e758daa49a2c1612a9147427ee66b15ab43df0bfeddc54b0f1a791",
       "hash_bytes": 512,
       "meta": {
-       "lfn": "t",
-       "recovery_note_0": "cluster chain truncated: 1 of 8 expected clusters linked",
-       "hidden": "true",
-       "dos_name": "_DELET~4.DAT",
        "attributes": "0x22",
        "deleted_marker": "0xe5",
+       "lfn": "t",
+       "lfn_partial": "true",
+       "dos_name": "_DELET~4.DAT",
        "lfn_checksum_ok": "false",
-       "lfn_partial": "true"
+       "hidden": "true",
+       "recovery_note_0": "cluster chain truncated: 1 of 8 expected clusters linked"
       },
       "time_raw": {
        "m": {
@@ -1284,15 +1284,15 @@
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "hash_bytes": 0,
       "meta": {
-       "dos_name": "_DELET~4.TXT",
-       "recovery_note_0": "cluster chain truncated: 1 of 8 expected clusters linked",
-       "deleted_marker": "0xe5",
-       "lfn_checksum_ok": "false",
-       "lfn": "t",
        "attributes": "0x22",
+       "dos_name": "_DELET~4.TXT",
        "lfn_partial": "true",
-       "recovery_note_1": "1 cluster(s) reallocated to live file(s): 68→/FSEVEN~1/000000~2",
-       "hidden": "true"
+       "deleted_marker": "0xe5",
+       "recovery_note_0": "cluster chain truncated: 1 of 8 expected clusters linked",
+       "hidden": "true",
+       "lfn": "t",
+       "lfn_checksum_ok": "false",
+       "recovery_note_1": "1 cluster(s) reallocated to live file(s): 68→/FSEVEN~1/000000~2"
       },
       "time_raw": {
        "m": {
@@ -1483,7 +1483,7 @@
   }
  },
  "tool_versions": {
-  "sutram": "sutramfs @ a3fc6159+dirty",
+  "sutram": "sutramfs @ 04e87fb",
   "tsk": "The Sleuth Kit ver 4.15.0",
   "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
   "hashwalk": "built"

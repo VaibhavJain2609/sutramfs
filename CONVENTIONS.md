@@ -152,10 +152,19 @@ mount failures are `Err` *returns*.
 
 ### `meta` key registry (use these names; add new ones here)
 
-`attributes`, `dos_name`, `lfn`, `lfn_checksum_ok`, `lfn_partial`,
+`attributes`, `dos_name`, `nt_case_flags`, `lfn`, `lfn_checksum_ok`,
+`lfn_partial`, `lfn_overflow`, `lfn_first_byte_inferred`, `lfn_no_terminator`,
 `deleted_marker`, `beyond_eod`, `hidden`, `system`, `readonly`,
 `symlink_target`, `orphan`, `slack_offset`, `slack_len`,
 `recovery_note_<n>`, `size_note`, `note`.
+
+FAT `nt_case_flags` records the raw NT case byte as hex. The basename and
+extension case bits affect the short display name, not the stored alias
+in `dos_name` or LFN checksum verification. FAT `lfn_no_terminator` is
+set to `true` when an accepted deleted long name fills its last surviving
+slot without a NUL. The original name may have filled that slot exactly,
+or its logical tail may be missing. FAT `lfn_overflow` is set to `true`
+when the collector rejects an adjacent LFN run that exceeds 20 slots.
 
 ext4 keys: `inode`, `inode_offset`, `mode`, `uid`, `gid`, `generation`,
 `links_count`, `file_type`, `mapping` (`extents`/`indirect`/`inline`),
@@ -209,8 +218,10 @@ Journal-forensic keys (pseudo-entries are tagged `journal` = `jbd2` /
 
 ## 5. Naming & display conventions
 
-- Deleted FAT-style names: lead byte shown as `_` (`_ELETED.TXT`) +
-  `meta["deleted_marker"]`.
+- Deleted FAT short names: lead byte shown as `_` (`_ELETED.TXT`) +
+  `meta["deleted_marker"]`. Recovered long names display the surviving
+  long-name text; `meta["lfn_first_byte_inferred"]` flags a checksum-based
+  association with the short alias, not an observed first byte.
 - Orphans: `/$ORPHANED/chain_<n>`-style names via `util::orphan_path`.
 - Sanitise all on-disk names through `util::sanitize_name` (strips `/`,
   `\`, control chars) — dirents are hostile input.

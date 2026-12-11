@@ -121,6 +121,8 @@ pub fn lfn(
     deleted: bool,
 ) {
     let o = table_off + slot * 32;
+    // LFN type and first-cluster fields must be zero even when replacing a short entry.
+    img[o..o + 32].fill(0);
     img[o] = if deleted { 0xE5 } else { seq };
     img[o + 11] = ATTR_LFN;
     img[o + 13] = checksum;
@@ -266,6 +268,40 @@ pub fn build_fat32() -> Vec<u8> {
     dirent(&mut img, sub, 2, b"INNER   TXT", ATTR_ARCHIVE, 12, 4, false, wt, wd, 0, wt, wd, 0);
 
     img
+}
+
+/// FAT32 corpus variant with a deleted two-slot LFN in SUBDIR.
+/// Returns the image and the byte offset of the deleted short entry.
+pub fn build_fat32_with_deleted_lfn() -> (Vec<u8>, u64) {
+    let mut img = build_fat32();
+    let sub = clus_off(11);
+    write_deleted_lfn(&mut img, sub, 3, "._deleted2.dat", b"_DELET~1DAT");
+    (img, (sub + 5 * 32) as u64)
+}
+
+/// Write a deleted empty file with its LFN slots preceding the short entry.
+pub fn write_deleted_lfn(img: &mut [u8], dir: usize, start: usize, name: &str, alias: &[u8; 11]) {
+    let units: Vec<_> = name.encode_utf16().collect();
+    let checksum = lfn_checksum(alias);
+    for (i, chunk) in units.chunks(13).rev().enumerate() {
+        lfn(img, dir, start + i, 0, checksum, chunk, true);
+    }
+    dirent(
+        img,
+        dir,
+        start + units.len().div_ceil(13),
+        alias,
+        ATTR_ARCHIVE,
+        0,
+        0,
+        true,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    );
 }
 
 /// Minimal FAT16 image (~2.2 MiB): 1 reserved sector, 2×32-sector FATs,
