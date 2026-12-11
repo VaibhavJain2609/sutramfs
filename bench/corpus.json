@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "images": [
+    {
+      "name": "exfat",
+      "path": "$SUTRAM_BENCH_HOME/images/exfat.img",
+      "bytes": 1258291200,
+      "sha256": "0c45e15143fcd5ee44692b7e4bb4b4a148bed70b1c060e46d6fc02efa3457ce8",
+      "depends_on": [],
+      "byte_reproducible": false,
+      "build_command": null,
+      "synthetic": true,
+      "notes": "Legacy image. No supported reconstruction command is available; the original acquisition command was not fully retained. Historical attached-device recipe (reference only, do not run): sutram-gate bench bash \"$REPO/bench/scripts/corpus/build_exfat.sh\" \"$SUTRAM_BENCH_HOME/images/exfat.img\" 1200m 80000 8000 1337"
+    },
+    {
+      "name": "ext4",
+      "path": "$SUTRAM_BENCH_HOME/images/ext4.img",
+      "bytes": 1048576000,
+      "sha256": "36ab2806c3dee715e63b84216ee51ee0e8911c1634afbbfb4079f5bf21bee0ae",
+      "depends_on": [],
+      "byte_reproducible": false,
+      "build_command": "bash \"$REPO/bench/scripts/corpus/build_ext4.sh\" \"$SUTRAM_BENCH_HOME/images/ext4.img\" 256000 100000 10000 1337",
+      "synthetic": true,
+      "notes": "Legacy image. Build command reconstructs the workload. Complete original acquisition command was not retained."
+    },
+    {
+      "name": "fat32",
+      "path": "$SUTRAM_BENCH_HOME/images/fat32.img",
+      "bytes": 1258291200,
+      "sha256": "28914f3cd310d9a6e9e351123e6e8f1fe7be623ec1fde1c03f94585551db969d",
+      "depends_on": [],
+      "byte_reproducible": false,
+      "build_command": null,
+      "synthetic": true,
+      "notes": "Historical attached-device recipe (reference only, do not run): sutram-gate bench bash \"$REPO/bench/scripts/corpus/build_hdiutil.sh\" \"MS-DOS FAT32\" \"$SUTRAM_BENCH_HOME/images/fat32.img\" 1200m 80000 8000 1337"
+    },
+    {
+      "name": "fat32-e01",
+      "path": "$SUTRAM_BENCH_HOME/images/fat32.E01",
+      "bytes": 209543608,
+      "sha256": "a60318a9aa90c44cbdea4b02a22fd04aeae5e614e4aa205daecec19be1d2e8d0",
+      "depends_on": [
+        "fat32"
+      ],
+      "byte_reproducible": false,
+      "build_command": "bash \"$REPO/bench/scripts/corpus/build_e01.sh\" \"$SUTRAM_BENCH_HOME/images/fat32.img\" \"$SUTRAM_BENCH_HOME/images/fat32\" fast",
+      "synthetic": true,
+      "notes": "Legacy image. Build command reconstructs the workload. Complete original acquisition command was not retained."
+    },
+    {
+      "name": "hfs",
+      "path": "$SUTRAM_BENCH_HOME/images/hfs.img",
+      "bytes": 1048576000,
+      "sha256": "65c6fbb3fdf0ca18e38d25ab9446a47f2e3d0d4d10c115eda702044a62de4ab3",
+      "depends_on": [],
+      "byte_reproducible": false,
+      "build_command": null,
+      "synthetic": true,
+      "notes": "Historical attached-device recipe (reference only, do not run): sutram-gate bench bash \"$REPO/bench/scripts/corpus/build_hdiutil.sh\" \"Journaled HFS+\" \"$SUTRAM_BENCH_HOME/images/hfs.img\" 1000m 100000 10000 1337"
+    },
+    {
+      "name": "ntfs",
+      "path": "$SUTRAM_BENCH_HOME/images/ntfs.img",
+      "bytes": 1319854080,
+      "sha256": "ae0acb1a2e2874e0bbf028555e9f05ffcda41df42d9e19faaa937d362b50dd59",
+      "depends_on": [],
+      "byte_reproducible": false,
+      "build_command": "bash \"$REPO/bench/scripts/corpus/build_ntfs.sh\" \"$SUTRAM_BENCH_HOME/images/ntfs.img\" 1000000 100000",
+      "synthetic": true,
+      "notes": "Synthetic MFT generator with abbreviated directory indexes; the current recipe has not been verified to reproduce the retained image byte for byte."
+    }
+  ]
+}

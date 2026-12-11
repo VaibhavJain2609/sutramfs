@@ -31,6 +31,7 @@ sutram-ntfs = { path = "../sutram-ntfs", version = "0.1" }
 sutram-apfs = { path = "../sutram-apfs", version = "0.1" }
 
 [dev-dependencies]
+sutram-analyze = { path = "../sutram-analyze", version = "0.1" }
 # Used only by the sibling parser test-corpus builders that tests/smoke.rs
 # reuses via #[path] (btrfs checksums/zlib extents, hfs decmpfs payloads).
 crc32fast = "1"
