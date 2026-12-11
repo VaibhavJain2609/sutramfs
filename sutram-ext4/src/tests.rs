@@ -91,14 +91,65 @@ fn ext4_nsec_timestamps() {
     let ts = inode::ext4_ts(1_705_314_620, 500_000_000 << 2, "ext4-mtime");
     assert_eq!(ts.value, Some(1_705_314_620_500_000_000));
     assert_eq!(ts.granularity, std::time::Duration::from_nanos(1));
-    // epoch extension bits: extra&3 << 32
+    // Like the kernel: signed 32-bit seconds plus (extra & 3) << 32.
+    // 0xFFFF_FFFF is -1 s; epoch 1 adds 2^32 s → 2^32 - 1 s.
     let ts2 = inode::ext4_ts(0xFFFF_FFFF, 1, "ext4-atime");
-    assert_eq!(
-        ts2.value,
-        Some(((0xFFFF_FFFFi64) | (1i64 << 32)) * 1_000_000_000)
-    );
-    // zeroed → unset
-    assert_eq!(inode::ext4_ts(0, 0, "ext4-ctime").value, None);
+    assert_eq!(ts2.value, Some(((1i64 << 32) - 1) * 1_000_000_000));
+    // A stored zero is a present epoch time, not "unset".
+    assert_eq!(inode::ext4_ts(0, 0, "ext4-ctime").value, Some(0));
+}
+
+#[test]
+fn ext4_pre_1970_seconds_are_signed() {
+    // epoch 0, i32 seconds -1 → 1969-12-31T23:59:59Z.
+    let ts = inode::ext4_ts(-1i32 as u32, 0, "ext4-mtime");
+    assert_eq!(ts.value, Some(-1_000_000_000));
+    // With nanoseconds and no epoch bits: -2^31 s + 0.25 s.
+    let ts = inode::ext4_ts(0x8000_0000, 250_000_000 << 2, "ext4-mtime");
+    assert_eq!(ts.value, Some(-(1i64 << 31) * 1_000_000_000 + 250_000_000));
+}
+
+#[test]
+fn ext4_post_2038_seconds_use_the_epoch_bits() {
+    // epoch 1, i32 seconds -2^31 → 2^31 s = 2038-01-19T03:14:08Z.
+    let ts = inode::ext4_ts(0x8000_0000, 1, "ext4-mtime");
+    assert_eq!(ts.value, Some((1i64 << 31) * 1_000_000_000));
+    // epoch 1, seconds 0 → 2^32 s = 2106-02-07T06:28:16Z.
+    let ts = inode::ext4_ts(0, 1, "ext4-mtime");
+    assert_eq!(ts.value, Some((1i64 << 32) * 1_000_000_000));
+}
+
+#[test]
+fn zeroed_inode_reports_every_stored_time_at_the_epoch() {
+    // One rule for mtime, atime, ctime and crtime: a field the inode
+    // stores is present, even when all of its bits are zero.
+    let mut raw = vec![0u8; 256];
+    w16(&mut raw, 0x00, 0x8000 | 0o644);
+    w16(&mut raw, 0x80, 32); // i_extra_isize covers the crtime fields
+    let ino = Inode::parse(&raw, 42, 0).unwrap();
+    let t = ino.timestamps();
+    for (name, ts) in [
+        ("modified", t.modified),
+        ("accessed", t.accessed),
+        ("changed", t.changed),
+        ("created", t.created),
+    ] {
+        let ts = ts.unwrap_or_else(|| panic!("{name} missing"));
+        assert_eq!(ts.value, Some(0), "{name}");
+        assert_eq!(ts.raw_value, 0, "{name}");
+    }
+    // dtime 0 means "not deleted", not a deletion at the epoch.
+    assert!(t.deleted.is_none() || t.deleted.unwrap().value.is_none());
+}
+
+#[test]
+fn zero_inode_mtime_is_present_at_the_unix_epoch() {
+    let ino = mk_inode_with_extents(&[(0, 1, 100)]);
+    let timestamps = ino.timestamps();
+    let modified = timestamps.modified.unwrap();
+    assert_eq!(modified.value, Some(0));
+    assert_eq!(modified.raw_value, 0);
+    assert_eq!(timestamps.deleted.unwrap().value, None);
 }
 
 #[test]

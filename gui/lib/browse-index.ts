@@ -96,10 +96,13 @@ export function browseOrder(sortKey: SortKey, asc: boolean): Derive<BrowseRows, 
     switch (sortKey) {
       case "size": return (a.size - b.size) * d;
       case "mtime": {
-        // An absent timestamp always goes last, including in descending order.
+        // Present-zero evidence stays first and absent timestamps stay last
+        // in both directions. Sort other timestamps chronologically.
         const am = a.timestamps.modified, bm = b.timestamps.modified;
         if (am.has_value !== bm.has_value) return am.has_value ? -1 : 1;
-        return ((am.unix_nanos || 0) - (bm.unix_nanos || 0)) * d;
+        if (!am.has_value) return 0;
+        return Number(bm.unix_nanos === 0) - Number(am.unix_nanos === 0) ||
+          ((am.unix_nanos || 0) - (bm.unix_nanos || 0)) * d;
       }
       case "state": return entryState(a).localeCompare(entryState(b)) * d;
       default: return (a.name || a.path).localeCompare(b.name || b.path) * d;

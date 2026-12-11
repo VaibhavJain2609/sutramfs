@@ -26,15 +26,14 @@ import { errMsg, isAbort } from "./format";
 import {
   caseIdFor,
   caseKey,
+  caseRecentsKey,
   imageBookmarksKey,
-  LEGACY_KEYS,
   migrateLegacyKeys,
-  RECENTS_KEY,
   removeKeys,
   sessionExportsKey,
   sessionLogKey,
 } from "./case";
-import type { CarveHit, FsEntry, RemnantRecord } from "./types";
+import type { CarveHit, FsEntry, MountInfo, RemnantRecord } from "./types";
 import {
   appendWalk, deriveView, newWalkSnapshot, projectWalk, walkEntries,
   type Derive, type WalkProjection, type WalkSnapshot,
@@ -130,13 +129,19 @@ interface Ctx {
    */
   addLog: (what: string, forCase?: string) => void;
   exports: ExportRecord[];
-  addExport: (r: ExportRecord) => void;
+  /**
+   * Record an export in the current case, or in `forCase` (the caseId when
+   * the export started) so one that finishes after a case switch stays with
+   * the case it came from.
+   */
+  addExport: (r: ExportRecord, forCase?: string) => void;
   /** Last carve result, or null when it belongs to another volume. */
   carve: CarveResult | null;
   setCarve: (r: CarveResult | null) => void;
   /**
    * Start a carve run: returns a setter that only writes while this run is
-   * the newest and its volume was not unmounted in between.
+   * the newest and the selected volume and mounts did not change in between
+   * (no switch, unmount or remount while it ran).
    */
   claimCarve: () => (r: CarveResult) => boolean;
   /** Last remnant scan, or null when it belongs to another volume. */
@@ -193,6 +198,11 @@ export function scanMatchesVolume(
   return r.partition === "" || sel.partition === undefined || String(sel.partition) === r.partition;
 }
 
+/** Changes when a mount is replaced, including a remount under the same id. */
+function mountFingerprint(m: MountInfo): string {
+  return `${m.id}\u0000${m.image}\u0000${m.partition ?? ""}\u0000${m.offset}\u0000${m.expires_at_unix}`;
+}
+
 export function bookmarkKey(mount: string, path: string) {
   return `${mount}::${path}`;
 }
@@ -214,9 +224,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   // Case scope: bookmarks are stored per evidence image and only those of
   // currently mounted images are loaded.
   const imagesKey = useMemo(() => [...new Set(mounts.map((m) => m.image))].sort().join("\n"), [mounts]);
-  const caseId = useMemo(() => caseIdFor(imagesKey ? imagesKey.split("\n") : []), [imagesKey]);
+  const caseId = useMemo(() => caseIdFor(mounts.map((m) => m.image)), [mounts]);
   const imageOf = useRef<Map<string, string>>(new Map());
   imageOf.current = new Map(mounts.map((m) => [m.id, m.image]));
+  // Scope of a carve/remnant run: the selected volume and every mount's
+  // fingerprint. A run that finishes in another scope must not write (BUG-016).
+  const scope = useRef("");
+  scope.current = [volume, ...mounts.map(mountFingerprint)].join("\n");
 
   useEffect(() => {
     const images = imagesKey ? imagesKey.split("\n") : [];
@@ -289,8 +303,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const addExport = useCallback((r: ExportRecord) => {
-    const target = caseRef.current;
+  const addExport = useCallback((r: ExportRecord, forCase?: string) => {
+    const target = forCase ?? caseRef.current;
+    if (target !== caseRef.current) {
+      // Another case is open now: file the record with its own case.
+      if (!target) {
+        pendingExports.current = [r, ...pendingExports.current].slice(0, 500);
+      } else {
+        const key = sessionExportsKey(target);
+        save(sessionStorage, key, [r, ...load<ExportRecord[]>(sessionStorage, key, [])].slice(0, 500));
+      }
+      return;
+    }
     if (!target) pendingExports.current = [r, ...pendingExports.current].slice(0, 500);
     setExports((prev) => {
       const next = [r, ...prev].slice(0, 500);
@@ -391,11 +415,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   // fingerprint (the daemon issues a fresh expiry on every mount).
   const mountSig = useRef<Map<string, string>>(new Map());
   useEffect(() => {
-    const sigs = new Map(mounts.map((m) => [m.id, `${m.image}\u0000${m.partition ?? ""}\u0000${m.offset}\u0000${m.expires_at_unix}`]));
+    const sigs = new Map(mounts.map((m) => [m.id, mountFingerprint(m)]));
     const gone: string[] = [];
     for (const [id, sig] of mountSig.current) if (sigs.get(id) !== sig) gone.push(id);
     const goneImages = new Set(
-      gone.map((id) => mountSig.current.get(id)?.split("\u0000")[0] ?? "").filter(Boolean),
+      gone.map((id) => mountSig.current.get(id)?.split("\u0000")[1] ?? "").filter(Boolean),
     );
     mountSig.current = sigs;
     if (!gone.length) return;
@@ -434,16 +458,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const claimCarve = useCallback(() => {
     const tok = ++carveTok.current;
+    const claimed = scope.current;
     return (r: CarveResult) => {
-      if (carveTok.current !== tok) return false;
+      if (carveTok.current !== tok || scope.current !== claimed) return false;
       setCarveRaw(r);
       return true;
     };
   }, []);
   const claimRemnants = useCallback(() => {
     const tok = ++remnantTok.current;
+    const claimed = scope.current;
+    // The scan publishes partial results as it runs. If its scope changes,
+    // remove the last one it wrote, so it is not left "in progress".
+    let written: RemnantResult | null = null;
     return (r: RemnantResult) => {
       if (remnantTok.current !== tok) return false;
+      if (scope.current !== claimed) {
+        const stale = written;
+        written = null;
+        if (stale) setRemnantsRaw((cur) => (cur === stale ? null : cur));
+        return false;
+      }
+      written = r;
       setRemnantsRaw(r);
       return true;
     };
@@ -470,9 +506,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const images = imagesKey ? imagesKey.split("\n") : [];
     removeKeys([
       ...images.map(imageBookmarksKey),
-      ...(caseId ? [caseKey(caseId, "report-summary"), caseKey(caseId, "report-off")] : []),
-      RECENTS_KEY,
-      ...LEGACY_KEYS,
+      ...(caseId ? [caseKey(caseId, "report-summary"), caseKey(caseId, "report-off"), caseRecentsKey(caseId)] : []),
     ]);
     if (caseId) {
       try {

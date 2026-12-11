@@ -81,6 +81,8 @@ fn identical_images_clean() {
 fn json_and_text_outputs() {
     let d = differ();
     let j = d.to_json();
+    let rendered: serde_json::Value = serde_json::from_str(&j).expect("valid image diff JSON");
+    assert!(rendered.get("schema_version").is_none());
     for needle in [
         "\"added\":[",
         "\"/NEWFILE.TXT\"",

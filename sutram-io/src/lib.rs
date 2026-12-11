@@ -34,6 +34,7 @@
 
 #![forbid(unsafe_code)]
 
+mod cached;
 mod error;
 pub mod le;
 mod partition;
@@ -75,13 +76,17 @@ pub mod qcow2;
 /// [`image::open_image`] into one [`ByteSource`].
 pub mod image;
 
+pub use cached::CachedSource;
 pub use error::{Error, Result};
 pub use image::open_image;
 pub use partition::{
     open_partitions, partitions, Partition, PartitionSource, TableKind,
 };
 pub use source::{into_arc, ByteSource, FileSource, SourceReader};
-pub use views::{detect_split, ConcatSource, OffsetView, SparseExtent, SparseFile, SparseKind};
+pub use views::{
+    detect_split, ConcatSource, OffsetView, SparseCrc32Check, SparseCrc32Scope, SparseExtent,
+    SparseFile, SparseKind,
+};
 
 #[cfg(test)]
 mod tests;

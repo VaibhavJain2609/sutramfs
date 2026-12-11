@@ -14,6 +14,7 @@ categories = ["filesystem", "parsing"]
 exclude = ["fuzz/"]
 
 [dependencies]
+sha2 = "0.10"
 sutram-io = { path = "../sutram-io", version = "0.1" }
 sutram-fs = { path = "../sutram-fs", version = "0.1" }
 sutram-magic = { path = "../sutram-magic", version = "0.1" }

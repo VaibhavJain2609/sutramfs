@@ -242,18 +242,23 @@ pub fn put_data(img: &mut [u8], blk: u32, data: &[u8]) {
     img[o..o + data.len()].copy_from_slice(data);
 }
 
-/// Fill in the superblock, GDT and bitmaps' fixed parts shared by both
-/// corpus builders. Returns the image.
-fn base_image(feature_compat: u32, feature_incompat: u32, feature_ro: u32) -> Vec<u8> {
-    let mut img = vec![0u8; TOTAL_BLOCKS as usize * BLK];
+/// Initialize a single-group image's superblock and GDT pointers.
+fn single_group_image(
+    total_blocks: u32,
+    inodes: u32,
+    feature_compat: u32,
+    feature_incompat: u32,
+    feature_ro: u32,
+) -> Vec<u8> {
+    let mut img = vec![0u8; total_blocks as usize * BLK];
     let sb = 1024usize;
-    w32(&mut img, sb, IPG); // s_inodes_count = 64
-    w32(&mut img, sb + 4, TOTAL_BLOCKS);
+    w32(&mut img, sb, inodes); // s_inodes_count
+    w32(&mut img, sb + 4, total_blocks);
     w32(&mut img, sb + 0x14, 1); // s_first_data_block
     // s_log_block_size (0x18) = 0 → 1 KiB
     w32(&mut img, sb + 0x20, BPG); // s_blocks_per_group
     w32(&mut img, sb + 0x24, BPG); // s_clusters_per_group
-    w32(&mut img, sb + 0x28, IPG); // s_inodes_per_group
+    w32(&mut img, sb + 0x28, inodes); // s_inodes_per_group
     w32(&mut img, sb + 0x2C, 1_705_314_620); // s_mtime
     w32(&mut img, sb + 0x30, 1_705_314_620); // s_wtime
     w16(&mut img, sb + 0x34, 3); // s_mnt_count
@@ -272,7 +277,6 @@ fn base_image(feature_compat: u32, feature_incompat: u32, feature_ro: u32) -> Ve
     }
     img[sb + 0x78..sb + 0x78 + 8].copy_from_slice(b"EXT4TEST");
     img[sb + 0x88..sb + 0x88 + 13].copy_from_slice(b"/mnt/evidence");
-    w32(&mut img, sb + 0xE8, 26); // s_last_orphan
     w16(&mut img, sb + 0xFE, 32); // s_desc_size
     w32(&mut img, sb + 0x108, 1_705_000_000); // s_mkfs_time
 
@@ -281,7 +285,14 @@ fn base_image(feature_compat: u32, feature_incompat: u32, feature_ro: u32) -> Ve
     w32(&mut img, gd, BBM_BLK);
     w32(&mut img, gd + 4, IBM_BLK);
     w32(&mut img, gd + 8, ITABLE_BLK);
-    w16(&mut img, gd + 0x10, 3); // used_dirs
+    img
+}
+
+/// Initialize the metadata and reserved allocation bits for the small corpora.
+fn base_image(feature_compat: u32, feature_incompat: u32, feature_ro: u32) -> Vec<u8> {
+    let mut img = single_group_image(TOTAL_BLOCKS, IPG, feature_compat, feature_incompat, feature_ro);
+    w32(&mut img, 1024 + 0xE8, 26); // s_last_orphan
+    w16(&mut img, blk_off(GDT_BLK) + 0x10, 3); // used_dirs
 
     // Block bitmap: metadata 0..=20 + tail padding beyond the image.
     for b in 0..=20u32 {
@@ -307,6 +318,10 @@ fn finalize_counts(img: &mut [u8]) {
     let free_inodes = (0..IPG)
         .filter(|&i| ibm[i as usize / 8] & (1 << (i % 8)) == 0)
         .count() as u32;
+    write_free_counts(img, free_blocks, free_inodes);
+}
+
+fn write_free_counts(img: &mut [u8], free_blocks: u32, free_inodes: u32) {
     w32(img, 1024 + 0x0C, free_blocks);
     w32(img, 1024 + 0x10, free_inodes);
     let gd = blk_off(GDT_BLK);
@@ -622,6 +637,135 @@ pub fn build_ext4() -> Vec<u8> {
     write_journal(&mut img);
     write_xattrs(&mut img);
     finalize_counts(&mut img);
+    img
+}
+
+pub const WALK_DIRS: u32 = 48;
+pub const WALK_FILES_PER_DIR: u32 = 48;
+
+/// Single-group ext4 walk corpus: 48 directories with 48 distinct files each,
+/// plus an unlinked, recoverable inode. The inode table, directories and file
+/// extents occupy separate contiguous regions across a roughly 3 MiB image.
+pub fn build_ext4_walk() -> Vec<u8> {
+    const FIRST_DIR_INO: u32 = 11;
+    const FIRST_FILE_INO: u32 = FIRST_DIR_INO + WALK_DIRS;
+    const FILES: u32 = WALK_DIRS * WALK_FILES_PER_DIR;
+    const DELETED_INO: u32 = FIRST_FILE_INO + FILES;
+    const INODES: u32 = 2560;
+    const ROOT_BLOCK: u32 = ITABLE_BLK + INODES * INODE_SIZE as u32 / BLK as u32;
+    const FIRST_FILE_BLOCK: u32 = ROOT_BLOCK + 1 + WALK_DIRS;
+    const DELETED_BLOCK: u32 = FIRST_FILE_BLOCK + FILES;
+    const FIRST_DATA_BLOCK: u32 = 1; // for 1 KiB ext4 blocks
+    const BLOCKS: u32 = DELETED_BLOCK + 2;
+    const TIME: u32 = 1_705_314_620;
+    const DOTS: usize = 24;
+    const DIR_REC: usize = 16; // 8-byte header + "dir-NN" + padding
+    const FILE_REC: usize = 20; // 8-byte header + "file-NN.txt" + padding
+
+    const INCOMPAT: u32 = 0x0002 | 0x0040; // filetype|extents
+    const RO: u32 = 0x0002 | 0x0040; // large_file|extra_isize
+    let mut img = single_group_image(BLOCKS, INODES, 0, INCOMPAT, RO);
+    let gdt = blk_off(GDT_BLK);
+    w16(&mut img, gdt + 0x10, (1 + WALK_DIRS) as u16); // used_dirs
+    // Group 0 starts at s_first_data_block; bit 0 describes block 1.
+    // Leave a free block after the deleted extent so it also reads as free
+    // under the walk's current absolute block indexing for group 0.
+    for bit in (0..DELETED_BLOCK - FIRST_DATA_BLOCK).chain(BLOCKS - FIRST_DATA_BLOCK..BPG) {
+        set_bit(&mut img, BBM_BLK, bit);
+    }
+    for ino in 1..DELETED_INO {
+        set_inode_bit(&mut img, ino);
+    }
+    for bit in INODES..BLK as u32 * 8 {
+        set_bit(&mut img, IBM_BLK, bit); // padding past the inode table
+    }
+    write_free_counts(&mut img, BLOCKS - DELETED_BLOCK, INODES - (DELETED_INO - 1));
+
+    let put_single_block_inode = |img: &mut [u8], ino, mode, block, size, links, dtime| {
+        put_inode(
+            img,
+            ino,
+            mode,
+            size,
+            links,
+            2,
+            EXT4_EXTENTS_FL,
+            extent_root(&[(0, 1, u64::from(block))]),
+            dtime,
+            TIME,
+            0,
+            None,
+            0,
+        );
+    };
+    put_single_block_inode(
+        &mut img,
+        2,
+        0o40755,
+        ROOT_BLOCK,
+        BLK as u64,
+        (2 + WALK_DIRS) as u16,
+        0,
+    );
+    put_dirent(&mut img, ROOT_BLOCK, 0, 2, 12, b".", FT_DIR);
+    put_dirent(&mut img, ROOT_BLOCK, 12, 2, 12, b"..", FT_DIR);
+    for dir in 0..WALK_DIRS {
+        let dir_ino = FIRST_DIR_INO + dir;
+        let dir_block = ROOT_BLOCK + 1 + dir;
+        let pos = DOTS + dir as usize * DIR_REC;
+        let rec_len = if dir + 1 == WALK_DIRS {
+            BLK - pos
+        } else {
+            DIR_REC
+        };
+        put_dirent(
+            &mut img,
+            ROOT_BLOCK,
+            pos,
+            dir_ino,
+            rec_len as u16,
+            format!("dir-{dir:02}").as_bytes(),
+            FT_DIR,
+        );
+        put_single_block_inode(&mut img, dir_ino, 0o40755, dir_block, BLK as u64, 2, 0);
+        put_dirent(&mut img, dir_block, 0, dir_ino, 12, b".", FT_DIR);
+        put_dirent(&mut img, dir_block, 12, 2, 12, b"..", FT_DIR);
+        for file in 0..WALK_FILES_PER_DIR {
+            let index = dir * WALK_FILES_PER_DIR + file;
+            let ino = FIRST_FILE_INO + index;
+            let block = FIRST_FILE_BLOCK + index;
+            let pos = DOTS + file as usize * FILE_REC;
+            let rec_len = if file + 1 == WALK_FILES_PER_DIR {
+                BLK - pos
+            } else {
+                FILE_REC
+            };
+            put_dirent(
+                &mut img,
+                dir_block,
+                pos,
+                ino,
+                rec_len as u16,
+                format!("file-{file:02}.txt").as_bytes(),
+                FT_REG,
+            );
+            let data = format!("contents of dir-{dir:02}/file-{file:02}.txt\n");
+            put_single_block_inode(&mut img, ino, 0o100644, block, data.len() as u64, 1, 0);
+            put_data(&mut img, block, data.as_bytes());
+        }
+    }
+
+    let deleted_data = b"deleted file contents\n";
+    put_single_block_inode(
+        &mut img,
+        DELETED_INO,
+        0o100644,
+        DELETED_BLOCK,
+        deleted_data.len() as u64,
+        0,
+        TIME + 1,
+    );
+    put_data(&mut img, DELETED_BLOCK, deleted_data);
     img
 }
 

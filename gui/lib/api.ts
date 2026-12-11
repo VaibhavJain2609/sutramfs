@@ -297,6 +297,33 @@ function browserDownload(href: string, name: string) {
 const readUrl = (handle: string, path: string, extra = "") =>
   `/api/read?handle=${encodeURIComponent(handle)}&path=${encodeURIComponent(path)}${extra}`;
 
+/**
+ * The pinned read selector for one walk record: `entry:<id>:<offset>:<state>:<path>`.
+ * The daemon reads exactly that record, so a live file or another deleted
+ * record with the same path cannot stand in for it, even after an incomplete
+ * walk. Null when the row carries no exact identity (older saved rows): never
+ * guess a rounded ID/offset. Callers then read by path, with its limits.
+ */
+export function entrySelector(entry: FsEntry): string | null {
+  let reference = entry.entry_ref;
+  if (!reference) {
+    if (
+      !Number.isSafeInteger(entry.entry_id) ||
+      !Number.isSafeInteger(entry.disk_offset) ||
+      (entry.status !== "live" && entry.status !== "deleted")
+    ) {
+      return null;
+    }
+    reference = `entry:${entry.entry_id}:${entry.disk_offset}:${entry.status}`;
+  }
+  return `${reference}:${entry.path}`;
+}
+
+/** Why a row without exact identity cannot be recovered as that record. */
+export function missingIdentity(entry: FsEntry): string {
+  return `Rescan the volume to recover ${entry.path}: exact entry identity is missing`;
+}
+
 // ---------------------------------------------------------------------------
 // API
 // ---------------------------------------------------------------------------
@@ -419,6 +446,7 @@ export const api = {
    * Save one file from a mount. Desktop: native save dialog, Rust streams
    * the recoverable bytes to disk and returns size + SHA-256. Browser:
    * triggers a download. Resolves null if the user cancelled the dialog.
+   * `path` may be an entrySelector(), which reads exactly that record.
    */
   saveEntry: async (
     handle: string,
@@ -431,7 +459,9 @@ export const api = {
         args: { handle, path, suggested_name: name },
       });
     }
-    browserDownload(readUrl(handle, path, "&download=1"), name);
+    // An entry selector names the download separately from the lookup.
+    const filename = path.startsWith("entry:") ? `&filename=${encodeURIComponent(name)}` : "";
+    browserDownload(readUrl(handle, path, `&download=1${filename}`), name);
     return { path: null, bytes: null, sha256: null };
   },
 
@@ -462,20 +492,9 @@ export const api = {
   /** Export the selected records, not whichever entries resolve at their paths. */
   recoverEntries: (handle: string, entries: FsEntry[], opts: ExportOptions = {}): Promise<ExportResult | null> => {
     const sources = entries.map((entry) => {
-      let reference = entry.entry_ref;
-      if (!reference) {
-        // Older saved rows did not store a lossless selector. Never guess a
-        // rounded ID/offset or fall back to reading by path.
-        if (
-          !Number.isSafeInteger(entry.entry_id) ||
-          !Number.isSafeInteger(entry.disk_offset) ||
-          (entry.status !== "live" && entry.status !== "deleted")
-        ) {
-          throw new Error(`Rescan the volume to recover ${entry.path}: exact entry identity is missing`);
-        }
-        reference = `entry:${entry.entry_id}:${entry.disk_offset}:${entry.status}`;
-      }
-      return { reference: `${reference}:${entry.path}`, path: entry.path };
+      const reference = entrySelector(entry);
+      if (!reference) throw new Error(missingIdentity(entry));
+      return { reference, path: entry.path };
     });
     return api.exportEntries(handle, sources, opts);
   },

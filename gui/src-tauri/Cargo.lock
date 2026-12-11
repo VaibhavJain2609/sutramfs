@@ -3559,6 +3559,7 @@ dependencies = [
 name = "sutram-io"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "miniz_oxide 0.9.1",
 ]
 
@@ -3580,6 +3581,7 @@ dependencies = [
 name = "sutram-part"
 version = "0.1.0"
 dependencies = [
+ "sha2 0.10.9",
  "sutram-fs",
  "sutram-io",
  "sutram-magic",

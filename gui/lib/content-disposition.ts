@@ -10,8 +10,14 @@
 export function cleanName(name: string): string {
   // Lone surrogates cannot be UTF-8 encoded; toWellFormed replaces them.
   const wf = typeof name.toWellFormed === "function" ? name.toWellFormed() : name;
-  // eslint-disable-next-line no-control-regex
-  const s = wf.replace(/[\u0000-\u001f\u007f-\u009f/\\]/g, "_").trim();
+  // Bidi/format hazards are dropped outright, as Tauri's safe_file_name and
+  // is_line_hazard do: they can reorder how a name displays (U+202E turns
+  // "invoice\u202Efdp.exe" into "invoiceexe.pdf"). Plain controls become '_'.
+  const s = wf
+    .replace(/[\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f/\\]/g, "_")
+    .trim();
   return s === "" || s === "." || s === ".." ? "file" : s;
 }
 

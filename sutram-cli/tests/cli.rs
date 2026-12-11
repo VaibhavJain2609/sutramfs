@@ -56,6 +56,24 @@ fn detect_lists_all_parsers_sorted() {
 }
 
 #[test]
+fn opt_in_read_cache_preserves_raw_image_output() {
+    let img = common::temp_image(&common::fat12(), "read-cache");
+    let args = ["ls", img.path().to_str().unwrap(), "-t", "fat", "-o", "csv"];
+    let direct = ok(sutramfs()
+        .env_remove("SUTRAM_READ_CACHE")
+        .args(args)
+        .output()
+        .unwrap());
+    let cached = ok(sutramfs()
+        .env("SUTRAM_READ_CACHE", "1")
+        .args(args)
+        .output()
+        .unwrap());
+    assert!(!direct.is_empty());
+    assert_eq!(cached, direct);
+}
+
+#[test]
 fn detect_empty_image_still_exits_zero() {
     let img = common::temp_image(&[], "empty");
     let s = ok(run(&["detect", img.path().to_str().unwrap()]));

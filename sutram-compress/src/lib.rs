@@ -16,6 +16,7 @@
 //! | [`lzvn`]   | Apple LZVN                               | HFS+/APFS decmpfs        |
 //! | [`lzfse`]  | Apple LZFSE — *stub* (see README)        | decmpfs types 11/12      |
 //! | [`lz4`]    | LZ4 block + frame                        | f2fs, squashfs           |
+//! | [`snappy`] | Raw Snappy block                         | No in-tree callers       |
 //! | [`zlib`]   | zlib / raw DEFLATE (via `miniz_oxide`)   | decmpfs, EWF, …          |
 //! | [`zstd`]   | Zstandard (via `ruzstd`, feature `zstd`) | btrfs, squashfs          |
 //!
@@ -38,6 +39,7 @@ pub mod lznt1;
 pub mod lzo1x;
 pub mod lzfse;
 pub mod lzvn;
+pub mod snappy;
 pub mod zlib;
 pub mod zstd;
 

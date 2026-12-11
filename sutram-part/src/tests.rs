@@ -6,7 +6,9 @@ use std::sync::Arc;
 use sutram_io::ByteSource;
 
 use crate::fbe::{find_crypt_footer, CRYPT_FOOTER_OFFSET, CRYPT_FTR_MAGIC};
-use crate::names::{classify_name, has_slot_suffix, notable_flag, split_slot_suffix, PartitionRole};
+use crate::names::{
+    classify_name, has_slot_suffix, notable_flag, split_slot_suffix, PartitionRole,
+};
 use crate::sparse::{inspect_sparse, is_android_sparse, open_sparse};
 use crate::vbmeta::{self, DmVerityState, VbmetaDescriptor};
 
@@ -239,7 +241,7 @@ fn hashtree_descriptor(name: &str) -> Vec<u8> {
     // partition_name/salt/root_digest at offset 164.
     let fixed = 164usize;
     let name_b = name.as_bytes();
-    let payload = fixed + name_b.len();
+    let payload = fixed + name_b.len() + 32 + 32;
     let padded = payload.next_multiple_of(8);
     let mut d = Vec::with_capacity(16 + padded);
     d.extend_from_slice(&1u64.to_be_bytes()); // tag HASHTREE
@@ -319,7 +321,7 @@ fn property_descriptor(key: &str, value: &[u8]) -> Vec<u8> {
 fn hash_descriptor(name: &str) -> Vec<u8> {
     let fixed = 116usize;
     let name_b = name.as_bytes();
-    let payload = fixed + name_b.len();
+    let payload = fixed + name_b.len() + 4 + 32;
     let padded = payload.next_multiple_of(8);
     let mut d = Vec::with_capacity(16 + padded);
     d.extend_from_slice(&2u64.to_be_bytes()); // tag HASH
@@ -447,17 +449,15 @@ fn crypt_footer_detected() {
 
 #[test]
 fn vbmeta_pubkey_size_field_not_offset() {
-    // public_key_size lives at header+64; +72 is public_key_offset.
-    // A blob with a key at aux-offset 0 (offset field = 0) must still
-    // report has_public_key from the size field.
+    // public_key_offset is at +64 and public_key_size is at +72.
+    // A key at auxiliary offset 0 must still be reported from its size.
     let mut img = vbmeta_image(0, 0, &[]);
-    w64be(&mut img, 64, 2048); // public_key_size
-                               // public_key_offset @72 stays 0.
+    w64be(&mut img, 72, 2048); // public_key_size
     let info = vbmeta::parse(&img.as_slice()).unwrap();
     assert!(info.has_public_key);
     // Size 0 with a nonzero offset → no key.
     let mut img = vbmeta_image(0, 0, &[]);
-    w64be(&mut img, 72, 4096); // public_key_offset only
+    w64be(&mut img, 64, 4096); // public_key_offset only
     let info = vbmeta::parse(&img.as_slice()).unwrap();
     assert!(!info.has_public_key);
 }
@@ -470,40 +470,85 @@ fn vbmeta_pubkey_size_field_not_offset() {
 fn partition_role_full_table() {
     use crate::names::PartitionRole::*;
     let cases: &[(&str, PartitionRole)] = &[
-        ("boot", Boot), ("boot_a", Boot), ("Boot_A", Boot),
+        ("boot", Boot),
+        ("boot_a", Boot),
+        ("Boot_A", Boot),
         ("recovery", Recovery),
-        ("init_boot", InitBoot), ("init_boot_b", InitBoot),
-        ("vendor_boot", VendorBoot), ("vendor_kernel_boot", VendorBoot),
-        ("vbmeta", Vbmeta), ("vbmeta_system", Vbmeta),
-        ("vbmeta_vendor", Vbmeta), ("vbmeta_vendor_dlkm", Vbmeta),
+        ("init_boot", InitBoot),
+        ("init_boot_b", InitBoot),
+        ("vendor_boot", VendorBoot),
+        ("vendor_kernel_boot", VendorBoot),
+        ("vbmeta", Vbmeta),
+        ("vbmeta_system", Vbmeta),
+        ("vbmeta_vendor", Vbmeta),
+        ("vbmeta_vendor_dlkm", Vbmeta),
         ("vbmeta_system_dlkm", Vbmeta),
-        ("dtbo", Dtbo), ("dtbo_a", Dtbo),
-        ("super", Super), ("SUPER", Super),
-        ("system", System), ("system_ext", System), ("system_other", System),
-        ("vendor", Vendor), ("vendor_other", Vendor),
-        ("product", Product), ("odm", Odm),
-        ("vendor_dlkm", Dlkm), ("system_dlkm", Dlkm), ("odm_dlkm", Dlkm), ("dlkm", Dlkm),
-        ("userdata", Userdata), ("data", Userdata), ("userdata_orig", Userdata),
+        ("dtbo", Dtbo),
+        ("dtbo_a", Dtbo),
+        ("super", Super),
+        ("SUPER", Super),
+        ("system", System),
+        ("system_ext", System),
+        ("system_other", System),
+        ("vendor", Vendor),
+        ("vendor_other", Vendor),
+        ("product", Product),
+        ("odm", Odm),
+        ("vendor_dlkm", Dlkm),
+        ("system_dlkm", Dlkm),
+        ("odm_dlkm", Dlkm),
+        ("dlkm", Dlkm),
+        ("userdata", Userdata),
+        ("data", Userdata),
+        ("userdata_orig", Userdata),
         ("metadata", Metadata),
-        ("persist", Persist), ("persistbak", Persist), ("persist_backup", Persist),
-        ("cache", Cache), ("misc", Misc),
-        ("modem", Modem), ("radio", Modem), ("modemst1", Modem),
-        ("modemst2", Modem), ("fsg", Modem), ("modem_a", Modem),
-        ("md1img", Modem), ("mdm1m9kefs1", Modem),
+        ("persist", Persist),
+        ("persistbak", Persist),
+        ("persist_backup", Persist),
+        ("cache", Cache),
+        ("misc", Misc),
+        ("modem", Modem),
+        ("radio", Modem),
+        ("modemst1", Modem),
+        ("modemst2", Modem),
+        ("fsg", Modem),
+        ("modem_a", Modem),
+        ("md1img", Modem),
+        ("mdm1m9kefs1", Modem),
         ("frp", Frp),
-        ("splash", Logo), ("logo", Logo), ("bootlogo", Logo), ("imagefv", Logo),
+        ("splash", Logo),
+        ("logo", Logo),
+        ("bootlogo", Logo),
+        ("imagefv", Logo),
         // Bootloader-chain prefix families.
-        ("xbl", Bootloader), ("xbl_2", Bootloader), ("aboot", Bootloader),
-        ("sbl1", Bootloader), ("bl31", Bootloader), ("bl2", Bootloader),
-        ("tz", Bootloader), ("hyp", Bootloader), ("aop", Bootloader),
-        ("cmnlib", Bootloader), ("keymaster", Bootloader),
-        ("lksecapp", Bootloader), ("uefi", Bootloader), ("pvmfw", Bootloader),
-        ("mcupm", Bootloader), ("tee", Bootloader), ("gz", Bootloader),
-        ("scp", Bootloader), ("spmfw", Bootloader), ("sspm", Bootloader),
-        ("preloader", Bootloader), ("lk", Bootloader),
+        ("xbl", Bootloader),
+        ("xbl_2", Bootloader),
+        ("aboot", Bootloader),
+        ("sbl1", Bootloader),
+        ("bl31", Bootloader),
+        ("bl2", Bootloader),
+        ("tz", Bootloader),
+        ("hyp", Bootloader),
+        ("aop", Bootloader),
+        ("cmnlib", Bootloader),
+        ("keymaster", Bootloader),
+        ("lksecapp", Bootloader),
+        ("uefi", Bootloader),
+        ("pvmfw", Bootloader),
+        ("mcupm", Bootloader),
+        ("tee", Bootloader),
+        ("gz", Bootloader),
+        ("scp", Bootloader),
+        ("spmfw", Bootloader),
+        ("sspm", Bootloader),
+        ("preloader", Bootloader),
+        ("lk", Bootloader),
         // Prefix-shaped names that are NOT bootloader blobs.
-        ("lkpick", Other), ("gizmo", Other), ("home", Other),
-        ("vendorise", Other), ("mystery", Other),
+        ("lkpick", Other),
+        ("gizmo", Other),
+        ("home", Other),
+        ("vendorise", Other),
+        ("mystery", Other),
     ];
     for (name, want) in cases {
         assert_eq!(classify_name(name), *want, "{name}");
@@ -511,9 +556,8 @@ fn partition_role_full_table() {
     }
     // as_str round-trips every variant.
     for role in [
-        Boot, Recovery, InitBoot, VendorBoot, Vbmeta, Dtbo, Super, System,
-        Vendor, Product, Odm, Dlkm, Userdata, Metadata, Persist, Cache, Misc,
-        Modem, Frp, Logo, Bootloader, Other,
+        Boot, Recovery, InitBoot, VendorBoot, Vbmeta, Dtbo, Super, System, Vendor, Product, Odm,
+        Dlkm, Userdata, Metadata, Persist, Cache, Misc, Modem, Frp, Logo, Bootloader, Other,
     ] {
         assert!(!role.as_str().is_empty());
     }
@@ -551,7 +595,10 @@ fn enum_label_arms() {
         "metadata_partition"
     );
     assert_eq!(DmVerityState::Enabled.as_str(), "enabled");
-    assert_eq!(DmVerityState::HashtreeDisabled.as_str(), "hashtree_disabled");
+    assert_eq!(
+        DmVerityState::HashtreeDisabled.as_str(),
+        "hashtree_disabled"
+    );
     assert_eq!(
         DmVerityState::VerificationDisabled.as_str(),
         "verification_disabled"
@@ -574,7 +621,12 @@ fn enum_label_arms() {
         None
     );
     // Attrs bits.
-    let a = crate::Attrs(crate::Attrs::READONLY | crate::Attrs::SLOT_SUFFIXED | crate::Attrs::UPDATED | crate::Attrs::DISABLED);
+    let a = crate::Attrs(
+        crate::Attrs::READONLY
+            | crate::Attrs::SLOT_SUFFIXED
+            | crate::Attrs::UPDATED
+            | crate::Attrs::DISABLED,
+    );
     assert!(a.readonly() && a.slot_suffixed() && a.updated() && a.disabled());
     assert!(!crate::Attrs::NONE.readonly());
 }
@@ -611,7 +663,7 @@ fn sparse_header_validation_arms() {
 
 #[test]
 fn sparse_open_and_inspect_arms() {
-    use crate::sparse::{open_sparse, inspect_sparse};
+    use crate::sparse::{inspect_sparse, open_sparse};
     // RAW chunk declares 4 blocks but only 512 bytes of payload exist:
     // the decoder maps the declared extent → open_sparse catches the
     // out-of-backing read *up front*.
@@ -752,7 +804,10 @@ fn lp_geometry_and_metadata_arms() {
     img[0x1000..0x1000 + 52].copy_from_slice(&g);
     img[0x2000..0x2000 + 52].copy_from_slice(&g);
     let e = read_metadata(&img.as_slice()).unwrap_err();
-    assert!(e.to_string().contains("no readable LP metadata slot"), "{e}");
+    assert!(
+        e.to_string().contains("no readable LP metadata slot"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -793,10 +848,7 @@ fn vbmeta_parse_warning_arms() {
     w64be(&mut blob, 96, 32);
     w64be(&mut blob, 104, 0x1000);
     let info = vbmeta::parse_at(&blob.as_slice(), 0, None).unwrap();
-    assert!(info
-        .warnings
-        .iter()
-        .any(|w| w.contains("auxiliary block")));
+    assert!(info.warnings.iter().any(|w| w.contains("auxiliary block")));
     // Truncated header → error.
     assert!(vbmeta::parse_at(&vec![0u8; 32].as_slice(), 0, None).is_err());
     // Missing magic.
@@ -810,10 +862,11 @@ fn vbmeta_descriptor_variants() {
     d.extend_from_slice(&4u64.to_be_bytes());
     let mut p = vec![0u8; 76];
     w32be(&mut p, 0, 5); // rollback_index_location
-    w32be(&mut p, 4, 4); // name_len
+    w32be(&mut p, 4, 3); // name_len
     w32be(&mut p, 8, 128); // pubkey len
     w32be(&mut p, 12, 1); // flags
-    p.extend_from_slice(b"sys\0");
+    p.extend_from_slice(b"sys");
+    p.extend_from_slice(&[0x5a; 128]);
     let nbytes = p.len().next_multiple_of(8) as u64;
     p.resize(nbytes as usize, 0);
     d.extend_from_slice(&nbytes.to_be_bytes());
@@ -829,18 +882,23 @@ fn vbmeta_descriptor_variants() {
             partition_name,
             rollback_index_location,
             public_key_len,
+            public_key,
             flags,
         } => {
             assert_eq!(partition_name, "sys");
             assert_eq!(*rollback_index_location, 5);
             assert_eq!(*public_key_len, 128);
+            assert_eq!(public_key, &[0x5a; 128]);
             assert_eq!(*flags, 1);
         }
         other => panic!("{other:?}"),
     }
     assert!(matches!(
         info.descriptors[1],
-        VbmetaDescriptor::Unknown { tag: 0xDEAD, len: 8 }
+        VbmetaDescriptor::Unknown {
+            tag: 0xDEAD,
+            len: 8
+        }
     ));
     assert_eq!(info.descriptors[0].partition_name(), Some("sys"));
     // Trailing non-zero bytes → padding warning.
@@ -859,7 +917,7 @@ fn vbmeta_descriptor_variants() {
     w64be(&mut blob, 12, 128); // auth block
     w64be(&mut blob, 40, 32); // hash_size
     w64be(&mut blob, 56, 256); // sig_size
-    w64be(&mut blob, 64, 1024); // pubkey_size
+    w64be(&mut blob, 72, 1024); // pubkey_size
     blob.resize(256 + 128 + 64, 0);
     let info = vbmeta::parse_at(&blob.as_slice(), 0, None).unwrap();
     assert!(info.has_hash && info.has_signature && info.has_public_key);
@@ -868,9 +926,13 @@ fn vbmeta_descriptor_variants() {
 #[test]
 fn vbmeta_footer_scan_edges() {
     // Too small to hold a footer.
-    assert!(vbmeta::parse_footer(&vec![0u8; 32].as_slice()).unwrap().is_none());
+    assert!(vbmeta::parse_footer(&vec![0u8; 32].as_slice())
+        .unwrap()
+        .is_none());
     // No AVBf magic in the tail.
-    assert!(vbmeta::parse_footer(&vec![0u8; 8192].as_slice()).unwrap().is_none());
+    assert!(vbmeta::parse_footer(&vec![0u8; 8192].as_slice())
+        .unwrap()
+        .is_none());
     // Footer magic present → decoded.
     let mut img = vec![0u8; 8192];
     img[8192 - 64..8192 - 60].copy_from_slice(b"AVBf");

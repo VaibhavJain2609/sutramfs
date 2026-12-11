@@ -5,7 +5,8 @@
 import type { FsEntry } from "./types";
 
 export function rowKey(e: FsEntry): string {
-  return `${e.mount}|${e.entry_id}|${e.path}`;
+  // entry_ref keeps two records that share a rounded ID and a path apart.
+  return `${e.mount}|${e.entry_ref ?? e.entry_id}|${e.path}`;
 }
 
 /** Entries to export: checked AND currently shown by the filter, in view order. */
