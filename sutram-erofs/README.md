@@ -107,6 +107,11 @@ EROFS_IMAGE=/absolute/path/to/image EROFS_SOURCE_TREE=/absolute/path/to/source \
     --test mkfs -- --ignored
 ```
 
+All four uncompressed layouts above passed the source-manifest and file-byte
+comparison using erofs-utils 1.8.6. `fsck.erofs` also accepted each image,
+and their SHA-256 digests were unchanged after verification. This run did
+not exercise compression or xattrs.
+
 ## License
 
 Licensed under either MIT or Apache-2.0, at your option.
