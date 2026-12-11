@@ -121,6 +121,29 @@ compared after NFC normalization and, on case-insensitive filesystems, case-fold
 Rules are kept narrow on purpose. Add a rule only when the diff record itself
 holds the evidence for it.
 
+## Classic AFF conversion check
+
+SUTRAM-FS does not read classic AFF (AFFLIB v3) images. Convert to raw first;
+see the [Classic AFF assessment](../docs/assessments/classic-aff.md) for the
+procedure and caveats. `aff_check.py` verifies the conversion against a pinned
+AFFLIB and TSK build:
+
+```sh
+python3 differential/aff_check.py differential/images/fat32.dd \
+    --sutramfs /path/to/sutramfs
+```
+
+Use the path to your built CLI, including its target directory and profile.
+For example, for a debug build with `CARGO_TARGET_DIR=/tmp/sutram-target`, use
+`/tmp/sutram-target/debug/sutramfs`.
+
+For this fixture, the script builds AFF (zlib), AFF (LZMA), and AFD variants.
+It verifies that `affconvert -r` and `affcat` reproduce the source SHA-256,
+that `affverify` accepts the stored hashes, and that TSK on the AFF and
+SUTRAM-FS on the converted raw give the same listings as on the source. It
+also removes one page and records each converter's behavior on the damaged
+image. It exits nonzero if a check fails.
+
 ## Recovery provenance vs ground truth
 
 The normal comparison measures agreement with TSK, not whether either tool
