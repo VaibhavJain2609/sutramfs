@@ -613,12 +613,13 @@ fn vbmeta_chain_and_unknown_descriptors() {
     // CHAIN_PARTITION (tag 4) + unknown tag descriptor.
     let mut d = Vec::new();
     d.extend_from_slice(&4u64.to_be_bytes());
-    d.extend_from_slice(&88u64.to_be_bytes()); // 76 fixed + name(12 pad)
-    let mut f = vec![0u8; 88];
+    d.extend_from_slice(&216u64.to_be_bytes()); // 76 fixed + 6 name + 128 key + 6 pad
+    let mut f = vec![0u8; 216];
     common::w32be(&mut f, 0, 3); // rollback_index_location
     common::w32be(&mut f, 4, 6); // name_len
-    common::w32be(&mut f, 8, 2048); // public_key_len
+    common::w32be(&mut f, 8, 128); // public_key_len
     f[76..82].copy_from_slice(b"system");
+    f[82..210].fill(0x5a);
     d.extend_from_slice(&f);
     d.extend_from_slice(&0xDEADu64.to_be_bytes());
     d.extend_from_slice(&16u64.to_be_bytes());
