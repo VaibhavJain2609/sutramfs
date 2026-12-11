@@ -36,6 +36,9 @@ pub(crate) struct GroupDesc {
     /// `bg_checksum` verification (`None` when the filesystem has no
     /// `metadata_csum`, or the field was never written).
     pub csum_ok: Option<bool>,
+    inode_bitmap_csum_lo: u16,
+    /// `None` when the descriptor does not contain the high checksum field.
+    inode_bitmap_csum_hi: Option<u16>,
 }
 
 impl GroupDesc {
@@ -60,6 +63,8 @@ impl GroupDesc {
             itable_unused: get16(0x1C),
             disk_offset,
             csum_ok: None,
+            inode_bitmap_csum_lo: get16(0x1A) as u16,
+            inode_bitmap_csum_hi: None,
         };
         if has_64bit {
             d.block_bitmap |= get32(0x20) << 32;
@@ -72,6 +77,15 @@ impl GroupDesc {
             d.itable_unused |= get16(0x32) << 16;
         }
         Some(d)
+    }
+
+    /// Verify the inode bitmap bytes covered by `metadata_csum`.
+    pub(crate) fn inode_bitmap_csum_ok(&self, seed: u32, bitmap: &[u8]) -> bool {
+        let crc = crate::csum::crc32c(seed, bitmap);
+        match self.inode_bitmap_csum_hi {
+            Some(hi) => crc == (u32::from(hi) << 16) | u32::from(self.inode_bitmap_csum_lo),
+            None => crc as u16 == self.inode_bitmap_csum_lo,
+        }
     }
 }
 
@@ -93,7 +107,12 @@ pub(crate) fn read_gdt(src: &dyn ByteSource, sb: &Superblock) -> Result<Vec<Grou
         match GroupDesc::parse(&raw, rel, has_64bit, off + rel as u64) {
             Some(mut d) => {
                 if let Some(s) = seed {
-                    d.csum_ok = crate::csum::gdt_ok(s, g, &raw[rel..rel + desc as usize], sb.desc_size);
+                    let descriptor = &raw[rel..rel + desc as usize];
+                    d.csum_ok = crate::csum::gdt_ok(s, g, descriptor, sb.desc_size);
+                    // Decode within the descriptor, not into the next group's bytes.
+                    if has_64bit {
+                        d.inode_bitmap_csum_hi = le::u16(descriptor, 0x3A);
+                    }
                 }
                 out.push(d);
             }

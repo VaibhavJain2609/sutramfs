@@ -39,6 +39,8 @@ pub(crate) struct RawDirent {
     pub file_type: u8,
     /// Sanitised lossy name.
     pub name: String,
+    /// Exact bytes, before display-name conversion.
+    pub name_raw: Vec<u8>,
     /// Dead space inside this entry's `rec_len` (offset,len within the
     /// dir-data buffer) that may hold carved deleted dirents.
     pub slack: Option<(usize, usize)>,
@@ -94,6 +96,7 @@ pub(crate) fn dirent_at(buf: &[u8], pos: usize, end: usize) -> Option<RawDirent>
         rec_len,
         file_type,
         name,
+        name_raw: name_raw.to_vec(),
         slack,
     })
 }
@@ -137,6 +140,7 @@ pub(crate) fn carve_slack(
                         rec_len,
                         file_type,
                         name: util::sanitize_name(&String::from_utf8_lossy(name_raw)),
+                        name_raw: name_raw.to_vec(),
                         slack: None,
                     });
                     p += rec_len as usize;

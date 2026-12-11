@@ -18,12 +18,14 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use sutram_fs::fscrypt::{add_encrypted_name, AndroidPath};
 use sutram_fs::util;
 use sutram_fs::{EntryKind, FsEntry, FsEntryStatus, FsError, RecoveryState, Result};
 
 use crate::dentry::{self, Dentry};
 use crate::fs::F2fsFs;
 use crate::node::{file_type, inline_flag, Inode, NodeFooter, NodeView};
+use crate::sb::feature;
 use crate::tables::NatEntry;
 
 /// Walk phases.
@@ -35,11 +37,18 @@ enum Phase {
     Done,
 }
 
+/// A dentry region's location in the directory's logical bytes and its
+/// backing block. The inline inode offset is physical provenance only.
+enum DentryLocation {
+    Inline { inode_offset: u64 },
+    Block { logical_index: u64 },
+}
+
 pub(crate) struct Walk<'m> {
     fs: &'m F2fsFs,
     queue: VecDeque<Result<FsEntry>>,
     /// (path, nid) of directories awaiting traversal.
-    pending_dirs: VecDeque<(String, u32)>,
+    pending_dirs: VecDeque<(String, u32, AndroidPath)>,
     /// nids already queued/emitted live (cycle guard).
     visited: HashSet<u32>,
     /// nids already emitted as deleted (dedup across phases).
@@ -67,7 +76,7 @@ impl<'m> Walk<'m> {
         Walk {
             fs,
             queue: VecDeque::new(),
-            pending_dirs: VecDeque::from([(String::from("/"), fs.sb.root_ino)]),
+            pending_dirs: VecDeque::from([(String::from("/"), fs.sb.root_ino, AndroidPath::ROOT)]),
             visited: HashSet::new(),
             emitted_deleted: HashSet::new(),
             emitted_prior: HashSet::new(),
@@ -121,18 +130,19 @@ impl<'m> Walk<'m> {
             cp_ver: self.fs.ckpt.checkpoint_ver,
             next_blkaddr: 0,
         };
-        self.fs.entry_from_inode(
-            "/".into(),
-            "/".into(),
-            nid,
-            inode,
-            footer,
-            self.fs.sb.blk_off(inode.blk),
-            FsEntryStatus::Live,
-            None,
-            Default::default(),
-            false,
-        )
+        self.fs
+            .entry_from_inode(
+                "/".into(),
+                "/".into(),
+                nid,
+                inode,
+                footer,
+                self.fs.sb.blk_off(inode.blk),
+                FsEntryStatus::Live,
+                None,
+                Default::default(),
+            )
+            .0
     }
 
     /// Resolve a dentry's `ino` to its inode and build an entry.
@@ -142,6 +152,7 @@ impl<'m> Walk<'m> {
         &mut self,
         dir_path: &str,
         dir_inode: &Inode,
+        android: AndroidPath,
         de: &Dentry,
         dentry_blk: u64,
     ) -> Option<Result<FsEntry>> {
@@ -157,13 +168,18 @@ impl<'m> Walk<'m> {
             return Some(self.residue_entry(de, name, path, disk_offset));
         }
 
+        // The parent, not the target inode, determines name encryption.
+        let encrypted_parent = dir_inode.is_encrypted();
+        let mut meta = std::collections::HashMap::new();
+        meta.insert("file_type".into(), de.file_type.to_string());
+        if encrypted_parent {
+            add_encrypted_name(&mut meta, &de.name);
+            meta.insert("encrypted_name".into(), "true".into());
+        }
         // Live dentry → resolve nid through the current NAT.
         match self.fs.read_node(de.ino) {
             Ok((_blk, footer, NodeView::Inode(inode))) => {
-                let encrypted_parent = dir_inode.is_encrypted();
-                let mut meta = std::collections::HashMap::new();
-                meta.insert("file_type".into(), de.file_type.to_string());
-                let entry = self.fs.entry_from_inode(
+                let (mut entry, context) = self.fs.entry_from_inode(
                     path.clone(),
                     name,
                     de.ino,
@@ -173,10 +189,23 @@ impl<'m> Walk<'m> {
                     FsEntryStatus::Live,
                     None,
                     meta,
-                    encrypted_parent,
                 );
+                let android = if android != AndroidPath::OTHER
+                    && self.android_inode_usable(&inode)
+                    && self.fs.sit_marks_live(dentry_blk)
+                {
+                    android.child(
+                        &de.name,
+                        !encrypted_parent,
+                        inode.mode & 0o170000 == 0o040000,
+                        context.filter(|ctx| ctx.fits_block_size(self.fs.sb.block_size)),
+                    )
+                } else {
+                    AndroidPath::OTHER
+                };
+                android.add_meta(&mut entry.meta);
                 if entry.kind == EntryKind::Directory && self.visited.insert(de.ino) {
-                    self.pending_dirs.push_back((path, de.ino));
+                    self.pending_dirs.push_back((path, de.ino, android));
                 }
                 Some(Ok(entry))
             }
@@ -191,12 +220,10 @@ impl<'m> Walk<'m> {
                 // NAT lookup miss on a live dentry → deleted or corrupt.
                 match e {
                     FsError::NotFound { .. } => {
-                        let mut meta = std::collections::HashMap::new();
                         meta.insert(
                             "note".into(),
                             "live dentry but nid has no current NAT entry".into(),
                         );
-                        meta.insert("file_type".into(), de.file_type.to_string());
                         Some(Ok(FsEntry {
                             path,
                             name,
@@ -318,9 +345,20 @@ impl<'m> Walk<'m> {
         None
     }
 
+    fn android_inode_usable(&self, inode: &Inode) -> bool {
+        inode.links != 0
+            && self.fs.sb.has_feature(feature::ENCRYPT)
+            && self.fs.sit_marks_live(inode.blk)
+    }
+
     /// Scan one directory inode: emit its entries, queue its subdirs.
     /// Reads at most one dentry block at a time (bounded memory).
-    fn scan_dir(&mut self, path: &str, nid: u32) -> Option<Result<FsEntry>> {
+    fn scan_dir(
+        &mut self,
+        path: &str,
+        nid: u32,
+        mut android: AndroidPath,
+    ) -> Option<Result<FsEntry>> {
         let (blk, _footer, view) = match self.fs.read_node(nid) {
             Ok(v) => v,
             Err(e) => return self.fail(e),
@@ -335,53 +373,73 @@ impl<'m> Walk<'m> {
             }
         };
         if path == "/" {
+            if !self.android_inode_usable(&inode) {
+                android = AndroidPath::OTHER;
+            }
             self.queue.push_back(Ok(self.root_entry(nid, &inode)));
         }
-        // Build the list of dentry-bearing regions: (blk, region_off_in_blk,
-        // bytes). Inline dentry dirs carry dentries inside the inode block.
-        let mut regions: Vec<(u64, u64, Vec<u8>)> = Vec::new();
         if inode.inline_flags & inline_flag::INLINE_DENTRY != 0 {
             let (start, len) = inode.inline_region(self.fs.sb.block_size as usize);
-            if let Some(region) = inode.raw.get(start..start + len) {
-                regions.push((inode.blk, start as u64, region.to_vec()));
-            }
-        } else {
-            for b in self.fs.dir_data_blocks(nid, &inode) {
-                match self.fs.read_block(b) {
-                    Ok(bytes) => {
-                        if let r @ Some(_) = self.scan_dentry_region(path, &inode, b, 0, &bytes) {
-                            return r;
-                        }
-                    }
-                    Err(e) => {
-                        if let r @ Some(_) = self.fail(e) {
-                            return r;
-                        }
+            let region = inode.raw.get(start..start.checked_add(len)?)?;
+            return self.scan_dentry_region(
+                path,
+                &inode,
+                android,
+                inode.blk,
+                DentryLocation::Inline {
+                    inode_offset: start as u64,
+                },
+                region,
+            );
+        }
+        for (logical_index, physical) in self.fs.dir_data_blocks(nid, &inode) {
+            let blk = u64::from(physical);
+            match self.fs.read_block(blk) {
+                Ok(bytes) => {
+                    if let r @ Some(_) = self.scan_dentry_region(
+                        path,
+                        &inode,
+                        android,
+                        blk,
+                        DentryLocation::Block { logical_index },
+                        &bytes,
+                    ) {
+                        return r;
                     }
                 }
-            }
-            return None;
-        }
-        for (blk, base, bytes) in regions {
-            if let r @ Some(_) = self.scan_dentry_region(path, &inode, blk, base, &bytes) {
-                return r;
+                Err(e) => {
+                    if let r @ Some(_) = self.fail(e) {
+                        return r;
+                    }
+                }
             }
         }
         None
     }
 
-    /// Parse one dentry-bearing region and queue its entries.
-    /// `base` is the region's byte offset inside block `blk` (0 for whole
-    /// blocks; >0 for the inode's inline region) so provenance offsets stay
-    /// absolute.
+    /// Parse the full region for listing, even if i_size does not cover it.
+    /// Only the Android ancestry check uses the size-limited byte budget.
     fn scan_dentry_region(
         &mut self,
         path: &str,
         inode: &Inode,
+        android: AndroidPath,
         blk: u64,
-        base: u64,
+        location: DentryLocation,
         bytes: &[u8],
     ) -> Option<Result<FsEntry>> {
+        let (base, logical_start) = match location {
+            DentryLocation::Inline { inode_offset } => (inode_offset, Some(0)),
+            DentryLocation::Block { logical_index } => {
+                (0, logical_index.checked_mul(self.fs.sb.block_size))
+            }
+        };
+        let evidence = if android == AndroidPath::OTHER {
+            None
+        } else {
+            dentry::DentryLayout::for_len(bytes.len())
+                .zip(logical_start.and_then(|start| inode.size.checked_sub(start)))
+        };
         match dentry::parse_dentries(bytes, 0, bytes.len(), self.fs.sb.max_nid()) {
             Ok((des, errs)) => {
                 for e in errs {
@@ -395,10 +453,17 @@ impl<'m> Walk<'m> {
                     if !de.live && !self.seen_residue.insert((blk, de.slot)) {
                         continue;
                     }
+                    let android = if evidence.is_some_and(|(layout, in_size)| {
+                        layout.live_entry_fits(&de, bytes, in_size)
+                    }) {
+                        android
+                    } else {
+                        AndroidPath::OTHER
+                    };
                     // Fix provenance for regions nested inside a block.
                     let mut de = de;
                     de.rec_off += base;
-                    if let Some(item) = self.dentry_entry(path, inode, &de, blk) {
+                    if let Some(item) = self.dentry_entry(path, inode, android, &de, blk) {
                         if let r @ Some(_) = self.emit(item) {
                             return r;
                         }
@@ -782,8 +847,8 @@ impl Iterator for Walk<'_> {
             }
             match self.phase {
                 Phase::Tree => {
-                    if let Some((path, nid)) = self.pending_dirs.pop_front() {
-                        if let Some(item) = self.scan_dir(&path, nid) {
+                    if let Some((path, nid, android)) = self.pending_dirs.pop_front() {
+                        if let Some(item) = self.scan_dir(&path, nid, android) {
                             return Some(item);
                         }
                         continue;
