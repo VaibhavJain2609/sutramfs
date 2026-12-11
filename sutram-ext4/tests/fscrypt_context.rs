@@ -87,36 +87,135 @@ fn fscrypt_context_ext4_rejects_bad_value_offset_or_bytes() {
     }
 }
 
+fn android_fixture(img: &mut [u8], container: &[u8], encrypted: bool) {
+    // /<container>/10 uses the existing block-backed dirs 12 and 36.
+    for block in [40, 42, 64] {
+        img[common::blk_off(block)..common::blk_off(block + 1)].fill(0);
+    }
+    common::put_dirent(img, 40, 0, 2, 12, b".", 2);
+    common::put_dirent(img, 40, 12, 2, 12, b"..", 2);
+    common::put_dirent(img, 40, 24, 12, 1000, container, 2);
+    common::put_dirent(img, 42, 0, 12, 12, b".", 2);
+    common::put_dirent(img, 42, 12, 2, 12, b"..", 2);
+    common::put_dirent(img, 42, 24, 36, 1000, b"10", 2);
+    common::put_dirent(img, 64, 0, 36, 12, b".", 2);
+    common::put_dirent(img, 64, 12, 12, 12, b"..", 2);
+    if encrypted {
+        common::put_dirent(img, 64, 24, 14, 24, CIPHERTEXT, 1);
+        common::put_dirent(img, 64, 48, 11, 976, &[0xa2; 16], 1);
+        let body = common::inode_off(12) + 160;
+        for ino in [14, 36] {
+            let target = common::inode_off(ino) + 160;
+            img.copy_within(body..body + 96, target);
+            img[target + 80] = ino as u8; // same policy, distinct file nonce
+            common::w32(
+                img,
+                common::inode_off(ino) + 32,
+                common::EXT4_EXTENTS_FL | 0x800,
+            );
+        }
+        img[body..body + 96].fill(0);
+        common::w32(img, common::inode_off(12) + 32, common::EXT4_EXTENTS_FL);
+    } else {
+        common::put_dirent(img, 64, 24, 14, 1000, b"plain.txt", 1);
+    }
+}
+
 #[test]
-fn fscrypt_context_ext4_labels_only_a_clear_android_prefix() {
+fn fscrypt_context_ext4_does_not_label_plain_android_like_paths() {
+    let mut img = common::build_ext4();
+    android_fixture(&mut img, b"user", false);
+    let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
+    let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+    for path in ["/user/10", "/user/10/plain.txt"] {
+        let entry = entries.iter().find(|e| e.path == path).unwrap();
+        assert_eq!(entry.meta.get("fscrypt_android_storage"), None, "{path}");
+    }
+}
+
+#[test]
+fn fscrypt_context_ext4_labels_only_a_valid_matching_android_policy() {
+    for (container, expected) in [("misc_de", Some("DE")), ("other", None)] {
+        let mut img = fixture();
+        android_fixture(&mut img, container.as_bytes(), true);
+        let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
+        let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+        let root = format!("/{container}/10");
+        for (ino, label) in [(36, expected), (14, expected), (11, None)] {
+            let entry = entries
+                .iter()
+                .find(|e| e.path.starts_with(&root) && e.entry_id == ino)
+                .unwrap();
+            assert_eq!(entry.meta["fscrypt_context_status"], "valid");
+            assert_eq!(
+                entry
+                    .meta
+                    .get("fscrypt_android_storage")
+                    .map(String::as_str),
+                label
+            );
+        }
+    }
+}
+
+#[test]
+fn fscrypt_context_ext4_does_not_use_dirents_past_size_for_android_evidence() {
     let mut img = fixture();
-    // Replace the root and second-level records with a valid userdata layout.
-    common::put_dirent(&mut img, 40, 0, 2, 12, b".", 2);
-    common::put_dirent(&mut img, 40, 12, 2, 12, b"..", 2);
-    common::put_dirent(&mut img, 40, 24, 12, 1000, b"misc_de", 2);
-    img[common::blk_off(40) + 40..common::blk_off(41)].fill(0);
-    common::put_dirent(&mut img, 42, 24, 32, 1000, b"10", 2); // an existing directory inode
-    img[common::blk_off(42) + 36..common::blk_off(43)].fill(0);
-    for encrypted in [true, false] {
-        let mut img = img.clone();
-        common::w32(
-            &mut img,
-            common::inode_off(12) + 32,
-            common::EXT4_EXTENTS_FL | if encrypted { 0x800 } else { 0 },
-        );
+    android_fixture(&mut img, b"misc_de", true);
+    common::w32(&mut img, common::inode_off(12) + 4, 24);
+    let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
+    let entry = fs
+        .walk()
+        .map(Result::unwrap)
+        .find(|e| e.path == "/misc_de/10")
+        .unwrap();
+    assert_eq!(entry.meta["fscrypt_context_status"], "valid");
+    assert_eq!(entry.meta.get("fscrypt_android_storage"), None);
+}
+
+#[test]
+fn fscrypt_context_ext4_android_hint_requires_a_data_unit_that_fits() {
+    for (unit, label) in [(10, Some("DE")), (11, None)] {
+        let mut img = fixture();
+        android_fixture(&mut img, b"misc_de", true);
+        // Both contexts decode normally, but this volume has 1 KiB blocks.
+        let body = common::inode_off(36) + 160;
+        common::w16(&mut img, body + 6, 52); // value starts at body + 56
+        common::w32(&mut img, body + 12, 40);
+        img[body + 56..body + 96].fill(0);
+        img[body + 56..body + 61].copy_from_slice(&[2, 1, 4, 0, unit]);
         let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
         let entry = fs
             .walk()
             .map(Result::unwrap)
             .find(|e| e.path == "/misc_de/10")
             .unwrap();
+        assert_eq!(entry.meta["fscrypt_context_status"], "valid");
         assert_eq!(
             entry
                 .meta
                 .get("fscrypt_android_storage")
                 .map(String::as_str),
-            (!encrypted).then_some("DE")
+            label
         );
+    }
+}
+
+#[test]
+fn fscrypt_context_ext4_does_not_trust_missing_android_root_context() {
+    let mut img = fixture();
+    android_fixture(&mut img, b"misc_de", true);
+    let body = common::inode_off(36) + 160;
+    img[body..body + 96].fill(0);
+    let fs = Ext4Parser.mount(Arc::new(img)).unwrap();
+    let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+    for (ino, status) in [(36, "missing"), (14, "valid")] {
+        let entry = entries
+            .iter()
+            .find(|e| e.path.starts_with("/misc_de/10") && e.entry_id == ino)
+            .unwrap();
+        assert_eq!(entry.meta["fscrypt_context_status"], status);
+        assert_eq!(entry.meta.get("fscrypt_android_storage"), None);
     }
 }
 

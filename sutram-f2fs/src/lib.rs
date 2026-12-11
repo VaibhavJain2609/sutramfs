@@ -23,9 +23,10 @@
 //! * **Timestamps** — nsec-granularity atime/ctime/mtime plus `crtime`
 //!   (when `EXTRA_ATTR` covers it) → `FsTimestamp`.
 //! * **fscrypt metadata** — v1/v2 contexts from inline areas and external
-//!   xattr nodes; canonical ciphertext names are preserved as Base64. The
-//!   key inventory covers the bounded checkpoint-selected NAT table, not NAT
-//!   journal overrides. See [`sutram_fs::fscrypt`] for metadata keys.
+//!   xattr nodes; canonical ciphertext names are preserved as Base64. Both
+//!   per-file lookup and the bounded key inventory use the checkpoint-selected
+//!   NAT table, not NAT journal overrides. See [`sutram_fs::fscrypt`] for
+//!   metadata keys.
 //! * **Magic verdicts** — bounded 4 KiB header check via `sutram-magic`.
 //! * **Remnant carving** — [`scan_remnants`] sweeps SIT-free segments for
 //!   stale blocks wholesale: inode nodes (deleted inode metadata + prior

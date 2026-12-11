@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use sutram_fs::fscrypt::{add_encrypted_name, AndroidPath, ContextStatus};
+use sutram_fs::fscrypt::{add_encrypted_name, AndroidPath, Context, ContextStatus};
 use sutram_fs::util;
 use sutram_fs::{
     EntryKind, FsEntry, FsEntryStatus, FsError, RecoveryState, Result, Timestamps,
@@ -14,6 +14,7 @@ use sutram_io::ByteSource;
 use crate::dirent::{self, RawDirent};
 use crate::fs::Ext4Fs;
 use crate::inode::{self, Inode};
+use crate::superblock::INCOMPAT_ENCRYPT;
 
 /// Cap on the orphan-list chain length (`s_last_orphan` → `i_dtime` links).
 const MAX_ORPHAN_CHAIN: u32 = 1 << 20;
@@ -33,6 +34,8 @@ struct DirCursor {
     encrypted: bool,
     android: AndroidPath,
     data: Vec<u8>,
+    /// Bytes inside the logical directory, excluding the inline parent field.
+    live_len: u64,
     /// logical-off → disk-off map for dirent provenance.
     map: Vec<(u64, u64, u64)>,
     blk: usize,
@@ -69,7 +72,7 @@ impl<'m> Walk<'m> {
         Walk {
             fs,
             queue: VecDeque::new(),
-            pending_dirs: VecDeque::from([("/".to_string(), 2, AndroidPath::Root)]),
+            pending_dirs: VecDeque::from([("/".to_string(), 2, AndroidPath::ROOT)]),
             cur: None,
             seen_dirs: HashSet::new(),
             live_paths: HashMap::new(),
@@ -105,7 +108,7 @@ impl<'m> Walk<'m> {
         verified_live: bool,
         ranges: Vec<(u64, u64)>,
         notes: Vec<String>,
-    ) -> FsEntry {
+    ) -> (FsEntry, Option<Context>) {
         let kind = if inode.is_dir() {
             EntryKind::Directory
         } else if inode.is_symlink() {
@@ -166,16 +169,20 @@ impl<'m> Walk<'m> {
         if let Ok(Some(blk)) = &block {
             xattrs.extend(inode::parse_xattr_block(blk));
         }
-        if let Some(inline) = inline {
-            let context = match inline {
+        let context = inline.and_then(|inline| {
+            let status = match inline {
                 ContextStatus::Missing if !verified_live && inode.file_acl != 0 => {
                     ContextStatus::Unreadable
                 }
                 ContextStatus::Missing => Ext4Fs::block_fscrypt_status(&block),
                 known => known,
             };
-            context.add_meta(&mut meta);
-        }
+            status.add_meta(&mut meta);
+            match status {
+                ContextStatus::Valid(context) => Some(context),
+                _ => None,
+            }
+        });
         if !xattrs.is_empty() {
             meta.insert("xattr_count".into(), xattrs.len().to_string());
             meta.insert("xattrs".into(), xattrs.join(";"));
@@ -221,7 +228,7 @@ impl<'m> Walk<'m> {
         for (i, n) in notes.iter().enumerate() {
             meta.insert(format!("recovery_note_{i}"), n.clone());
         }
-        FsEntry {
+        let entry = FsEntry {
             path,
             name,
             entry_id: inode.ino as u64,
@@ -233,7 +240,8 @@ impl<'m> Walk<'m> {
             status,
             meta,
             magic: None,
-        }
+        };
+        (entry, context)
     }
 
     /// Emit a live dirent's entry (or push its subdir for later).
@@ -248,9 +256,8 @@ impl<'m> Walk<'m> {
         let cur = self.cur.as_ref()?;
         let path = util::join_path(&cur.path, &de.name);
         let encrypted_parent = cur.encrypted;
-        let android = cur
-            .android
-            .child(&de.name_raw, !encrypted_parent, inode.is_dir());
+        let android_parent = cur.android;
+        let within_dir = (de.pos + usize::from(de.rec_len)) as u64 <= cur.live_len;
         let mut allocated = true;
         let mut verified_live = false;
         match self.fs.inode_allocated(de.ino) {
@@ -280,7 +287,7 @@ impl<'m> Walk<'m> {
                 Vec::new()
             }
         };
-        let mut entry = self.base_entry(
+        let (mut entry, context) = self.base_entry(
             &inode,
             path.clone(),
             de.name.clone(),
@@ -296,9 +303,13 @@ impl<'m> Walk<'m> {
         if encrypted_parent {
             add_encrypted_name(&mut entry.meta, &de.name_raw);
         }
-        if allocated {
-            android.add_meta(&mut entry.meta);
-        }
+        let android = if within_dir && verified_live && self.android_inode_usable(&inode) {
+            let context = context.filter(|ctx| ctx.fits_block_size(self.fs.sb.block_size));
+            android_parent.child(&de.name_raw, !encrypted_parent, inode.is_dir(), context)
+        } else {
+            AndroidPath::OTHER
+        };
+        android.add_meta(&mut entry.meta);
         if !allocated {
             // Dirent is live but the inode slot is free — the inode contents
             // may be a stale deleted file. Report, don't hide it.
@@ -314,17 +325,16 @@ impl<'m> Walk<'m> {
         self.live_paths.entry(de.ino).or_insert(path.clone());
         entry.magic = self.fs.magic_for(&entry);
         if inode.is_dir() && self.seen_dirs.insert(de.ino) {
-            self.pending_dirs.push_back((
-                path,
-                de.ino,
-                if allocated {
-                    android
-                } else {
-                    AndroidPath::Other
-                },
-            ));
+            self.pending_dirs.push_back((path, de.ino, android));
         }
         Some(Ok(entry))
+    }
+
+    fn android_inode_usable(&self, inode: &Inode) -> bool {
+        inode.csum_ok != Some(false)
+            && inode.raw.len() == self.fs.sb.inode_size as usize
+            && inode.links_count != 0
+            && self.fs.sb.feature_incompat & INCOMPAT_ENCRYPT != 0
     }
 
     /// Emit an entry for a dirent carved out of slack space — a deleted
@@ -371,7 +381,7 @@ impl<'m> Walk<'m> {
                 Ok(inode) if inode.is_plausible() => {
                     let (state, ranges, mut rnotes) = self.fs.recovery_for(&inode);
                     notes.append(&mut rnotes);
-                    let mut e = self.base_entry(
+                    let (mut e, _) = self.base_entry(
                         &inode,
                         path,
                         de.name.clone(),
@@ -479,7 +489,7 @@ impl<'m> Walk<'m> {
                     }
                 }
             };
-            let mut e = self.base_entry(
+            let (mut e, _) = self.base_entry(
                 &inode,
                 util::orphan_path(ino as u64),
                 format!("ino_{ino}"),
@@ -518,7 +528,7 @@ impl<'m> Walk<'m> {
         }
         let (state, ranges, mut rnotes) = self.fs.recovery_for(&inode);
         notes.append(&mut rnotes);
-        let mut e = self.base_entry(
+        let (mut e, _) = self.base_entry(
             &inode,
             util::orphan_path(ino as u64),
             format!("ino_{ino}"),
@@ -673,7 +683,7 @@ impl Iterator for Walk<'_> {
                 Phase::Dirs => {
                     if self.cur.is_none() {
                         match self.pending_dirs.pop_front() {
-                            Some((path, ino, android)) => {
+                            Some((path, ino, mut android)) => {
                                 let inode = match self.fs.read_inode(ino) {
                                     Ok(i) => i,
                                     Err(e) => {
@@ -686,13 +696,18 @@ impl Iterator for Walk<'_> {
                                 if path == "/" {
                                     // Emit the root inode itself.
                                     let ranges = self.fs.entry_ranges(&inode);
-                                    let e = self.base_entry(
+                                    let verified_live =
+                                        matches!(self.fs.inode_allocated(ino), Ok(true));
+                                    if !verified_live || !self.android_inode_usable(&inode) {
+                                        android = AndroidPath::OTHER;
+                                    }
+                                    let (e, _) = self.base_entry(
                                         &inode,
                                         "/".into(),
                                         "/".into(),
                                         inode.disk_offset,
                                         FsEntryStatus::Live,
-                                        matches!(self.fs.inode_allocated(ino), Ok(true)),
+                                        verified_live,
                                         ranges,
                                         Vec::new(),
                                     );
@@ -706,6 +721,11 @@ impl Iterator for Walk<'_> {
                                             encrypted: inode.flags & inode::EXT4_ENCRYPT_FL != 0,
                                             android,
                                             data,
+                                            live_len: if inode.has_inline_data() {
+                                                inode.size.saturating_sub(4)
+                                            } else {
+                                                inode.size
+                                            },
                                             map,
                                             blk: self.fs.sb.block_size as usize,
                                             pos: 0,

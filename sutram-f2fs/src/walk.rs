@@ -25,6 +25,7 @@ use sutram_fs::{EntryKind, FsEntry, FsEntryStatus, FsError, RecoveryState, Resul
 use crate::dentry::{self, Dentry};
 use crate::fs::F2fsFs;
 use crate::node::{file_type, inline_flag, Inode, NodeFooter, NodeView};
+use crate::sb::feature;
 use crate::tables::NatEntry;
 
 /// Walk phases.
@@ -68,7 +69,7 @@ impl<'m> Walk<'m> {
         Walk {
             fs,
             queue: VecDeque::new(),
-            pending_dirs: VecDeque::from([(String::from("/"), fs.sb.root_ino, AndroidPath::Root)]),
+            pending_dirs: VecDeque::from([(String::from("/"), fs.sb.root_ino, AndroidPath::ROOT)]),
             visited: HashSet::new(),
             emitted_deleted: HashSet::new(),
             emitted_prior: HashSet::new(),
@@ -122,17 +123,19 @@ impl<'m> Walk<'m> {
             cp_ver: self.fs.ckpt.checkpoint_ver,
             next_blkaddr: 0,
         };
-        self.fs.entry_from_inode(
-            "/".into(),
-            "/".into(),
-            nid,
-            inode,
-            footer,
-            self.fs.sb.blk_off(inode.blk),
-            FsEntryStatus::Live,
-            None,
-            Default::default(),
-        )
+        self.fs
+            .entry_from_inode(
+                "/".into(),
+                "/".into(),
+                nid,
+                inode,
+                footer,
+                self.fs.sb.blk_off(inode.blk),
+                FsEntryStatus::Live,
+                None,
+                Default::default(),
+            )
+            .0
     }
 
     /// Resolve a dentry's `ino` to its inode and build an entry.
@@ -169,13 +172,7 @@ impl<'m> Walk<'m> {
         // Live dentry → resolve nid through the current NAT.
         match self.fs.read_node(de.ino) {
             Ok((_blk, footer, NodeView::Inode(inode))) => {
-                let android = android.child(
-                    &de.name,
-                    !encrypted_parent,
-                    inode.mode & 0o170000 == 0o040000,
-                );
-                android.add_meta(&mut meta);
-                let entry = self.fs.entry_from_inode(
+                let (mut entry, context) = self.fs.entry_from_inode(
                     path.clone(),
                     name,
                     de.ino,
@@ -186,6 +183,18 @@ impl<'m> Walk<'m> {
                     None,
                     meta,
                 );
+                let android =
+                    if self.android_inode_usable(&inode) && self.fs.sit_marks_live(dentry_blk) {
+                        android.child(
+                            &de.name,
+                            !encrypted_parent,
+                            inode.mode & 0o170000 == 0o040000,
+                            context.filter(|ctx| ctx.fits_block_size(self.fs.sb.block_size)),
+                        )
+                    } else {
+                        AndroidPath::OTHER
+                    };
+                android.add_meta(&mut entry.meta);
                 if entry.kind == EntryKind::Directory && self.visited.insert(de.ino) {
                     self.pending_dirs.push_back((path, de.ino, android));
                 }
@@ -327,9 +336,20 @@ impl<'m> Walk<'m> {
         None
     }
 
+    fn android_inode_usable(&self, inode: &Inode) -> bool {
+        inode.links != 0
+            && self.fs.sb.has_feature(feature::ENCRYPT)
+            && self.fs.sit_marks_live(inode.blk)
+    }
+
     /// Scan one directory inode: emit its entries, queue its subdirs.
     /// Reads at most one dentry block at a time (bounded memory).
-    fn scan_dir(&mut self, path: &str, nid: u32, android: AndroidPath) -> Option<Result<FsEntry>> {
+    fn scan_dir(
+        &mut self,
+        path: &str,
+        nid: u32,
+        mut android: AndroidPath,
+    ) -> Option<Result<FsEntry>> {
         let (blk, _footer, view) = match self.fs.read_node(nid) {
             Ok(v) => v,
             Err(e) => return self.fail(e),
@@ -344,6 +364,9 @@ impl<'m> Walk<'m> {
             }
         };
         if path == "/" {
+            if !self.android_inode_usable(&inode) {
+                android = AndroidPath::OTHER;
+            }
             self.queue.push_back(Ok(self.root_entry(nid, &inode)));
         }
         // Build the list of dentry-bearing regions: (blk, region_off_in_blk,

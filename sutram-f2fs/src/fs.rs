@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::{Arc, OnceLock};
 
-use sutram_fs::fscrypt::{ContextStatus, KeyCounts, KEY_SCAN_LIMIT};
+use sutram_fs::fscrypt::{Context, ContextStatus, KeyCounts, KEY_SCAN_LIMIT};
 
 use sutram_fs::util;
 use sutram_fs::{
@@ -217,6 +217,19 @@ impl F2fsFs {
             return None;
         }
         Some(crate::tables::bit_le(&e.valid_map[..], off))
+    }
+
+    /// Corroborate Android hint provenance using the on-disk SIT validity
+    /// bitmap, whose block bits are most-significant first within each byte.
+    pub(crate) fn sit_marks_live(&self, blk: u64) -> bool {
+        let Some(seg) = self.sb.main_segno(blk) else {
+            return false;
+        };
+        let off = blk - self.sb.main_seg_blk(seg);
+        self.sit_entry(seg)
+            .filter(|entry| entry.valid_blocks() != 0)
+            .and_then(|entry| entry.valid_map.get((off / 8) as usize))
+            .is_some_and(|byte| byte & (0x80 >> (off % 8)) != 0)
     }
 
     /// SIT entry for a main-relative segno (from the loaded copy).
@@ -511,7 +524,7 @@ impl F2fsFs {
         inode.raw.get(off..off + len).ok_or(ContextStatus::Invalid)
     }
 
-    fn read_xattr_node(&self, inode: &Inode) -> std::result::Result<Vec<u8>, ContextStatus> {
+    fn read_xattr_node(&self, inode: &Inode) -> std::result::Result<(u64, Vec<u8>), ContextStatus> {
         // A stale NAT mapping isn't evidence of the current context.
         let nat = self
             .tables()
@@ -534,13 +547,19 @@ impl F2fsFs {
             return Err(ContextStatus::Invalid);
         }
         block.truncate(block.len() - node::FOOTER_LEN);
-        Ok(block)
+        Ok((blk, block))
     }
 
-    fn xattrs(&self, inode: &Inode, lookup: XattrLookup) -> (ContextStatus, Option<node::Xattrs>) {
+    /// The last result is whether the context's storage is corroborated for an
+    /// Android hint (inline or in a SIT-allocated xattr node).
+    fn xattrs(
+        &self,
+        inode: &Inode,
+        lookup: XattrLookup,
+    ) -> (ContextStatus, Option<node::Xattrs>, bool) {
         let raw = match self.inline_xattrs(inode) {
             Ok(raw) => raw,
-            Err(status) => return (status, None),
+            Err(status) => return (status, None, false),
         };
         let inline = node::parse_xattr_block(raw);
         // A complete context wholly inside the inode can be reported even
@@ -560,26 +579,28 @@ impl F2fsFs {
             } else {
                 Self::fscrypt_status(inline.as_ref())
             };
-            return (status, inline);
+            return (status, inline, true);
         }
         match (lookup, local) {
             // No reason to read unrelated xattrs just to inventory keys.
-            (XattrLookup::Census, Some(status)) => return (status, None),
+            (XattrLookup::Census, Some(status)) => return (status, None, false),
             // The historical inode's external NID may have been reused.
             (XattrLookup::HistoricalEntry, local) => {
-                return (local.unwrap_or(ContextStatus::Unreadable), inline)
+                return (local.unwrap_or(ContextStatus::Unreadable), inline, false);
             }
             _ => {}
         }
-        let joined = match self.read_xattr_node(inode) {
-            Ok(block) if raw.is_empty() => block,
-            Ok(block) => {
-                let mut joined = Vec::with_capacity(raw.len() + block.len());
-                joined.extend_from_slice(raw);
-                joined.extend_from_slice(&block);
-                joined
-            }
-            Err(status) => return (local.unwrap_or(status), inline),
+        let (blk, block) = match self.read_xattr_node(inode) {
+            Ok(node) => node,
+            Err(status) => return (local.unwrap_or(status), inline, local.is_some()),
+        };
+        let joined = if raw.is_empty() {
+            block
+        } else {
+            let mut joined = Vec::with_capacity(raw.len() + block.len());
+            joined.extend_from_slice(raw);
+            joined.extend_from_slice(&block);
+            joined
         };
         let all = node::parse_xattr_block(&joined);
         let context = local.unwrap_or_else(|| Self::fscrypt_status(all.as_ref()));
@@ -587,7 +608,11 @@ impl F2fsFs {
         let listing = all
             .filter(|attrs| !attrs.invalid && !attrs.incomplete)
             .or(inline);
-        (context, listing)
+        (
+            context,
+            listing,
+            local.is_some() || self.sit_marks_live(blk),
+        )
     }
 
     fn fscrypt_status(xattrs: Option<&node::Xattrs>) -> ContextStatus {
@@ -769,17 +794,19 @@ impl F2fsFs {
         inode: &Inode,
         status: FsEntryStatus,
         meta: &mut HashMap<String, String>,
-    ) {
+    ) -> Option<Context> {
         let lookup = if matches!(status, FsEntryStatus::Live) {
             XattrLookup::LiveEntry
         } else {
             XattrLookup::HistoricalEntry
         };
-        let (status, xattrs) = self.xattrs(inode, lookup);
+        let (status, xattrs, corroborated) = self.xattrs(inode, lookup);
+        let mut context = None;
         if inode.is_encrypted() {
             meta.insert("encrypted".into(), "fscrypt".into());
             status.add_meta(meta);
             if let ContextStatus::Valid(ctx) = status {
+                context = corroborated.then_some(ctx);
                 let version = ctx.version();
                 let len = if version == 1 { 28 } else { 40 };
                 meta.insert(
@@ -803,6 +830,7 @@ impl F2fsFs {
                 meta.insert("xattrs".into(), x.list.join(","));
             }
         }
+        context
     }
 
     /// Build an `FsEntry` from a live inode node + dentry info.
@@ -818,7 +846,7 @@ impl F2fsFs {
         status: FsEntryStatus,
         surviving_ranges: Option<Vec<(u64, u64)>>,
         extra_meta: HashMap<String, String>,
-    ) -> FsEntry {
+    ) -> (FsEntry, Option<Context>) {
         let kind = match inode.mode & 0o170000 {
             0o040000 => EntryKind::Directory,
             0o120000 => EntryKind::Symlink,
@@ -832,7 +860,7 @@ impl F2fsFs {
         };
         let mut meta = self.inode_meta(inode, Some(footer));
         meta.extend(extra_meta);
-        self.crypto_meta(inode, status, &mut meta);
+        let context = self.crypto_meta(inode, status, &mut meta);
         if kind == EntryKind::Symlink && !inode.is_encrypted() {
             if let Some(t) = self.symlink_target(inode) {
                 let t: String = t.chars().filter(|c| !c.is_control()).collect();
@@ -861,7 +889,7 @@ impl F2fsFs {
             magic: None,
         };
         entry.magic = self.magic_for(&entry);
-        entry
+        (entry, context)
     }
 
     /// Recovery assessment for a deleted inode's extents.
@@ -988,6 +1016,7 @@ impl F2fsFs {
             Some(ranges),
             meta,
         )
+        .0
     }
 
     /// Per-file magic verdict via a bounded header read.

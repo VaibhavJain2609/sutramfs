@@ -132,7 +132,7 @@ fn put_u64(b: &mut [u8], off: usize, v: u64) {
 }
 
 /// f2fs CRC-32 (zlib convention, seed = sb magic). Mirrors src/crc32.rs.
-fn crc32(seed: u32, data: &[u8]) -> u32 {
+pub fn crc32(seed: u32, data: &[u8]) -> u32 {
     let mut c = !seed;
     for &b in data {
         c ^= b as u32;

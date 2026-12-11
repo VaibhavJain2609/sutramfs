@@ -38,6 +38,152 @@ fn fscrypt_context_f2fs_inline_and_external() {
 }
 
 #[test]
+fn fscrypt_context_f2fs_legacy_inline_xattrs_use_fixed_reservation() {
+    let mut img = image().as_ref().clone();
+    for off in [0x400, 0x1400] {
+        let sb = &mut img[off..off + 3072];
+        sb[2180] &= !0x40; // legacy filesystem without FLEXIBLE_INLINE_XATTR
+        let checksum = crc32(0xF2F5_2010, &sb[..3068]);
+        sb[3068..].copy_from_slice(&checksum.to_le_bytes());
+    }
+    set_sit_liveness(&mut img, None);
+    let secret = SECRET_INODE_BLK as usize * BLK;
+    // Legacy inline xattrs reserve 50 address words; the extra-attribute
+    // size field remains, but the flexible inline size is not populated.
+    img[secret + 362..secret + 364].fill(0);
+    img.copy_within(secret + 4052 - 80..secret + 4052, secret + 4052 - 200);
+    img[secret + 4052 - 80..secret + 4052].fill(0);
+    let vault = VAULT_INODE_BLK as usize * BLK;
+    // Legacy inline dentries reserve the same space, even when the only
+    // xattrs are in an external node. Rewrite their bitmap and records.
+    img[vault + 364..vault + 4052].fill(0);
+    write_dentries(
+        &mut img[vault..vault + BLK],
+        364,
+        4052 - 200 - 364,
+        &[
+            (b".", VAULT_NID, 2, true),
+            (b"..", ROOT_NID, 2, true),
+            (
+                b"\x8f\x12\x9a\x44\x01\xb7\x3c\x9e\x55\x01\x02\x03\x04\x05\x06\x07",
+                HIDDEN_NID,
+                1,
+                true,
+            ),
+        ],
+    );
+    let fs = F2fsParser.mount(Arc::new(img)).unwrap();
+    let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+    let secret = entries.iter().find(|e| e.path == "/secret.bin").unwrap();
+    assert_eq!(
+        secret.meta["fscrypt_key_id"],
+        "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    );
+    let vault = entries.iter().find(|e| e.path == "/vault").unwrap();
+    assert_eq!(vault.meta["fscrypt_key_id"], "abababababababab");
+    let child = entries
+        .iter()
+        .find(|e| e.entry_id == u64::from(HIDDEN_NID))
+        .unwrap();
+    assert_eq!(child.meta["name_raw_base64"], "jxKaRAG3PJ5VAQIDBAUGBw==");
+    assert_eq!(
+        fs.info().meta["fscrypt_key_counts"],
+        "abababababababab:1,cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd:1"
+    );
+}
+
+// The kernel encodes SIT block-validity bits most-significant bit first.
+fn set_sit_liveness(img: &mut [u8], absent: Option<u64>) {
+    let sit = SIT_BLKADDR as usize * BLK;
+    let valid_map = &mut img[sit + 2..sit + 66];
+    valid_map[..3].copy_from_slice(&[0xff, 0xff, 0xf8]); // offsets 0..=20
+    if let Some(blk) = absent {
+        let off = (blk - MAIN_BLKADDR) as usize;
+        valid_map[off / 8] &= !(0x80 >> (off % 8));
+    }
+    img[sit..sit + 2].copy_from_slice(&(21u16 - u16::from(absent.is_some())).to_le_bytes());
+}
+
+#[test]
+fn fscrypt_context_f2fs_labels_only_a_corroborated_android_root() {
+    for (encrypted, absent, label) in [
+        (false, None, None),
+        (true, None, Some("CE")),
+        (true, Some(VAULT_INODE_BLK), None),
+        (true, Some(SUBDIR_DENTRY_BLK), None),
+        (true, Some(VAULT_XATTR_BLK), None),
+    ] {
+        let mut img = image().as_ref().clone();
+        set_sit_liveness(&mut img, absent);
+        let root = ROOT_DENTRY_BLK as usize * BLK;
+        img[root..root + BLK].fill(0);
+        write_dentries(
+            &mut img[root..root + BLK],
+            0,
+            BLK,
+            &[
+                (b".", ROOT_NID, 2, true),
+                (b"..", ROOT_NID, 2, true),
+                (b"user", SUBDIR_NID, 2, true),
+            ],
+        );
+        let subdir = SUBDIR_DENTRY_BLK as usize * BLK;
+        img[subdir..subdir + BLK].fill(0);
+        write_dentries(
+            &mut img[subdir..subdir + BLK],
+            0,
+            BLK,
+            &[
+                (b".", SUBDIR_NID, 2, true),
+                (b"..", ROOT_NID, 2, true),
+                (b"10", VAULT_NID, 2, true),
+            ],
+        );
+        let vault = VAULT_INODE_BLK as usize * BLK;
+        img[vault + 84..vault + 88].copy_from_slice(&SUBDIR_NID.to_le_bytes());
+        let (child_name, child_nid): (&[u8], u32) = if encrypted {
+            (
+                b"\x8f\x12\x9a\x44\x01\xb7\x3c\x9e\x55\x01\x02\x03\x04\x05\x06\x07",
+                HIDDEN_NID,
+            )
+        } else {
+            img[vault + 2] = 0;
+            img[vault + 76..vault + 80].fill(0);
+            let deep = DEEP_INODE_BLK as usize * BLK;
+            img[deep + 84..deep + 88].copy_from_slice(&VAULT_NID.to_le_bytes());
+            (b"plain.txt", DEEP_NID)
+        };
+        img[vault + 364..vault + 4052].fill(0);
+        write_dentries(
+            &mut img[vault..vault + BLK],
+            364,
+            4052 - 364,
+            &[
+                (b".", VAULT_NID, 2, true),
+                (b"..", SUBDIR_NID, 2, true),
+                (child_name, child_nid, 1, true),
+            ],
+        );
+        let fs = F2fsParser.mount(Arc::new(img)).unwrap();
+        let entries = fs.walk().collect::<Result<Vec<_>, _>>().unwrap();
+        let vault = entries.iter().find(|e| e.path == "/user/10").unwrap();
+        assert_eq!(
+            vault
+                .meta
+                .get("fscrypt_android_storage")
+                .map(String::as_str),
+            label,
+            "encrypted={encrypted}, SIT-free block={absent:?}"
+        );
+        let child = entries
+            .iter()
+            .find(|e| e.path.starts_with("/user/10/"))
+            .unwrap();
+        assert_eq!(child.meta.get("fscrypt_android_storage"), None);
+    }
+}
+
+#[test]
 fn fscrypt_context_f2fs_old_flags_do_not_prove_encryption() {
     let mut img = image().as_ref().clone();
     let off = HELLO_INODE_BLK as usize * BLK;

@@ -150,41 +150,107 @@ fn fscrypt_context_name_base64_uses_the_standard_alphabet_and_padding() {
 }
 
 #[test]
-fn fscrypt_context_android_storage_requires_a_known_clear_prefix() {
+fn fscrypt_context_android_storage_requires_a_known_clear_prefix_and_policy() {
     use std::collections::HashMap;
     use sutram_fs::fscrypt::AndroidPath;
 
-    let root = AndroidPath::Root;
-    let data_root = root.child(b"data", true, true);
-    assert_eq!(
-        data_root
-            .child(b"system_ce", true, true)
-            .child(b"0", true, true),
-        AndroidPath::UserStorage("CE")
-    );
-    for (container, label) in [(b"user_de".as_slice(), "DE"), (b"user", "CE")] {
-        let parent = root.child(container, true, true);
-        let user_dir = parent.child(b"10", true, true);
+    let label = |path: AndroidPath| {
         let mut meta = HashMap::new();
-        user_dir
-            .child(b"\x01\xff", false, false)
-            .add_meta(&mut meta);
-        assert_eq!(meta["fscrypt_android_storage"], label);
+        path.add_meta(&mut meta);
+        meta.remove("fscrypt_android_storage")
+    };
+    let mut raw = [0; 40];
+    raw[..4].copy_from_slice(&[2, 1, 4, 2]);
+    let policy = Context::decode(&raw).unwrap();
+    let child_context = Context {
+        nonce: [3; 16],
+        ..policy
+    };
+    let root = AndroidPath::ROOT;
+    let data_root = root.child(b"data", true, true, None);
+    for (prefix, container, expected) in [
+        (root, b"user_de".as_slice(), "DE"),
+        (root, b"user", "CE"),
+        (data_root, b"system_ce", "CE"),
+    ] {
+        let parent = prefix.child(container, true, true, None);
+        let user_dir = parent.child(b"10", true, true, Some(policy));
+        assert_eq!(label(user_dir).as_deref(), Some(expected));
+        assert_eq!(
+            label(user_dir.child(b"\x01\xff", false, false, Some(child_context))).as_deref(),
+            Some(expected)
+        );
         for rejected in [
-            parent.child(b"10", false, true),
-            parent.child(b"10", true, false),
-            parent.child(b"+10", true, true),
-            parent.child(b"010", true, true),
-            root.child(container, false, true).child(b"10", true, true),
-            root.child(b"other", true, true)
-                .child(container, true, true)
-                .child(b"10", true, true),
+            parent.child(b"10", true, true, None),
+            parent.child(b"10", false, true, Some(policy)),
+            parent.child(b"10", true, false, Some(policy)),
+            parent.child(b"+10", true, true, Some(policy)),
+            parent.child(b"010", true, true, Some(policy)),
+            prefix
+                .child(container, false, true, None)
+                .child(b"10", true, true, Some(policy)),
+            root.child(b"other", true, true, None)
+                .child(container, true, true, None)
+                .child(b"10", true, true, Some(policy)),
+            user_dir.child(b"\x01\xff", false, false, None),
+            user_dir.child(b"unproven", false, true, None).child(
+                b"\x01\xff",
+                false,
+                false,
+                Some(policy),
+            ),
+            user_dir.child(
+                b"\x01\xff",
+                false,
+                false,
+                Some(Context { flags: 1, ..policy }),
+            ),
+            user_dir.child(
+                b"\x01\xff",
+                false,
+                false,
+                Some(Context {
+                    key_id: KeyId::Identifier([1; 16]),
+                    ..policy
+                }),
+            ),
+            user_dir.child(
+                b"\x01\xff",
+                false,
+                false,
+                Some(Context {
+                    log2_data_unit_size: 12,
+                    ..policy
+                }),
+            ),
         ] {
-            meta.clear();
-            rejected.add_meta(&mut meta);
-            assert!(meta.is_empty());
+            assert_eq!(label(rejected), None);
         }
     }
+    for unsupported in [b"data".as_slice(), b"media"] {
+        assert_eq!(
+            label(
+                data_root
+                    .child(unsupported, true, true, Some(policy))
+                    .child(b"0", true, true, Some(policy))
+            ),
+            None
+        );
+    }
+}
+
+#[test]
+fn fscrypt_context_checks_explicit_data_units_against_block_size() {
+    let mut v2 = [0; 40];
+    v2[..5].copy_from_slice(&[2, 1, 4, 0, 12]);
+    let context = Context::decode(&v2).unwrap();
+    assert!(context.fits_block_size(4096));
+    assert!(!context.fits_block_size(1024));
+    let implicit = Context {
+        log2_data_unit_size: 0,
+        ..context
+    };
+    assert!(implicit.fits_block_size(1024));
 }
 
 #[test]

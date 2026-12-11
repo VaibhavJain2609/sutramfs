@@ -6,8 +6,19 @@
 //! `fscrypt_contents_mode`, `fscrypt_filenames_mode`, `fscrypt_flags`, and
 //! `fscrypt_key_id`. A canonical dirent with an encrypted name has
 //! `name_encrypted=true` and `name_raw_base64` (standard padded Base64).
-//! `fscrypt_android_storage` is a DE/CE naming convention inferred only from a
-//! recognized clear Android userdata prefix. It does not identify the key.
+//! `fscrypt_android_storage` is a DE/CE hint, not proof of an Android image,
+//! Android key ownership, or key availability. It is reported for a live
+//! per-user directory with a validated fscrypt context and an exact clear
+//! userdata path. Supported directories are `user`, `system_ce`, `misc_ce`,
+//! `vendor_ce` (CE) and `user_de`, `system_de`, `misc_de`, `vendor_de` (DE),
+//! followed by a decimal user ID, relative to `/` or `/data/`. Descendants
+//! must have matching validated fscrypt policies along the path; per-inode
+//! nonces may differ. The hint is absent if any required evidence is missing
+//! or an explicit data unit exceeds the filesystem block size. A decoded
+//! context may still be reported in that case. Symlink aliases (such as
+//! `/user/0` when it is a symlink), `/data/data`, and `/data/media` are not
+//! inferred. F2FS corroboration uses the checkpoint-selected NAT and SIT
+//! tables, without journal overrides.
 //!
 //! `FsInfo.meta["fscrypt_key_counts"]` lists comma-separated `key_id:count`
 //! pairs (empty if none observed). Treat it as partial when
@@ -128,6 +139,14 @@ impl Context {
         })
     }
 
+    /// An explicit encryption data unit cannot exceed the filesystem block.
+    pub fn fits_block_size(self, block_size: u64) -> bool {
+        self.log2_data_unit_size == 0
+            || 1u64
+                .checked_shl(u32::from(self.log2_data_unit_size))
+                .is_some_and(|size| size <= block_size)
+    }
+
     pub fn version(self) -> u8 {
         match self.key_id {
             KeyId::Descriptor(_) => 1,
@@ -206,47 +225,62 @@ pub fn add_encrypted_name(meta: &mut HashMap<String, String>, raw: &[u8]) {
     meta.insert("name_raw_base64".into(), encoded);
 }
 
-/// Track just the recognizable Android userdata path prefix, from exact clear
-/// dirent bytes, never from lossy display paths. The label is a naming
-/// convention, not proof about the key or whether it is available.
+/// Corroborate an exact Android userdata path with a validated on-disk policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AndroidPath {
+pub struct AndroidPath(AndroidPrefix);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AndroidPrefix {
     Root,
     DataRoot,
     UserContainer(&'static str),
-    UserStorage(&'static str),
+    UserStorage(&'static str, Context),
     Other,
 }
 
 impl AndroidPath {
-    pub fn child(self, name: &[u8], clear: bool, is_dir: bool) -> Self {
-        match self {
-            Self::UserStorage(_) => self,
-            Self::Root if clear && is_dir && name == b"data" => Self::DataRoot,
-            Self::Root | Self::DataRoot if clear && is_dir => match name {
-                b"user_de" | b"system_de" | b"misc_de" | b"vendor_de" => Self::UserContainer("DE"),
-                b"user" | b"system_ce" | b"misc_ce" | b"vendor_ce" => Self::UserContainer("CE"),
-                _ => Self::Other,
+    pub const ROOT: Self = Self(AndroidPrefix::Root);
+    /// Do not infer labels below a path whose ancestry cannot be verified.
+    pub const OTHER: Self = Self(AndroidPrefix::Other);
+
+    /// Follow a verified live dirent using raw name bytes, not its display
+    /// path. `context` is present only for a validated encrypted inode.
+    pub fn child(self, name: &[u8], clear: bool, is_dir: bool, context: Option<Context>) -> Self {
+        use AndroidPrefix::*;
+
+        // The nonce is generated per inode and does not identify its policy.
+        let policy = context.map(|ctx| Context {
+            nonce: [0; 16],
+            ..ctx
+        });
+        Self(match self.0 {
+            UserStorage(_, parent_policy) if !clear && policy == Some(parent_policy) => self.0,
+            Root if clear && is_dir && name == b"data" => DataRoot,
+            Root | DataRoot if clear && is_dir => match name {
+                b"user_de" | b"system_de" | b"misc_de" | b"vendor_de" => UserContainer("DE"),
+                b"user" | b"system_ce" | b"misc_ce" | b"vendor_ce" => UserContainer("CE"),
+                _ => Other,
             },
-            Self::UserContainer(kind) if clear && is_dir => {
-                let user_id = std::str::from_utf8(name)
-                    .ok()
-                    .and_then(|s| s.parse::<u32>().ok());
-                if user_id.is_some_and(|id| id.to_string().as_bytes() == name) {
-                    Self::UserStorage(kind)
-                } else {
-                    Self::Other
-                }
-            }
-            _ => Self::Other,
-        }
+            UserContainer(kind) if clear && is_dir => match policy {
+                Some(policy) if canonical_user_id(name) => UserStorage(kind, policy),
+                _ => Other,
+            },
+            _ => Other,
+        })
     }
 
     pub fn add_meta(self, meta: &mut HashMap<String, String>) {
-        if let Self::UserStorage(kind) = self {
+        if let AndroidPrefix::UserStorage(kind, _) = self.0 {
             meta.insert("fscrypt_android_storage".into(), kind.into());
         }
     }
+}
+
+fn canonical_user_id(name: &[u8]) -> bool {
+    std::str::from_utf8(name)
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .is_some_and(|id| id.to_string().as_bytes() == name)
 }
 
 /// Maximum number of inode/NID slots examined by a lazy `info()` inventory.
