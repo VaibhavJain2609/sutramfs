@@ -19,7 +19,9 @@
 //! | `0x1E,0x26,…,0x70-0x7F,0xD0-0xDF` | `udef`  | undefined → error |
 //!
 //! This is a faithful safe-Rust port of Apple's `lzvn_decode_base.c`
-//! (lzfse reference implementation, BSD-licensed). Semantics preserved:
+//! (lzfse reference implementation, BSD-licensed). See the crate's `NOTICE`
+//! for the full BSD 3-Clause license.
+//! Semantics preserved:
 //! the match distance carries across opcodes (`d_prev`), every non-`eos`
 //! opcode requires at least one following byte in the source, and match
 //! copies with `D < M` overlap byte-by-byte (RLE expansion).
