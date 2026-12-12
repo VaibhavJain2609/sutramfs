@@ -1,0 +1,25 @@
+[package]
+name = "sutram-erofs-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sutram-erofs = { path = ".." }
+sutram-io = { path = "../../sutram-io" }
+sutram-fs = { path = "../../sutram-fs" }
+
+[[bin]]
+name = "parse_image"
+path = "fuzz_targets/parse_image.rs"
+test = false
+doc = false
+bench = false
+
+# Keep cargo-fuzz out of the standalone parser's build graph.
+[workspace]
+members = ["."]

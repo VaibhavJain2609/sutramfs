@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::ops::Range;
 use std::sync::Arc;
 
 use sutram_fs::{
@@ -132,18 +133,23 @@ impl XfsFs {
         Ok(fs)
     }
 
-    /// Stream xlog records from the internal log (`$LogFile`-equivalent
-    /// forensics). Empty when `sb.logstart == 0` (external/no log).
-    /// Parsed, never replayed.
+    /// Stream xlog records from the readable portion of the internal log
+    /// (`$LogFile`-equivalent forensics). Parsed, never replayed.
     pub fn journal_events(
         &self,
     ) -> Box<dyn Iterator<Item = Result<journal::LogRecord>> + Send + '_> {
-        if self.sb.logstart == 0 || self.sb.logblocks == 0 {
+        let Some(span) = self.sb.declared_internal_log_span() else {
             return Box::new(std::iter::empty());
-        }
-        let off = self.sb.fsb_off(self.sb.logstart);
-        let len = self.sb.logblocks as u64 * self.sb.blocksize as u64;
-        Box::new(journal::scan_log(self.src.as_ref(), off, len, &self.sb.uuid).into_iter())
+        };
+        Box::new(
+            journal::scan_log(
+                self.src.as_ref(),
+                span.start,
+                span.end - span.start,
+                &self.sb.uuid,
+            )
+            .into_iter(),
+        )
     }
 
     /// Parse every AG's AGF/AGI, walk bnobt + inobt (+finobt) leaves.
@@ -742,18 +748,13 @@ impl XfsFs {
         let mut lost = 0u64;
         let mut expected = 0u64;
         for e in &exts {
-            let fb = e.file_off_bytes(&self.sb);
-            if fb >= inode.size {
-                continue; // extent fully past EOF
-            }
-            for i in 0..e.len as u64 {
-                let fsb = e.fsb + i;
-                let foff = e.fileoff + i;
-                let fbyte = foff * bs;
-                if fbyte >= inode.size {
-                    break;
-                }
-                expected += bs.min(inode.size - fbyte);
+            let Some(Range { start, end }) = e.file_byte_range(&self.sb, inode.size) else {
+                continue;
+            };
+            for (i, fbyte) in (start..end).step_by(bs as usize).enumerate() {
+                let fsb = e.fsb + i as u64;
+                let bytes = bs.min(end - fbyte);
+                expected += bytes;
                 match self.live_claimed(fsb) {
                     Some(owner) => {
                         lost += 1;
@@ -763,7 +764,7 @@ impl XfsFs {
                     }
                     None => {
                         surviving.push((self.sb.fsb_off(fsb), bs));
-                        recovered_bytes += bs.min(inode.size - fbyte);
+                        recovered_bytes += bytes;
                         let agno = self.sb.fsb_agno(fsb);
                         let agbno = self.sb.fsb_agbno(fsb);
                         if !self.is_free(agno, agbno) {
@@ -865,16 +866,33 @@ impl XfsFs {
         }
         // Journal presence + parse summary — replay is a documented TODO.
         if sb.logstart != 0 {
-            let off = sb.fsb_off(sb.logstart);
-            let magic = self
-                .src
-                .read_slice(off, 4)
-                .ok()
-                .and_then(|b| u32_be(&b, 0));
-            let observed = if magic == Some(LOG_REC_MAGIC) {
-                "xlog record magic observed"
+            let observed = if let Some(span) = sb.declared_internal_log_span() {
+                let declared = span.end - span.start;
+                let readable = journal::bounded_log_span(span.start, declared, self.src.len())
+                    .map_or(0, |span| span.end - span.start);
+                let magic = if readable >= 4 {
+                    self.src
+                        .read_slice(span.start, 4)
+                        .ok()
+                        .and_then(|b| u32_be(&b, 0))
+                } else {
+                    None
+                };
+                let mut observed = if magic == Some(LOG_REC_MAGIC) {
+                    "xlog record magic observed".to_owned()
+                } else if readable != 0 {
+                    "log region present".to_owned()
+                } else {
+                    "log region unavailable".to_owned()
+                };
+                if readable < declared {
+                    observed.push_str(&format!(
+                        "; acquisition truncated ({readable} of {declared} journal bytes available)"
+                    ));
+                }
+                observed
             } else {
-                "log region present"
+                "invalid declared log geometry".to_owned()
             };
             meta.insert(
                 "log".into(),
@@ -1165,19 +1183,21 @@ impl FileSystem for XfsFs {
                 if !items.is_empty() {
                     meta.insert("xlog_items".into(), items.join(","));
                 }
-                let data_end = if rec.data_off > 0 {
-                    rec.data_off + rec.len as u64
-                } else {
-                    rec.disk_offset + 512
-                };
+                if let Some(truncated) = rec.truncated {
+                    meta.insert("xlog_truncated".into(), truncated.to_string());
+                }
+                if let Some(exceeds_log_end) = rec.exceeds_log_end {
+                    meta.insert("xlog_exceeds_log_end".into(), exceeds_log_end.to_string());
+                }
+                let size = rec.readable_len;
                 FsEntry {
                     path: format!("/$XFSLOG/rec_{i:05}"),
                     name: format!("rec_{i:05}"),
                     entry_id: i as u64,
                     kind: EntryKind::Other,
-                    size: data_end - rec.disk_offset,
+                    size,
                     disk_offset: rec.disk_offset,
-                    allocated_ranges: vec![(rec.disk_offset, data_end - rec.disk_offset)],
+                    allocated_ranges: vec![(rec.disk_offset, size)],
                     timestamps: Timestamps::default(),
                     status: FsEntryStatus::Deleted {
                         recovery: RecoveryState::Unknown,
@@ -1229,20 +1249,18 @@ impl FileSystem for XfsFs {
             }
             FMT_EXTENTS | FMT_BTREE => {
                 let exts = self.data_extents(&inode)?;
-                let map: Vec<(u64, u64, u64)> = exts
+                let size = entry.size.min(inode.size);
+                let map = exts
                     .iter()
-                    .map(|e| {
-                        (
-                            e.file_off_bytes(&self.sb),
-                            e.disk_off(&self.sb),
-                            e.disk_len(&self.sb),
-                        )
+                    .filter_map(|e| {
+                        e.file_byte_range(&self.sb, size)
+                            .map(|range| (range, e.disk_off(&self.sb)))
                     })
                     .collect();
                 Ok(Box::new(SparseReader {
                     src: self.src.clone(),
                     exts: map,
-                    size: entry.size.min(inode.size),
+                    size,
                     pos: 0,
                     idx: 0,
                 }))
@@ -1325,8 +1343,8 @@ impl Read for ExtentReader {
 /// logical file map read back as zeros.
 struct SparseReader {
     src: Arc<dyn ByteSource>,
-    /// (fileoff_bytes, disk_off, len_bytes) sorted by fileoff.
-    exts: Vec<(u64, u64, u64)>,
+    /// (logical byte range, disk offset) in file order.
+    exts: Vec<(Range<u64>, u64)>,
     size: u64,
     pos: u64,
     idx: usize,
@@ -1337,16 +1355,15 @@ impl Read for SparseReader {
         if self.pos >= self.size {
             return Ok(0);
         }
-        // Advance past extents that end before pos.
-        while self.idx < self.exts.len() && self.exts[self.idx].0 + self.exts[self.idx].2 <= self.pos
-        {
+        // Advance past extents that end at or before pos.
+        while self.idx < self.exts.len() && self.exts[self.idx].0.end <= self.pos {
             self.idx += 1;
         }
-        let file_end = self.size.min(self.pos + buf.len() as u64);
-        if self.idx >= self.exts.len() || self.exts[self.idx].0 > self.pos {
+        let file_end = self.pos + (self.size - self.pos).min(buf.len() as u64);
+        if self.idx >= self.exts.len() || self.exts[self.idx].0.start > self.pos {
             // Hole: zero-fill up to next extent start or EOF.
             let hole_end = if self.idx < self.exts.len() {
-                self.exts[self.idx].0.min(file_end)
+                self.exts[self.idx].0.start.min(file_end)
             } else {
                 file_end
             };
@@ -1355,10 +1372,9 @@ impl Read for SparseReader {
             self.pos += n as u64;
             return Ok(n);
         }
-        let (foff, doff, elen) = self.exts[self.idx];
-        let within = self.pos - foff;
-        let avail = (elen - within).min(file_end - self.pos);
-        let want = buf.len().min(avail as usize);
+        let (range, doff) = &self.exts[self.idx];
+        let within = self.pos - range.start;
+        let want = (range.end.min(file_end) - self.pos) as usize;
         let n = self.src.read_at(doff + within, &mut buf[..want])?;
         self.pos += n as u64;
         Ok(n)

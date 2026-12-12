@@ -29,12 +29,12 @@
 //!
 //! ## Known limitations
 //!
-//! * **Journal (log) replay is not implemented** — the internal log is
-//!   parsed into `xlog_rec_header` records via `XfsFs::journal_events()`
-//!   (cycle/lsn/tail_lsn, ophdr transaction items, crc32c verification
-//!   for v2 logs) and surfaced as `/$XFSLOG/` pseudo-entries via
-//!   `FileSystem::journal_entries()`; transactions are evidence, never
-//!   replayed.
+//! * **Journal (log) replay is not implemented.** The internal log scan
+//!   stays within the declared log and acquired source. The inherited
+//!   record signature differs from standard XFS; record, operation and
+//!   CRC decoding are verified only against synthetic scanner fixtures.
+//!   `journal_events()` and `/$XFSLOG/` entries are not validated standard
+//!   journal evidence. A CRC mismatch is not proof of corruption.
 //! * v4 filesystems parse core structures; v5 dir3/attr3 CRC blocks are
 //!   validated, v4 variants are decoded without CRC.
 //! * Leaf/btree directory index blocks are skipped in favour of scanning

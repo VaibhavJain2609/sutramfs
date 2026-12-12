@@ -1,0 +1,52 @@
+name: Benchmark Smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_BENCH_DEBUG: '0'
+      CARGO_TERM_COLOR: never
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/bench-smoke
+      RUSTFLAGS: -D warnings
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Run Criterion smoke cases without measuring performance
+        run: |
+          printf '### Benchmark smoke\n\n| Suite | Cases passed | Result |\n| --- | ---: | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for suite in sutram-compress:decode:9 sutram-io:views:4 sutram-fat:walk_read:2; do
+            IFS=: read -r crate target expected <<< "$suite"
+            success=false
+            if output=$(cargo bench --manifest-path "$crate/Cargo.toml" --features bench --bench "$target" -- --test); then
+              success=true
+            fi
+            printf '%s\n' "$output"
+            passed=$(awk '$0 == "Success" { ++n } END { print n + 0 }' <<< "$output")
+            if [[ "$success" == true && "$passed" -eq "$expected" ]]; then
+              result=PASS
+            else
+              result=FAIL
+              status=1
+              printf '::error::Benchmark smoke failed for %s/%s\n' "$crate" "$target"
+            fi
+            printf '| %s/%s | %s/%s | %s |\n' "$crate" "$target" "$passed" "$expected" "$result" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$status"

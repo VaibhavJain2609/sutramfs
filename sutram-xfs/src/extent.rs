@@ -17,6 +17,7 @@
 //! header (magic 'BMAP' v4 / 'BMA3' v5); level-0 blocks carry the records.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use sutram_fs::{FsError, Result};
 use sutram_io::le::{u16_be, u32_be, u64_be};
@@ -80,10 +81,20 @@ impl Extent {
         self.len as u64 * sb.blocksize as u64
     }
 
-    /// File byte offset this extent starts at.
-    pub fn file_off_bytes(&self, sb: &Superblock) -> u64 {
-        self.fileoff * sb.blocksize as u64
+    /// Nonempty logical file byte range clipped at EOF.
+    pub fn file_byte_range(&self, sb: &Superblock, eof: u64) -> Option<Range<u64>> {
+        file_byte_range(self.fileoff, self.len, sb.blocksize, eof)
     }
+}
+
+fn file_byte_range(fileoff: u64, len: u32, blocksize: u32, eof: u64) -> Option<Range<u64>> {
+    let bs = u64::from(blocksize);
+    // An unrepresentable start is beyond any representable EOF.
+    let start = fileoff.checked_mul(bs)?;
+    let remaining = eof.checked_sub(start)?;
+    // Bound the length before adding it so only the in-file end needs to fit.
+    let len = (u64::from(len) * bs).min(remaining);
+    (len != 0).then_some(start..start + len)
 }
 
 /// Parse an inode's in-fork btree root header (`xfs_bmdr_block`).
@@ -260,4 +271,32 @@ fn walk_btree_block(
         walk_btree_block(src, sb, child, level - 1, visited, out)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_byte_range;
+
+    #[test]
+    fn extent_file_byte_range_clips_partial_blocks_at_eof() {
+        assert_eq!(file_byte_range(2, 3, 4096, 9000), Some(8192..9000));
+    }
+
+    #[test]
+    fn extent_file_byte_range_clips_unrepresentable_end_at_eof() {
+        let last_representable_start_block = u64::MAX / 4;
+        assert_eq!(
+            file_byte_range(last_representable_start_block, 1, 4, u64::MAX),
+            Some(u64::MAX - 3..u64::MAX)
+        );
+    }
+
+    #[test]
+    fn extent_file_byte_range_skips_extents_with_no_bytes_before_eof() {
+        assert_eq!(file_byte_range(2, 1, 4096, 8192), None);
+        assert_eq!(file_byte_range(3, 1, 4096, 8192), None);
+        assert_eq!(file_byte_range(u64::MAX / 4 + 1, 1, 4, u64::MAX), None);
+        assert_eq!(file_byte_range(2, 0, 4096, 9000), None);
+        assert_eq!(file_byte_range(0, 1, 4096, 0), None);
+    }
 }

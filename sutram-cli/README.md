@@ -17,7 +17,7 @@ sutramfs cat     <image> <path>               extract recoverable file data
 sutramfs carve   <image> [--offset O --len L | --unallocated] [--align A]
 ```
 
-Parsers: `fat`, `exfat`, `ext4`, `btrfs`, `f2fs`, `xfs`, `hfs`, `ntfs`, `apfs`.
+Parsers: `fat`, `exfat`, `ext4`, `btrfs`, `f2fs`, `xfs`, `hfs`, `ntfs`, `apfs`, `erofs`.
 `-t` forces a parser when detection is ambiguous.
 
 ## Output formats

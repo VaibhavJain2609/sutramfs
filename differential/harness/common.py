@@ -100,6 +100,7 @@ class Record:
     sha256: str | None = None
     hash_bytes: int | None = None
     hash_note: str | None = None
+    allocated_ranges: list[list[int]] | None = None  # sutram data extents on the mounted source
 
     def brief(self) -> dict[str, Any]:
         d = {
