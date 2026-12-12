@@ -284,9 +284,17 @@ files, no network, no external corpora. `sutram-fat`'s
 
 - The [root CI workflow](.github/workflows/ci.yml) is the single source of
   truth for the Rust matrix. It runs on pushes to `main` and pull requests.
-  It validates `ci/crates.txt` with `ci/check-crates.sh`, then builds each
-  listed crate in order with its own `--manifest-path` and a shared
-  `CARGO_TARGET_DIR`. Add new crates to `ci/crates.txt`.
+  It provisions Python 3.12 on every matrix runner, runs the inventory fixture
+  tests (`bash ci/test-check-crates.sh`), and validates `ci/crates.txt` with
+  `bash ci/check-crates.sh` before building each listed crate in order with
+  its own `--manifest-path` and a shared `CARGO_TARGET_DIR`. Add new crates
+  to `ci/crates.txt`. For the inventory checks locally, install Git, Bash
+  (3.2 or newer), and Python 3.11+ (`tomllib` in the standard library).
+- Linux x86-64 CI also runs the two validation harness test suites. From the
+  repository root, run `python3 -B -m unittest discover -s validation/differential/tests`
+  and `python3 -B -m unittest discover -s validation/benchmarks/tests`.
+  The benchmark suite uses `os.wait4`, so run it on Linux (including WSL) or
+  macOS, not native Windows. No Python packages need to be installed.
 - CI builds and tests on `x86_64-unknown-linux-gnu`,
   `aarch64-unknown-linux-gnu` (via `cross`), `aarch64-apple-darwin`,
   `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`.

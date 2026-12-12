@@ -13,7 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import run as harness_run
-from harness import compare, report, truth
+from harness import classify, compare, report, truth
 from harness.sutram import Sutram
 
 
@@ -50,6 +50,31 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(run.call_args_list[1].args[0], git + ["status", "--porcelain", "--",
                          ":(top)apps/sutram-cli", ":(top)apps/sutram-fsd", ":(top)crates",
                          ":(top)bindings/sutram-capi", ":(top)sutram-*"])
+
+
+class DiagnosisReportTests(unittest.TestCase):
+    def test_diagnosis_locations_are_rendered_with_grouped_paths(self):
+        locations = {
+            "WALK_ERROR": ("crates/formats/sutram-hfs/src/btree.rs", "crates/formats/sutram-hfs/tests/common/mod.rs"),
+            "SUTRAM_WALK_ABORTED": ("crates/formats/sutram-hfs/src/btree.rs",),
+            "TS_DECODE_NULL": ("crates/formats/sutram-exfat/src/dirent.rs", "crates/core/sutram-fs/src/util.rs"),
+            "FAT_NT_CASE_FLAGS": ("crates/formats/sutram-fat/src/dirent.rs",),
+            "FAT_DELETED_LFN_DROPPED": ("crates/formats/sutram-fat/src/walk.rs", "crates/formats/sutram-fat/src/dirent.rs"),
+            "EWF_RELATIVE_PATH": ("crates/core/sutram-io/src/image.rs",),
+            "EXT4_JOURNAL_AS_DELETED": ("crates/formats/sutram-ext4/src/walk.rs",),
+            "EXT4_ALLOCATED_UNLINKED_AS_DELETED": ("crates/formats/sutram-ext4/src/walk.rs",),
+        }
+        diffs = [{"rule": rule, "category": classify.BUG, "kind": "walk_error"} for rule in locations]
+        result = {"image": "sample.img", "references": {"tsk": {"diffs": diffs}}}
+        rendered = report.summary([result], {}, "sutram")
+        for rule, paths in locations.items():
+            with self.subTest(rule=rule):
+                _, heading, diagnosis = rendered.partition(f"### {rule}\n")
+                self.assertTrue(heading)
+                self.assertTrue(diagnosis.startswith("\n- **Where:** "))
+                where = diagnosis.splitlines()[1]
+                for path in paths:
+                    self.assertIn(f"{path}:", where)
 
 
 class HashWalkTests(unittest.TestCase):

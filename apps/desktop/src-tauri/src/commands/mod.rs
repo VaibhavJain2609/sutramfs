@@ -1,9 +1,9 @@
 //! Tauri commands replacing the Next.js API routes in the desktop build.
 //!
 //! Each command returns the same JSON shape as the route it replaces
-//! (gui/app/api/<name>/route.ts), so lib/api.ts can switch transports without
-//! the pages noticing. Errors are returned as plain strings; the frontend
-//! adapter wraps them in `Error`.
+//! (`apps/desktop/app/api/<name>/route.ts`), so `apps/desktop/lib/api.ts` can
+//! switch transports without the pages noticing. Errors are returned as plain
+//! strings; the frontend adapter wraps them in `Error`.
 //!
 //! | module   | commands                                              | backing            |
 //! |----------|-------------------------------------------------------|--------------------|

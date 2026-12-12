@@ -95,8 +95,12 @@ path, never its package name or its published identity.
   `../sutram-reputation`, check 4 resolves each `path` value against the
   manifest's own directory and compares the result to the registry, rather
   than matching the text `../sutram-*`.
-- The script launcher supports the macOS system Bash 3.2 and Git Bash on
-  Windows. It requires Python 3.11 or newer for `tomllib`.
+- The checker and its fixture tests require Git, Bash 3.2 or newer (including
+  Git Bash on Windows), and Python 3.11+ for the standard-library `tomllib`.
+  Root CI provisions Python 3.12 before running both inventory checks on all
+  six matrix entries. The Linux x86-64 entry also runs standard-library
+  `unittest` discovery for `validation/differential/tests` and
+  `validation/benchmarks/tests` (see `CONVENTIONS.md` §7).
 - Crates that depend on a sibling inside the same group use `../sutram-x`.
   Crates that depend across groups use `../../<group>/sutram-x`. Crates under
   `apps/` and `bindings/` use `../../crates/<group>/sutram-x`. Every
@@ -175,6 +179,28 @@ Alternatives considered:
 - **Group by directory only for new crates.** Leaves two conventions in one
   tree and forces every script to know both.
 
+## Updating an existing clone
+
+Git moves tracked files only. It does not relocate ignored evidence, local
+benchmark output or private configuration, nor does it update editor settings,
+bookmarks or issue links that refer to the old paths.
+
+If you want the new harness paths to use your existing local files, review and
+back them up first, then copy only what you intend to keep:
+
+| Old path | New path |
+|---|---|
+| `differential/images/` | `validation/differential/images/` |
+| `differential/results/raw/` | `validation/differential/results/raw/` |
+| `bench/results/local/` | `validation/benchmarks/results/local/` |
+
+Keep evidence and its associated sidecars together. Copy only to destinations
+that do not exist; if both locations contain a file, leave both untouched until
+reviewed. Verify the copies before removing any originals. Private config
+stays local; review any path overrides manually. Recreate disposable output
+such as `gui/node_modules/`, `gui/.next/` and `bench/.venv/` rather than moving
+it. The old local paths stay ignored, so relocation is optional.
+
 ## Consequences
 
 - The registry and checker, the workflows, `CONVENTIONS.md` §1 and §7, and
@@ -184,10 +210,9 @@ Alternatives considered:
 - Adding a crate means choosing a group, adding the directory, and adding its
   line to `ci/crates.txt` in dependency order. The checker fails if the line
   is missing or out of order.
-- Generated output follows the layout: ignore rules are anchored to the new
-  locations. The benchmark ignore rule covers only
-  `validation/benchmarks/results/local/`, so the tracked
-  `validation/benchmarks/results/history.jsonl` stays visible to Git.
+- Ignore rules cover generated output and evidence at the new locations and
+  the corresponding old paths that may be left in existing clones. They do
+  not hide the old source trees or benchmark history (`results/history.jsonl`).
 - Benchmark scripts resolve the repository root from their new location. The
   benchmark method and runner documents are
   `validation/benchmarks/METHOD.md` and `validation/benchmarks/RUNNER.md`.

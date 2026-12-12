@@ -61,18 +61,20 @@ run_case() {
     exclusions)
       package crates/core/sutram-base sutram-base
       printf 'crates/core/sutram-base\n' > "$repo/ci/crates.txt"
-      for dir in crates/core/sutram-base/fuzz apps/desktop/src-tauri gui/src-tauri differential/tools/example validation/differential/tools/example; do
+      for dir in crates/core/sutram-base/fuzz apps/desktop/src-tauri validation/differential/tools/example; do
         package "$dir" ignored
       done ;;
     unlisted)
       package crates/core/sutram-base sutram-base
       package crates/formats/sutram-erofs sutram-erofs
       printf 'crates/core/sutram-base\n' > "$repo/ci/crates.txt" ;;
-    unlisted-app|unlisted-binding)
+    unlisted-app|unlisted-binding|unlisted-old-desktop|unlisted-old-tool)
       package crates/core/sutram-base sutram-base
       case $name in
         unlisted-app) dir=apps/desktop/launcher ;;
         unlisted-binding) dir=bindings/c/sutram-capi ;;
+        unlisted-old-desktop) dir=gui/src-tauri ;;
+        unlisted-old-tool) dir=differential/tools/example ;;
       esac
       package "$dir" addition
       printf 'crates/core/sutram-base\n' > "$repo/ci/crates.txt" ;;
@@ -177,6 +179,8 @@ run_case exclusions pass
 run_case unlisted fail "'crates/formats/sutram-erofs' has a Cargo package but is missing from ci/crates.txt"
 run_case unlisted-app fail "'apps/desktop/launcher' has a Cargo package but is missing from ci/crates.txt"
 run_case unlisted-binding fail "'bindings/c/sutram-capi' has a Cargo package but is missing from ci/crates.txt"
+run_case unlisted-old-desktop fail "'gui/src-tauri' has a Cargo package but is missing from ci/crates.txt"
+run_case unlisted-old-tool fail "'differential/tools/example' has a Cargo package but is missing from ci/crates.txt"
 run_case unlisted-unstaged fail "'generated/addition' has a Cargo package but is missing from ci/crates.txt"
 run_case ignored-manifest pass
 for variant in missing empty type table; do

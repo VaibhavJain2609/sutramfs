@@ -89,3 +89,23 @@ __pycache__/
 /validation/benchmarks/.venv/
 .bench-bin/
 /validation/benchmarks/results/local/
+
+# Pre-grouping checkouts can retain ignored local files after the tracked moves.
+# Keep only the old generated/evidence paths ignored, not their source trees.
+/sutram-*/**/Cargo.lock
+/sutram-*/**/*.rs.bk
+/gui/**/node_modules/
+/gui/**/.next/
+/gui/**/out/
+/gui/**/*.tsbuildinfo
+/gui/**/next-env.d.ts
+/gui/**/.e2e-target/
+/gui/**/playwright-report/
+/gui/**/test-results/
+/gui/src-tauri/gen/schemas/
+/gui/src-tauri/binaries/
+/differential/images/
+/differential/**/results/raw/
+/differential/**/*.pyc
+/bench/.venv/
+/bench/results/local/

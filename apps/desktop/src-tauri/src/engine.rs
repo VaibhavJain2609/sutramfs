@@ -2,7 +2,7 @@
 //! CLI in web mode: parts, android, remnants, rebuild (plus the partition
 //! window lookup carve needs).
 //!
-//! The logic mirrors sutram-cli/src/main.rs (cmd_parts, cmd_android,
+//! The logic mirrors `apps/sutram-cli/src/main.rs` (cmd_parts, cmd_android,
 //! cmd_remnants, cmd_rebuild) call for call; the CLI keeps it in its binary
 //! crate, so it is duplicated here rather than shipping `sutramfs` as a
 //! second sidecar. Output is structured JSON instead of text to be

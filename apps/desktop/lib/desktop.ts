@@ -3,8 +3,8 @@
 // Transport switch for the desktop (Tauri) build.
 //
 // Under Tauri the UI is a static export with no Next.js server, so calls go
-// through Rust #[tauri::command]s (gui/src-tauri/src/commands/*.rs). In a
-// normal browser (`npm run dev` / `next start`) we keep using the /api/*
+// through Rust #[tauri::command]s (apps/desktop/src-tauri/src/commands/*.rs).
+// In a normal browser (`npm run dev` / `next start`) we keep using the /api/*
 // routes. `@tauri-apps/api` is imported lazily so the web bundle never
 // loads it unless it is actually running inside the Tauri webview.
 

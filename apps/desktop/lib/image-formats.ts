@@ -2,7 +2,7 @@
  * Disk-image formats the evidence intake can open, and recognisable
  * formats it cannot open yet.
  *
- * Keep this in step with `sutram_io::open_image` (sutram-io/src/image.rs):
+ * Keep this in step with `sutram_io::open_image` (crates/core/sutram-io/src/image.rs):
  * every intake path (native picker, typed path, recents) ends there, via the
  * daemon or the desktop engine. Formats in UNSUPPORTED are rejected there by
  * signature with a conversion hint, so they must not be advertised as

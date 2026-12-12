@@ -3,9 +3,9 @@
 // Single transport switch for every backend call the UI makes.
 //
 // Inside the Tauri desktop app each function invoke()s a Rust command
-// (gui/src-tauri/src/commands/*). In a browser it calls the matching Next.js
-// route under app/api/*. Pages and components should only call these
-// functions; no raw fetch('/api/...') elsewhere.
+// (apps/desktop/src-tauri/src/commands/*). In a browser it calls the matching
+// Next.js route under apps/desktop/app/api/*. Pages and components should
+// call these functions, not use raw fetch('/api/...').
 
 import { cleanName } from "./content-disposition";
 import { invokeBytes, invokeCmd, invokeStream, isTauri } from "./desktop";

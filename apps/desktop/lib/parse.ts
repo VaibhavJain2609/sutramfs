@@ -1,6 +1,6 @@
 // Parsers for the sutramfs CLI's human-readable output. The CLI has no JSON
 // mode for parts/android/carve, so we parse its fixed println! formats from
-// sutram-cli/src/main.rs. If the CLI format changes, update the regexes here.
+// apps/sutram-cli/src/main.rs. Update these regexes if that format changes.
 
 import type { AndroidLayout, CarveHit, Partition } from "./types";
 

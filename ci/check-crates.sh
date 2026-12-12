@@ -6,7 +6,7 @@ CDPATH='' cd -- "$(dirname -- "$0")/.."
 
 # Windows runners may provide python.exe but not python3.exe.
 for python in python3 python; do
-  if "$python" -I -c 'import tomllib' >/dev/null 2>&1; then break; fi
+  if "$python" -I -B -c 'import tomllib' >/dev/null 2>&1; then break; fi
   python=
 done
 if [ -z "$python" ]; then
@@ -14,7 +14,7 @@ if [ -z "$python" ]; then
   exit 1
 fi
 
-exec "$python" -I - <<'PY'
+exec "$python" -I -B - <<'PY'
 import os
 import re
 import subprocess
@@ -27,9 +27,7 @@ ROOT = Path.cwd().resolve()
 REGISTRY = "ci/crates.txt"
 ENTRY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*")
 EXCLUDED = tuple(map(PurePosixPath, (
-    "gui/src-tauri",
     "apps/desktop/src-tauri",
-    "differential/tools",
     "validation/differential/tools",
 )))
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies",

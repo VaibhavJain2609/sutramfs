@@ -1,7 +1,7 @@
 //! prost messages -> the plain-JSON shapes the UI consumes.
 //!
-//! Mirrors gui/lib/convert.ts field for field so lib/types.ts stays the single
-//! description of the wire format for both the web and desktop builds.
+//! Mirrors `apps/desktop/lib/convert.ts` field for field, so
+//! `apps/desktop/lib/types.ts` defines the wire format for both builds.
 
 use serde_json::{json, Value};
 
