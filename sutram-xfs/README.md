@@ -68,9 +68,10 @@ The internal log start is decoded as an allocation-group number plus a
 block within that group. The scanner reads only the intersection of the
 declared log and the acquired source. `FsInfo.meta["log"]` reports the
 internal log geometry and whether the source ends before its declared end,
-or identifies invalid geometry or an external/absent log. `xlog_records`
-and `xlog_ops` count observed records and decoded ops; `xlog_crc_ok`,
-`xlog_crc_bad`, and `xlog_errors` are reported when applicable.
+or identifies invalid geometry or an external/absent log. A present log
+region does not mean its records were decoded. `xlog_records` and
+`xlog_ops` count only scanner findings and decoded operations; see the
+limits below before interpreting those counts or CRC outcomes.
 
 Journal entries under `/$XFSLOG/` expose fixed header fields such as
 `xlog_cycle`, `xlog_lsn`, `xlog_tail_lsn`, `xlog_len` (declared payload
@@ -124,16 +125,14 @@ a two-level inobt walk (node → leaf pointer-area layout).
 
 ## Known limitations
 
-* **Journal replay is not implemented.** The scan can include stale
-  records; it does not identify the active replay window or reconstruct
-  circularly split records or transactions. V2 header layout is inferred
-  from the filesystem UUID; V1 uses an operation-layout heuristic.
-  Operation and `XFS_LI_*` item decoding assume a 20-byte operation-header
-  array followed by payloads; these results and V2 CRC32C checks are limited
-  to layouts the parser recognizes.
-  A plausible V2 header with no recognized layout can still be reported
-  without decoded ops or CRC. External logs (`logstart=0`) are flagged,
-  not read.
+* **Standard journal decoding and replay are not supported.** The
+  inherited scanner recognizes a different magic value from standard XFS.
+  Record, operation and CRC decoding are exercised only on synthetic
+  scanner fixtures. A zero record count does not prove the log is empty,
+  and a reported CRC mismatch is not evidence of corruption or tampering.
+  The scanner does not reconstruct circularly split records, restore
+  cycle-stamped data, identify the active replay window or replay
+  transactions. External logs (`logstart=0`) are flagged, not read.
 * Directory leaf/node/freeindex index blocks are skipped in favour of
   scanning data blocks directly — same content, plus residue.
 * cntbt is not walked (bnobt alone carries the free-space map);

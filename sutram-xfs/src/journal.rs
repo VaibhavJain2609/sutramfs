@@ -1,8 +1,8 @@
-//! XFS log (journal) forensics — parses the internal circular log into
-//! typed [`LogRecord`]s. Parsed, never replayed: every record is prior-
-//! state evidence, not instructions.
+//! Read-only scanner for a bounded internal XFS log range. It never replays
+//! transactions. The inherited signature and layout below were exercised on
+//! synthetic scanner fixtures, not validated as standard journal decoding.
 //!
-//! Record layout assumed by this scanner:
+//! Record layout assumed by this scanner (not an on-disk specification):
 //!
 //! ```text
 //! xlog_rec_header (per 512B-aligned record):
@@ -25,15 +25,10 @@
 //! then: xlog_op_header[num_logops] (20B each), then item payloads.
 //! ```
 //!
-//! The `h_cycle_data` array length differs between kernel vintages
-//! (128/256 entries). For v2 records the header size is recovered by
-//! scanning for `h_fs_uuid` — the filesystem UUID is a strong anchor —
-//! and the cycle-data count is inferred from its offset.
-//!
-//! CRC recipe (kernel `xlog_cksum`): crc32c raw-state over the record
-//! header with `h_crc` zeroed, then each `h_ext` header up to
-//! `xh_cycle_data`'s end, then the `h_len` payload bytes; the stored
-//! `__le32` is the complemented result.
+//! The scanner estimates the v2 layout using the filesystem UUID as an
+//! anchor. The operation layout and checksum calculation below reflect
+//! the scanner's assumptions. They do not establish the CRC validity of
+//! kernel-written records, and a mismatch is not evidence of tampering.
 
 use std::ops::Range;
 
@@ -41,7 +36,7 @@ use sutram_fs::{FsError, Result};
 use sutram_io::le::{u16_be, u32_be, u64_be};
 use sutram_io::ByteSource;
 
-/// `XLOG_HEADER_MAGIC_NUM`.
+/// Inherited scanner marker; not the standard XFS journal record magic.
 pub(crate) const XLOG_MAGIC: u32 = 0xFEED_BABB;
 
 /// `XLOG_BASIC_SPACE` unit — log records are 512-byte-sector aligned.
@@ -244,8 +239,7 @@ fn parse_record(
             )));
         }
     } else {
-        // v1: no uuid anchor. Kernel cycle_data was 128 entries
-        // (XLOG_HEADER_CYCLE_SIZE = 64 KiB); accept 128, else 256.
+        // Without a UUID anchor, try the scanner's two legacy layout guesses.
         for &c in &[128usize, 256] {
             let rs = 0x2C + c * 4;
             if rec_size == 0 && plausible_ops(&h, rs, num_logops) {
