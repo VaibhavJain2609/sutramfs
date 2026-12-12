@@ -1052,6 +1052,9 @@ fn attr_leaf_skip_and_remote_entry() {
 
 // ---- xlog record parser ----------------------------------------------
 
+#[path = "../tests/common/mod.rs"]
+mod xlog_fixture;
+
 /// Build one v2 xlog record: cds=8 cycle_data, uuid anchor, one ophdr
 /// pair (begin+commit) with an XFS_LI_BUF payload, crc filled in.
 fn build_v2_log_record(uuid: &[u8; 16]) -> (Vec<u8>, usize) {
@@ -1108,6 +1111,8 @@ fn xlog_v2_record_parses_and_verifies_crc() {
     let r = recs[0].as_ref().unwrap();
     assert_eq!(r.disk_offset, 512);
     assert_eq!(r.data_off, 512 + rec_size as u64);
+    assert_eq!(r.readable_len, rec_bytes.len() as u64);
+    assert_eq!(r.truncated, Some(false));
     assert_eq!(r.cycle, 3);
     assert_eq!(r.version, 2);
     assert_eq!(r.len as usize, 2 * 20 + 64);
@@ -1123,7 +1128,158 @@ fn xlog_v2_record_parses_and_verifies_crc() {
     assert_eq!(r.ops[0].client_name(), "XFS_TRANSACTION");
     assert_eq!(r.ops[0].flag_names(), vec!["start"]);
     assert_eq!(r.ops[0].item_name(), Some("BUF"));
+    assert_eq!(r.ops[0].payload_off, 512 + rec_size as u64 + 40);
     assert_eq!(r.ops[1].flag_names(), vec!["commit"]);
+    assert_eq!(r.ops[1].payload_off, 0);
+}
+
+#[test]
+fn xlog_partial_acquisition_preserves_header_evidence() {
+    let uuid = *b"0123456789abcdef";
+    let (rec_bytes, rec_size) = build_v2_log_record(&uuid);
+    let mut img = vec![0u8; 512];
+    img.extend_from_slice(&rec_bytes);
+
+    let header_only = &img[..512 + rec_size];
+    let recs = crate::journal::scan_log(&header_only, 512, 3584, &uuid);
+    let r = recs[0].as_ref().unwrap();
+    assert_eq!(r.data_off, 0);
+    assert_eq!(r.readable_len, rec_size as u64);
+    assert_eq!(r.truncated, Some(true));
+    assert_eq!(r.crc_ok, None);
+    assert!(r.ops.is_empty());
+
+    let partial = &img[..img.len() - 1];
+    let recs = crate::journal::scan_log(&partial, 512, 3584, &uuid);
+    let r = recs[0].as_ref().unwrap();
+    assert_eq!(r.data_off, 512 + rec_size as u64);
+    assert_eq!(r.readable_len, (rec_bytes.len() - 1) as u64);
+    assert_eq!(r.truncated, Some(true));
+    assert_eq!(r.crc_ok, None);
+    assert_eq!(r.ops.len(), 2);
+    assert_eq!(r.ops[0].payload_off, 0);
+}
+
+#[test]
+fn xlog_declared_end_does_not_imply_acquisition_eof() {
+    let uuid = *b"0123456789abcdef";
+    let (record, header_len) = build_v2_log_record(&uuid);
+    let mut img = vec![0u8; 512];
+    img.extend_from_slice(&record);
+
+    // Limit the scanner's byte window without changing the original record.
+    // Acquisition loss starts only when source EOF is before the declared end.
+    for (acquired_len, declared_len, truncated) in [
+        (record.len(), header_len, false),
+        (header_len, header_len, false),
+        (header_len, header_len + 1, true),
+    ] {
+        let src = &img[..512 + acquired_len];
+        let recs = crate::journal::scan_log(&src, 512, declared_len as u64, &uuid);
+        assert_eq!(recs.len(), 1);
+        let r = recs[0].as_ref().unwrap();
+        assert_eq!(r.readable_len, header_len as u64);
+        assert_eq!(r.data_off, 0);
+        assert_eq!(r.truncated, Some(truncated));
+        assert_eq!(r.exceeds_log_end, Some(true));
+        assert_eq!(r.crc_ok, None);
+        assert!(r.ops.is_empty());
+    }
+}
+
+#[test]
+fn xlog_mounted_entries_distinguish_acquisition_eof() {
+    use std::io::Read;
+    use sutram_fs::FsParser;
+    use xlog_fixture::{sf_dir, ChunkRec, Img, InodeSpec, BS, ROOTINO, UUID};
+
+    let mut fixture = Img::new();
+    let chunk = ChunkRec {
+        startino: ROOTINO as u32,
+        freecount: 63,
+        free: !1,
+    };
+    fixture.inobt.push(chunk);
+    fixture.finobt.push(chunk);
+    fixture.icount = 64;
+    fixture.ifree = u64::from(chunk.freecount);
+    let root = sf_dir(ROOTINO, &[]);
+    fixture.write_inode(
+        ROOTINO,
+        &InodeSpec {
+            mode: 0o40755,
+            format: 1,
+            size: root.len() as u64,
+            inline_data: root,
+            ..Default::default()
+        },
+    );
+    let (record, header_len) = build_v2_log_record(&UUID);
+    let log_off = fixture.logstart as usize * BS;
+    let log_len = fixture.logblocks as usize * BS;
+    let mut image = fixture.finish();
+    // Replace the builder's magic-only marker with the CRC-sealed record.
+    image[log_off..log_off + record.len()].copy_from_slice(&record);
+
+    for (source_len, readable, truncated) in [
+        (image.len(), record.len(), false),
+        (log_off + record.len(), record.len(), false),
+        (log_off + header_len, header_len, true),
+    ] {
+        let fs = crate::XfsParser
+            .mount(sutram_io::into_arc(image[..source_len].to_vec()))
+            .expect("mount fixture");
+        let info = fs.info();
+        let log_info = &info.meta["log"];
+        assert!(log_info.contains("xlog record magic observed"));
+        let log_bytes = (source_len - log_off).min(log_len);
+        assert_eq!(
+            log_info.contains("acquisition truncated"),
+            log_bytes < log_len
+        );
+        if log_bytes < log_len {
+            assert!(log_info.contains(&format!("{log_bytes} of {log_len} journal bytes available")));
+        }
+        assert_eq!(info.meta["xlog_records"], "1");
+        assert_eq!(info.meta["xlog_ops"], if truncated { "0" } else { "2" });
+
+        let entries: Vec<_> = fs.journal_entries().collect::<Result<_, _>>().unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.path, "/$XFSLOG/rec_00000");
+        assert_eq!(entry.meta["xlog_ops"], "2");
+        assert_eq!(entry.size, readable as u64);
+        assert_eq!(
+            entry.allocated_ranges,
+            vec![(log_off as u64, readable as u64)]
+        );
+        assert_eq!(entry.meta["xlog_truncated"], truncated.to_string());
+        assert_eq!(
+            entry.meta.get("xlog_exceeds_log_end").map(String::as_str),
+            Some("false")
+        );
+        assert_eq!(
+            entry.meta.get("xlog_crc").map(String::as_str),
+            (!truncated).then_some("ok")
+        );
+
+        let mut raw = Vec::new();
+        fs.read_file(entry).unwrap().read_to_end(&mut raw).unwrap();
+        assert_eq!(raw, record[..readable]);
+    }
+}
+
+#[test]
+fn xlog_declared_span_decodes_nonzero_ag() {
+    let mut sb = test_sb();
+    sb.agblocks = 60;
+    sb.dblocks = 100;
+    sb.logstart = (1 << sb.agblklog) | 32;
+    sb.logblocks = 8;
+    assert_eq!(
+        sb.declared_internal_log_span(),
+        Some(92 * 4096..100 * 4096)
+    );
 }
 
 #[test]
@@ -1152,6 +1308,8 @@ fn xlog_foreign_uuid_record_emitted_without_ops() {
     assert_eq!(recs.len(), 1);
     let r = recs[0].as_ref().unwrap();
     assert!(!r.uuid_match);
+    assert_eq!(r.truncated, None);
+    assert_eq!(r.exceeds_log_end, None);
     assert_eq!(r.crc_ok, None);
     assert!(r.ops.is_empty());
 }
@@ -1161,4 +1319,14 @@ fn xlog_zeroed_log_yields_no_records() {
     let uuid: [u8; 16] = *b"0123456789abcdef";
     let img = vec![0u8; 4096];
     assert!(crate::journal::scan_log(&img, 512, 3584, &uuid).is_empty());
+}
+
+#[test]
+fn xlog_span_is_bounded_by_source() {
+    use crate::journal::bounded_log_span;
+
+    assert_eq!(bounded_log_span(512, 512, 1024), Some(512..1024));
+    assert_eq!(bounded_log_span(512, 1024, 1024), Some(512..1024));
+    assert_eq!(bounded_log_span(512, 0, 1024), None);
+    assert_eq!(bounded_log_span(1024, 512, 1024), None);
 }

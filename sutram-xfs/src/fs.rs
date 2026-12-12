@@ -132,18 +132,23 @@ impl XfsFs {
         Ok(fs)
     }
 
-    /// Stream xlog records from the internal log (`$LogFile`-equivalent
-    /// forensics). Empty when `sb.logstart == 0` (external/no log).
-    /// Parsed, never replayed.
+    /// Stream xlog records from the readable portion of the internal log
+    /// (`$LogFile`-equivalent forensics). Parsed, never replayed.
     pub fn journal_events(
         &self,
     ) -> Box<dyn Iterator<Item = Result<journal::LogRecord>> + Send + '_> {
-        if self.sb.logstart == 0 || self.sb.logblocks == 0 {
+        let Some(span) = self.sb.declared_internal_log_span() else {
             return Box::new(std::iter::empty());
-        }
-        let off = self.sb.fsb_off(self.sb.logstart);
-        let len = self.sb.logblocks as u64 * self.sb.blocksize as u64;
-        Box::new(journal::scan_log(self.src.as_ref(), off, len, &self.sb.uuid).into_iter())
+        };
+        Box::new(
+            journal::scan_log(
+                self.src.as_ref(),
+                span.start,
+                span.end - span.start,
+                &self.sb.uuid,
+            )
+            .into_iter(),
+        )
     }
 
     /// Parse every AG's AGF/AGI, walk bnobt + inobt (+finobt) leaves.
@@ -865,16 +870,33 @@ impl XfsFs {
         }
         // Journal presence + parse summary — replay is a documented TODO.
         if sb.logstart != 0 {
-            let off = sb.fsb_off(sb.logstart);
-            let magic = self
-                .src
-                .read_slice(off, 4)
-                .ok()
-                .and_then(|b| u32_be(&b, 0));
-            let observed = if magic == Some(LOG_REC_MAGIC) {
-                "xlog record magic observed"
+            let observed = if let Some(span) = sb.declared_internal_log_span() {
+                let declared = span.end - span.start;
+                let readable = journal::bounded_log_span(span.start, declared, self.src.len())
+                    .map_or(0, |span| span.end - span.start);
+                let magic = if readable >= 4 {
+                    self.src
+                        .read_slice(span.start, 4)
+                        .ok()
+                        .and_then(|b| u32_be(&b, 0))
+                } else {
+                    None
+                };
+                let mut observed = if magic == Some(LOG_REC_MAGIC) {
+                    "xlog record magic observed".to_owned()
+                } else if readable != 0 {
+                    "log region present".to_owned()
+                } else {
+                    "log region unavailable".to_owned()
+                };
+                if readable < declared {
+                    observed.push_str(&format!(
+                        "; acquisition truncated ({readable} of {declared} journal bytes available)"
+                    ));
+                }
+                observed
             } else {
-                "log region present"
+                "invalid declared log geometry".to_owned()
             };
             meta.insert(
                 "log".into(),
@@ -1165,19 +1187,21 @@ impl FileSystem for XfsFs {
                 if !items.is_empty() {
                     meta.insert("xlog_items".into(), items.join(","));
                 }
-                let data_end = if rec.data_off > 0 {
-                    rec.data_off + rec.len as u64
-                } else {
-                    rec.disk_offset + 512
-                };
+                if let Some(truncated) = rec.truncated {
+                    meta.insert("xlog_truncated".into(), truncated.to_string());
+                }
+                if let Some(exceeds_log_end) = rec.exceeds_log_end {
+                    meta.insert("xlog_exceeds_log_end".into(), exceeds_log_end.to_string());
+                }
+                let size = rec.readable_len;
                 FsEntry {
                     path: format!("/$XFSLOG/rec_{i:05}"),
                     name: format!("rec_{i:05}"),
                     entry_id: i as u64,
                     kind: EntryKind::Other,
-                    size: data_end - rec.disk_offset,
+                    size,
                     disk_offset: rec.disk_offset,
-                    allocated_ranges: vec![(rec.disk_offset, data_end - rec.disk_offset)],
+                    allocated_ranges: vec![(rec.disk_offset, size)],
                     timestamps: Timestamps::default(),
                     status: FsEntryStatus::Deleted {
                         recovery: RecoveryState::Unknown,
