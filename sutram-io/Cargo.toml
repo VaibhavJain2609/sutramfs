@@ -8,7 +8,16 @@ description = "Read-only byte-source abstractions, partition tables and sparse-i
 keywords = ["forensics", "filesystem", "dfir", "partition", "sparse"]
 categories = ["filesystem", "parsing"]
 
+[features]
+bench = ["dep:criterion"]
+
 [dependencies]
 crc32fast = "1.2" # Hasher::new_with_initial seeds the streamed CRC after synthesized extents.
 # Pure-Rust DEFLATE/zlib for EWF (E01) chunk decompression. No C FFI.
 miniz_oxide = "0.9"
+criterion = { version = "=0.5.1", optional = true, default-features = false }
+
+[[bench]]
+name = "views"
+harness = false
+required-features = ["bench"]
