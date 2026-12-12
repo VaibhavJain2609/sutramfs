@@ -179,6 +179,15 @@ or unsupported layouts get no annotation; reported sharing does not establish
 historical content. On flagged volumes, deleted entries from free inode
 slots are reported as `Unknown` with no readable ranges, even for inline data.
 
+EROFS reuses `inode_offset`, `mode`, `uid`, `gid`, `links_count`, and
+`mapping` (`flat_plain`/`flat_inline`/`chunk_based`). `erofs_mtime_nsec`
+records the raw nanoseconds used with the `FsTimestamp` seconds or delta.
+`erofs_data_status=truncated` marks a live entry whose data provenance is
+incomplete. EROFS `FsInfo.meta` uses `erofs_epoch` for the base seconds for
+compact inodes, `erofs_acquired_bytes` for the available volume length,
+`erofs_volume_truncated` for a short acquisition, and
+`erofs_superblock_checksum` (`absent`/`verified`/`mismatch`/`unavailable`).
+
 `FsInfo.meta`: `fat_variant`, `oem`, `num_fats`, `media`,
 `sectors_per_cluster`, `reserved_sectors`, `root_entries`,
 `bytes_per_sector`, `fat_size_sectors`, `total_sectors`,

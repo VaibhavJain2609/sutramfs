@@ -22,6 +22,7 @@ masquerade verdicts on every file.
 | `sutram-ext4` | ext2/3/4 — extents+indirect, deleted-inode carving, jbd2 awareness, metadata_csum verification | ✅ verified |
 | `sutram-btrfs` | BTRFS — subvolumes/snapshots, COW tree-history recovery, orphan items, stale tree-block remnant carving (CRC32C) | ✅ verified |
 | `sutram-f2fs` | F2FS (Android userdata) — stale-segment/NAT recovery, orphan inodes, fscrypt flags, free-segment remnant carving | ✅ verified |
+| `sutram-erofs` | Read-only EROFS system partitions — plain, inline, and chunked files in the CLI and gRPC daemon | Synthetic and four uncompressed formatter images verified; compressed reads and Android image comparison pending |
 | `sutram-xfs` | XFS v5 — big-endian, inobt/finobt, deleted inodes, BMBT, xlog journal parsing | ✅ verified |
 | `sutram-hfs` | HFS+ — catalog B-tree, extents overflow, decmpfs, deleted residue, leaf/dead-node remnant carving | ✅ verified |
 | `sutram-ntfs` | NTFS — $MFT+fixup, SI-vs-FN dual timestamps, ADS, INDX slack, deleted records, raw FILE/INDX remnant carving | ✅ verified |
