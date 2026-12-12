@@ -115,10 +115,10 @@ is available separately from the parser's build graph.
 
 ## Optional real-image verification
 
-With an already available compatible `mkfs.erofs` (the uncompressed layouts
-were verified with erofs-utils v1.8.6), generate a source tree and a separate image directory. This example
-uses only generated data, including a mix of repeated and pseudorandom bytes
-that exercise multiple physical clusters under `-C16384`:
+With an already available compatible `mkfs.erofs`, generate a source tree
+and a separate image directory. This example uses only generated data,
+including a mix of repeated and pseudorandom bytes that exercise multiple
+physical clusters under `-C16384`:
 
 ```sh
 umask 077
@@ -172,15 +172,16 @@ EROFS_IMAGE="$image" EROFS_SOURCE_TREE="$SOURCE_TREE" \
     --test mkfs -- --ignored && test "$before" = "$(shasum -a 256 "$image")"
 ```
 
-All four uncompressed layouts above passed the source-manifest and file-byte
-comparison using erofs-utils 1.8.6. `fsck.erofs` also accepted each image,
-and their SHA-256 digests were unchanged after verification. That run did
-not exercise compression or xattrs.
-
-The three LZ4 images (compact, full with legacy padding, and big with multiple
-extents) have not yet been verified on the integrated main branch. Until that
-run is recorded, do not treat LZ4 support as verified against
-formatter-generated images.
+Seven generated images passed read-only verification with erofs-utils 1.8.6:
+four uncompressed layouts and three LZ4 variants (compact with modern padding,
+full with legacy padding, and multi-block physical clusters). Each matched its
+source tree's paths, entry types, symlink targets, and regular-file lengths
+and bytes. A separate strict hashwalk matched the file SHA-256 digests.
+`fsck.erofs` accepted all seven images, and their SHA-256 digests were unchanged
+by verification. For the multi-block variant, `dump.erofs` confirmed eight
+16 KiB physical extents for the hybrid file on a filesystem with 4 KiB blocks.
+These checks do not establish xattr or other metadata parity, or compatibility
+with stock Android images.
 
 ## License
 
