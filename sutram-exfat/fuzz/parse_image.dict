@@ -1,0 +1,10 @@
+# On-disk magic, tags and flags for the image parser.
+oem="EXFAT   "
+boot_signature="U\xaa"
+allocation_bitmap="\x81"
+upcase_table="\x82"
+label="\x83"
+file_entry="\x85"
+file_stream="\xc0"
+file_name="\xc1"
+end_of_chain="\xff\xff\xff\xff"

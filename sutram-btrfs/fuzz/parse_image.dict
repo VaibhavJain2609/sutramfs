@@ -1,0 +1,10 @@
+# On-disk magic, tags and flags for the image parser.
+super_magic="_BHRfS_M"
+inode_item="\x01"
+inode_ref="\x0c"
+xattr_item="\x18"
+dir_item="T"
+dir_index="`"
+extent_data="l"
+root_item="\x84"
+chunk_item="\xe4"

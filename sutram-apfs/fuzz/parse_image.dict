@@ -1,0 +1,10 @@
+# On-disk magic, tags and flags for the image parser.
+container_magic="NXSB"
+volume_magic="APSB"
+btree="\x02\x00\x00\x00"
+btree_node="\x03\x00\x00\x00"
+spaceman="\x05\x00\x00\x00"
+object_map="\x0b\x00\x00\x00"
+checkpoint_map="\x0c\x00\x00\x00"
+fs_tree="\x0e\x00\x00\x00"
+decmpfs="com.apple.decmpfs"

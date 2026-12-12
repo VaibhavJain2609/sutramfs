@@ -1,0 +1,10 @@
+# On-disk magic, tags and flags for the image parser.
+superblock="XFSB"
+ag_free="XAGF"
+ag_inode="XAGI"
+ag_freelist="XAFL"
+dinode="IN"
+dir_block_v3="XDB3"
+bmap_v5="BMA3"
+symlink="XSLM"
+journal_record="\xfe\xed\xba\xbb"

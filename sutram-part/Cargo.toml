@@ -11,7 +11,7 @@ license = "MIT OR Apache-2.0"
 description = "Android partition-layer parser (sparse images, liblp dynamic partitions, AVB vbmeta, GPT labels)"
 keywords = ["forensics", "android", "partitions", "dfir", "vbmeta"]
 categories = ["filesystem", "parsing"]
-exclude = ["fuzz/"]
+exclude = ["fuzz/", "tests/fuzz_seeds.rs"]
 
 [dependencies]
 sha2 = "0.10"

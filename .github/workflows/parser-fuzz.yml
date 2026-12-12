@@ -1,0 +1,74 @@
+name: Nightly parser fuzzing
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/parser-fuzz.yml'
+      - 'fuzz/**'
+      - 'sutram-*/fuzz/**'
+      - 'sutram-*/tests/fuzz_seeds.rs'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-runner:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check runner control flow with a mock parser toolchain
+        run: sh fuzz/test_run_all.sh
+
+  parse-image:
+    if: github.event_name != 'pull_request'
+    name: ${{ matrix.crate }} / parse_image
+    runs-on: ubuntu-24.04
+    # Leave time for setup and the final summary even if the test step times out.
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        crate:
+          - sutram-apfs
+          - sutram-btrfs
+          - sutram-exfat
+          - sutram-ext4
+          - sutram-f2fs
+          - sutram-fat
+          - sutram-hfs
+          - sutram-ntfs
+          - sutram-part
+          - sutram-xfs
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: Run parser fuzz target
+        timeout-minutes: 40
+        env:
+          CRATE: ${{ matrix.crate }}
+        run: fuzz/run_all.sh 1800 "$CRATE"
+      # The repository is public. Never publish test inputs, detailed parser
+      # failure output, or working corpora from a run.
+      - name: Retain sanitized failure summary
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parser-fuzz-summary-${{ matrix.crate }}
+          path: fuzz/runs/*/logs/${{ matrix.crate }}/summary.txt
+          if-no-files-found: ignore
+          retention-days: 14

@@ -22,7 +22,12 @@ name = "parse_image"
 path = "fuzz_targets/parse_image.rs"
 test = false
 doc = false
+bench = false
 
 # Keep the fuzz crate out of the parent crate's build graph.
 [workspace]
 members = ["."]
+
+[profile.release]
+debug-assertions = true
+overflow-checks = true

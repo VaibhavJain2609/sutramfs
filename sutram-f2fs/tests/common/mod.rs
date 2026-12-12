@@ -888,6 +888,10 @@ pub fn image() -> Arc<Vec<u8>> {
 /// residue `old.txt` (nid 5); nid 5 is free in the current NAT but its
 /// stale copy still maps the surviving inode+data in SIT-free segment 2.
 pub fn minimal_image() -> Arc<Vec<u8>> {
+    Arc::new(minimal_image_with_file(b"file.txt", b"hello fuzz"))
+}
+
+pub fn minimal_image_with_file(name: &[u8], payload: &[u8]) -> Vec<u8> {
     const BPS: u64 = 2; // blocks per segment
     // blk numbers
     const CP: u64 = 2;
@@ -1023,18 +1027,18 @@ pub fn minimal_image() -> Arc<Vec<u8>> {
         &[
             (b".", 3, 2, true),
             (b"..", 3, 2, true),
-            (b"file.txt", 4, 1, true),
+            (name, 4, 1, true),
             (b"old.txt", 5, 1, false), // residue
         ],
     );
-    inode_at(&mut bytes, MAIN + 2, 4, 0o100644, 10, b"file.txt", &[(MAIN + 3) as u32], CKPT_VER);
-    put(block_mut(&mut bytes, MAIN + 3), 0, b"hello fuzz");
+    inode_at(&mut bytes, MAIN + 2, 4, 0o100644, payload.len() as u64, name, &[(MAIN + 3) as u32], CKPT_VER);
+    put(block_mut(&mut bytes, MAIN + 3), 0, payload);
     // deleted nid 5: inode + data in SIT-free segment 2.
     inode_at(&mut bytes, MAIN + 4, 5, 0o100644, 18, b"old.txt", &[(MAIN + 5) as u32], OLD_CKPT_VER);
     put(block_mut(&mut bytes, MAIN + 5), 0, b"stale deleted data");
 
     let _ = SSA; // summaries left zeroed — no reallocated blocks here
-    Arc::new(bytes)
+    bytes
 }
 
 /// `secret.bin` ciphertext bytes (never decrypted — flagged only).

@@ -1,0 +1,10 @@
+# On-disk magic, tags and flags for the image parser.
+boot_oem="NTFS    "
+mft_record="FILE"
+index_block="INDX"
+bad_record="BAAD"
+restart_page="RSTR"
+record_page="RCRD"
+data_attribute="\x80\x00\x00\x00"
+index_root_attribute="\x90\x00\x00\x00"
+index_name="$\x00I\x003\x000\x00"

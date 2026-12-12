@@ -580,7 +580,14 @@ pub fn indx_record(
 
 /// Build the synthetic NTFS image (8 MiB).
 pub fn build_ntfs() -> Vec<u8> {
-    let mut img = vec![0u8; TOTAL_SECTORS as usize * BPS];
+    build_ntfs_with_clusters(TOTAL_CLUSTERS)
+}
+
+/// Vary the volume geometry without moving the MFT, bitmap or file extents.
+pub fn build_ntfs_with_clusters(total_clusters: u32) -> Vec<u8> {
+    assert!((128..=TOTAL_CLUSTERS).contains(&total_clusters));
+    let total_sectors = total_clusters * SPC as u32;
+    let mut img = vec![0u8; total_sectors as usize * BPS];
 
     // ---- boot sector ---------------------------------------------------
     img[0] = 0xEB;
@@ -590,7 +597,7 @@ pub fn build_ntfs() -> Vec<u8> {
     w16(&mut img, 11, BPS as u16);
     img[13] = SPC as u8;
     img[21] = 0xF8;
-    w64(&mut img, 40, TOTAL_SECTORS as u64);
+    w64(&mut img, 40, total_sectors as u64);
     w64(&mut img, 48, MFT_LCN as u64);
     w64(&mut img, 56, 8); // $MFTMirr LCN
     img[64] = 0xF6; // clusters per FILE record = -10 → 1024 B
@@ -1605,7 +1612,7 @@ pub fn build_ntfs() -> Vec<u8> {
     // 60-61, 64, 70-73, 80, plus the live extents of the extra records.
     // 62 is marked although only the *deleted* BITDEL.TXT points at it —
     // the "deallocation never committed" anomaly the parser reports.
-    for c in 0..TOTAL_CLUSTERS {
+    for c in 0..total_clusters {
         let used = matches!(
             c,
             0..=3 | 4..=23 | 30..=35 | 40..=47 | 52..=53 | 60..=64 | 70..=73 | 80
