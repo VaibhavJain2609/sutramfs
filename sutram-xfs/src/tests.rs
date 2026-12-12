@@ -310,7 +310,7 @@ fn extent_accessors() {
     };
     assert_eq!(e.disk_off(&sb), 5 * 4096);
     assert_eq!(e.disk_len(&sb), 3 * 4096);
-    assert_eq!(e.file_off_bytes(&sb), 2 * 4096);
+    assert_eq!(e.file_byte_range(&sb, 6 * 4096), Some(2 * 4096..5 * 4096));
 }
 
 #[test]

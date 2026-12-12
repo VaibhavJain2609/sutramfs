@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::ops::Range;
 use std::sync::Arc;
 
 use sutram_fs::{
@@ -747,18 +748,13 @@ impl XfsFs {
         let mut lost = 0u64;
         let mut expected = 0u64;
         for e in &exts {
-            let fb = e.file_off_bytes(&self.sb);
-            if fb >= inode.size {
-                continue; // extent fully past EOF
-            }
-            for i in 0..e.len as u64 {
-                let fsb = e.fsb + i;
-                let foff = e.fileoff + i;
-                let fbyte = foff * bs;
-                if fbyte >= inode.size {
-                    break;
-                }
-                expected += bs.min(inode.size - fbyte);
+            let Some(Range { start, end }) = e.file_byte_range(&self.sb, inode.size) else {
+                continue;
+            };
+            for (i, fbyte) in (start..end).step_by(bs as usize).enumerate() {
+                let fsb = e.fsb + i as u64;
+                let bytes = bs.min(end - fbyte);
+                expected += bytes;
                 match self.live_claimed(fsb) {
                     Some(owner) => {
                         lost += 1;
@@ -768,7 +764,7 @@ impl XfsFs {
                     }
                     None => {
                         surviving.push((self.sb.fsb_off(fsb), bs));
-                        recovered_bytes += bs.min(inode.size - fbyte);
+                        recovered_bytes += bytes;
                         let agno = self.sb.fsb_agno(fsb);
                         let agbno = self.sb.fsb_agbno(fsb);
                         if !self.is_free(agno, agbno) {
@@ -1253,20 +1249,18 @@ impl FileSystem for XfsFs {
             }
             FMT_EXTENTS | FMT_BTREE => {
                 let exts = self.data_extents(&inode)?;
-                let map: Vec<(u64, u64, u64)> = exts
+                let size = entry.size.min(inode.size);
+                let map = exts
                     .iter()
-                    .map(|e| {
-                        (
-                            e.file_off_bytes(&self.sb),
-                            e.disk_off(&self.sb),
-                            e.disk_len(&self.sb),
-                        )
+                    .filter_map(|e| {
+                        e.file_byte_range(&self.sb, size)
+                            .map(|range| (range, e.disk_off(&self.sb)))
                     })
                     .collect();
                 Ok(Box::new(SparseReader {
                     src: self.src.clone(),
                     exts: map,
-                    size: entry.size.min(inode.size),
+                    size,
                     pos: 0,
                     idx: 0,
                 }))
@@ -1349,8 +1343,8 @@ impl Read for ExtentReader {
 /// logical file map read back as zeros.
 struct SparseReader {
     src: Arc<dyn ByteSource>,
-    /// (fileoff_bytes, disk_off, len_bytes) sorted by fileoff.
-    exts: Vec<(u64, u64, u64)>,
+    /// (logical byte range, disk offset) in file order.
+    exts: Vec<(Range<u64>, u64)>,
     size: u64,
     pos: u64,
     idx: usize,
@@ -1361,16 +1355,15 @@ impl Read for SparseReader {
         if self.pos >= self.size {
             return Ok(0);
         }
-        // Advance past extents that end before pos.
-        while self.idx < self.exts.len() && self.exts[self.idx].0 + self.exts[self.idx].2 <= self.pos
-        {
+        // Advance past extents that end at or before pos.
+        while self.idx < self.exts.len() && self.exts[self.idx].0.end <= self.pos {
             self.idx += 1;
         }
-        let file_end = self.size.min(self.pos + buf.len() as u64);
-        if self.idx >= self.exts.len() || self.exts[self.idx].0 > self.pos {
+        let file_end = self.pos + (self.size - self.pos).min(buf.len() as u64);
+        if self.idx >= self.exts.len() || self.exts[self.idx].0.start > self.pos {
             // Hole: zero-fill up to next extent start or EOF.
             let hole_end = if self.idx < self.exts.len() {
-                self.exts[self.idx].0.min(file_end)
+                self.exts[self.idx].0.start.min(file_end)
             } else {
                 file_end
             };
@@ -1379,10 +1372,9 @@ impl Read for SparseReader {
             self.pos += n as u64;
             return Ok(n);
         }
-        let (foff, doff, elen) = self.exts[self.idx];
-        let within = self.pos - foff;
-        let avail = (elen - within).min(file_end - self.pos);
-        let want = buf.len().min(avail as usize);
+        let (range, doff) = &self.exts[self.idx];
+        let within = self.pos - range.start;
+        let want = (range.end.min(file_end) - self.pos) as usize;
         let n = self.src.read_at(doff + within, &mut buf[..want])?;
         self.pos += n as u64;
         Ok(n)
