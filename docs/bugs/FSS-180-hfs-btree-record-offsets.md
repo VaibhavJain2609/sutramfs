@@ -1,6 +1,7 @@
 # FSS-180 (ENG-002): HFS+ B-tree record offsets read in the wrong order
 
-The related synthetic fixture correction is tracked by FSS-179 (ENG-001).
+This change also corrects the synthetic B-tree fixture writers discussed in
+FSS-179 (ENG-001).
 
 `sutram-hfs` parsed the record-offset table at the tail of every B-tree node
 front to back. The table is stored back to front, so valid catalog nodes were
@@ -26,10 +27,11 @@ offsets rise monotonically.
 
 `Node::parse` in `sutram-hfs/src/btree.rs` started at `node_size - table_len`
 and read `i = 0..=num_recs` upward. That visited the free-space offset first
-and record 0 last, which is descending. The `o < prev` check fired on the second
-entry of any node whose free-space offset was above record 0's offset. The test fixtures
-(`sutram-hfs/tests/common/mod.rs`) wrote the table front to back as well, so the
-unit tests passed against the same wrong layout.
+and record 0 last. For a non-empty node, the second entry read was the last
+record's offset. The `o < prev` check fired when that offset was lower than
+the free-space offset. The test fixtures (`sutram-hfs/tests/common/mod.rs`)
+wrote the table front to back as well, so they passed against the same wrong
+layout.
 
 ## Fix
 
@@ -72,15 +74,18 @@ The remaining differences are not parser failures:
 
 - The new report comes from one 64 MiB image on one run. It shows the offset
   table parses on that volume, not that every HFS+ or HFSX node is handled.
-- Record offsets are checked to be non-decreasing and to stay below the offset
-  table. Equal offsets (empty records) are accepted. Record contents and key
-  ordering are not checked by this change.
+- Record offsets are checked to be non-decreasing and not exceed the start
+  of the offset table. Equal offsets (empty records) are accepted. The
+  free-space offset cannot point into the node descriptor, even in an empty
+  node. This change does not validate record contents or key ordering.
 - Deleted-entry recovery is not covered: TSK reports 0 deleted entries on this
   image.
 - Timestamps agree on all compared entries (8 for m/a/c, 9 for b), but they are
   not part of this fix.
-- The report's `sutram` version field is empty, so the run is identified by the
-  working tree, not a commit.
+- The after-fix report was generated locally and is not checked in. The
+  tracked `differential/results/hfs.dd.json` is a historical baseline, not a
+  measurement of the fixed parser. The local report's `sutram` version field
+  is empty, so that run identifies a working tree rather than a commit.
 
 ## Reproduce
 
