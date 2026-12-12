@@ -27,7 +27,7 @@ rejected.
 | xattrs | local fork + attr leaf (`XARM` remote values fetched, bounded) |
 | Free space | `bnobt` walk → `unallocated_ranges()` (carving ground) |
 | Deleted files | free-inode residue scan, stale dirent recovery from freed runs, `agi_unlinked` chains, orphan scan (`include_orphans`) |
-| Journal | internal log parsed into xlog records (`journal_events()`): cycle/lsn/tail_lsn, ophdr transaction items (`XFS_LI_*` decoding), v2 crc32c verification; surfaced as `/$XFSLOG/` pseudo-entries via `journal_entries()`; replay not implemented |
+| Journal | read-only scan of the internal log via `journal_events()` and `/$XFSLOG/` pseudo-entries via `journal_entries()`; see evidence and layout limits below |
 
 ## Recovery semantics
 
@@ -59,8 +59,36 @@ allocated inodes (`/$ORPHANED/…`).
 
 `FsInfo.meta` carries feature words (`features_incompat`, `finobt`,
 `spinodes`, `bigtime`), `sb_crc_ok`, AG cross-checks
-(`agf_freeblks_total`, `agi_freecount_total`), `sb_lsn`, `meta_uuid`
-when it differs, and the `log` flagging described above.
+(`agf_freeblks_total`, `agi_freecount_total`), `sb_lsn`, and `meta_uuid`
+when it differs.
+
+## Journal evidence
+
+The internal log start is decoded as an allocation-group number plus a
+block within that group. The scanner reads only the intersection of the
+declared log and the acquired source. `FsInfo.meta["log"]` reports the
+internal log geometry and whether the source ends before its declared end,
+or identifies invalid geometry or an external/absent log. A present log
+region does not mean its records were decoded. `xlog_records` and
+`xlog_ops` count only scanner findings and decoded operations; see the
+limits below before interpreting those counts or CRC outcomes.
+
+Journal entries under `/$XFSLOG/` expose fixed header fields such as
+`xlog_cycle`, `xlog_lsn`, `xlog_tail_lsn`, `xlog_len` (declared payload
+length), and `xlog_ops` (declared count). The entry size and allocated
+range describe only the contiguous bytes within both bounds; `read_file`
+returns those bytes, not a reconstructed record. `xlog_crc` is present
+only if verification was possible. For records with a recognized layout:
+
+- `xlog_truncated` is `true` if acquisition EOF withholds record bytes
+  inside the declared log. An incomplete log acquisition does not make
+  a fully available record truncated.
+- `xlog_exceeds_log_end` is `true` if the decoded contiguous record span
+  exceeds the declared end of the log. This is not proof that the record
+  wraps; the scanner does not join bytes across that boundary.
+
+Both flags can be true. A header-only finding with unknown layout omits
+both flags and exposes at most one 512-byte sector of raw evidence.
 
 ## Usage
 
@@ -97,14 +125,14 @@ a two-level inobt walk (node → leaf pointer-area layout).
 
 ## Known limitations
 
-* **Journal replay is not implemented.** The internal log is parsed into
-  `xlog_rec_header` records — cycle/lsn/tail_lsn, transaction ophdrs,
-  `XFS_LI_*` item magics and v2 crc32c verification are exposed via
-  `XfsFs::journal_events()` and `FileSystem::journal_entries()`
-  (`/$XFSLOG/rec_NNNNN` pseudo-files, raw bytes readable) — but dirty
-  transactions are evidence only, never replayed. A record that
-  straddles the circular log's wrap point is emitted header-only.
-  External logs (`logstart=0`) are flagged, not read.
+* **Standard journal decoding and replay are not supported.** The
+  inherited scanner recognizes a different magic value from standard XFS.
+  Record, operation and CRC decoding are exercised only on synthetic
+  scanner fixtures. A zero record count does not prove the log is empty,
+  and a reported CRC mismatch is not evidence of corruption or tampering.
+  The scanner does not reconstruct circularly split records, restore
+  cycle-stamped data, identify the active replay window or replay
+  transactions. External logs (`logstart=0`) are flagged, not read.
 * Directory leaf/node/freeindex index blocks are skipped in favour of
   scanning data blocks directly — same content, plus residue.
 * cntbt is not walked (bnobt alone carries the free-space map);
