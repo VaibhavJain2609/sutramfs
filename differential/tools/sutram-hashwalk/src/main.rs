@@ -10,7 +10,9 @@
 //! (O(n^2)) and resolves its target by `path == x || name == x`, which is
 //! ambiguous when a deleted and a live entry share a path.
 //!
-//!   sutram-hashwalk <image> [-p N] [-t FS] [--strict] [--max-bytes N]
+//!   sutram-hashwalk <image> [-p N] [-t FS] [--strict] [--max-bytes N] [--live-only]
+//!
+//! `--live-only` skips deleted entries, preserving the original walk indices.
 //!
 //! Exit codes: 0 ok, 1 error, 2 usage.
 #![forbid(unsafe_code)]
@@ -57,7 +59,9 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if e == "usage" => {
-            eprintln!("usage: sutram-hashwalk <image> [-p N] [-t FS] [--strict] [--max-bytes N]");
+            eprintln!(
+                "usage: sutram-hashwalk <image> [-p N] [-t FS] [--strict] [--max-bytes N] [--live-only]"
+            );
             ExitCode::from(2)
         }
         Err(e) => {
@@ -73,6 +77,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut fstype: Option<String> = None;
     let mut max_bytes: u64 = u64::MAX;
     let mut strict = false;
+    let mut live_only = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -89,6 +94,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 i += 1;
                 max_bytes = args.get(i).and_then(|s| s.parse().ok()).ok_or("usage")?;
             }
+            "--live-only" => live_only = true,
             s if s.starts_with('-') => return Err("usage".into()),
             s => image = Some(s.to_string()),
         }
@@ -155,6 +161,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 continue;
             }
         };
+        if live_only && e.is_deleted() {
+            continue;
+        }
         let status = match e.status {
             FsEntryStatus::Live => "live".to_string(),
             FsEntryStatus::Deleted { recovery } => format!("deleted:{recovery}"),

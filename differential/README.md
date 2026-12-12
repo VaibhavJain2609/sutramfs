@@ -62,7 +62,10 @@ TSK is not required for truth scoring; pass `--tools ''` for a truth-only run.
 4. **sutram**: `sutramfs ls <img> -o json` (records), `sutramfs info` (volume),
    then `sutram-hashwalk` (one walk, SHA-256 of each file's `read_file` bytes).
    The hashwalk output is joined to the `ls` output by walk position, and each
-   join is checked by path, entry ID, record offset, and status.
+   join is checked by path, entry ID, record offset, and status. For manual
+   live-only comparisons, pass `--live-only` to both commands. Hashwalk skips
+   deleted rows and their file hashes, but keeps live non-file rows and the
+   original walk indices. The harness still uses the unfiltered default.
 5. **TSK**: `fsstat`, `fls -r -m /` (bodyfile: paths, inode, type, size,
    allocation, MACB), and `fls -r -p -l` (kept raw for humans). For every matched
    file pair it also runs `icat` (allocated files) or `icat -r` (deleted files).

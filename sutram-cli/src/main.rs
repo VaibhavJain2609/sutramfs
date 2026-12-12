@@ -5,7 +5,7 @@
 //! sutramfs parts   <image>                      list MBR/GPT partitions
 //! sutramfs android <image>                      Android layout (sparse/super/vbmeta/FBE)
 //! sutramfs info    <image> [-p N]               mount best match (or -t fs), show FsInfo
-//! sutramfs ls      <image> [-p N] [-t fs] [-d|--deleted] [-o fmt]
+//! sutramfs ls      <image> [-p N] [-t fs] [-d | --live-only] [--no-magic] [-o fmt]
 //! sutramfs cat     <image> <path> [-p N] [-t fs] [--recover]
 //! sutramfs carve   <image> [-p N] [-t fs] [--offset O --len L] [--align A]
 //! ```
@@ -185,14 +185,17 @@ struct Common {
 
 impl Common {
     fn mount(&self) -> Result<Box<dyn sutram_fs::FileSystem>, String> {
+        self.mount_with(MountOptions::default())
+    }
+
+    fn mount_with(&self, mut opts: MountOptions) -> Result<Box<dyn sutram_fs::FileSystem>, String> {
         let src = open_image(&self.image).map_err(|e| format!("open {}: {e}", self.image))?;
         let src = maybe_partition(src, self.part)?;
         let (parser, _conf) = choose_parser(&src, self.fstype.as_deref())?;
-        let opts = MountOptions {
-            strict: self.strict,
-            ..MountOptions::default()
-        };
-        parser.mount_with(src, &opts).map_err(|e| format!("mount: {e}"))
+        opts.strict = self.strict;
+        parser
+            .mount_with(src, &opts)
+            .map_err(|e| format!("mount: {e}"))
     }
 }
 
@@ -391,12 +394,16 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
 
 fn cmd_ls(args: &[String]) -> Result<(), String> {
     let mut deleted_only = false;
+    let mut live_only = false;
+    let mut opts = MountOptions::default();
     let mut format = "tree".to_string();
     let mut rest: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "-d" | "--deleted" => deleted_only = true,
+            "--live-only" => live_only = true,
+            "--no-magic" => opts.check_magic = false,
             "-o" | "--output" => {
                 i += 1;
                 format = args.get(i).ok_or("-o needs a format")?.clone();
@@ -404,6 +411,9 @@ fn cmd_ls(args: &[String]) -> Result<(), String> {
             _ => rest.push(args[i].clone()),
         }
         i += 1;
+    }
+    if deleted_only && live_only {
+        return Err("--deleted and --live-only are mutually exclusive".into());
     }
     if !matches!(
         format.as_str(),
@@ -414,7 +424,7 @@ fn cmd_ls(args: &[String]) -> Result<(), String> {
         ));
     }
     let (c, _) = parse_common(&rest)?;
-    let fs = c.mount()?;
+    let fs = c.mount_with(opts)?;
     let out = io::stdout();
     let mut w = io::BufWriter::new(out.lock());
     if format == "csv" {
@@ -427,7 +437,7 @@ fn cmd_ls(args: &[String]) -> Result<(), String> {
     for item in iter {
         match item {
             Ok(e) => {
-                if deleted_only && !e.is_deleted() {
+                if (deleted_only && !e.is_deleted()) || (live_only && e.is_deleted()) {
                     continue;
                 }
                 out::emit(&mut w, &e, &format).map_err(|e| e.to_string())?;

@@ -5,8 +5,8 @@ USAGE
   sutramfs parts   <image>                        list MBR/GPT partitions
   sutramfs android <image>                        Android layout (sparse/super.img/vbmeta/FBE)
   sutramfs info    <image> [-p N] [-t FS]         mount + show volume summary
-  sutramfs ls      <image> [-p N] [-t FS] [-d] [-o FMT]
-                                                  walk entries (FMT: tree|json|csv|bodyfile)
+  sutramfs ls      <image> [-p N] [-t FS] [-d | --live-only] [--no-magic] [-o FMT]
+                                                  recursively walk entries (FMT: tree|json|csv|bodyfile)
                                                   (`walk` is an alias for `ls`)
   sutramfs cat     <image> <path> [-p N] [-t FS] [--recover] [--name]
                                                   extract recoverable data of a file
@@ -37,7 +37,9 @@ USAGE
 FLAGS
   -p, --partition N   scope to partition N (0-based, from `parts`)
   -t, --type FS       force parser: fat|exfat|ext4|btrfs|f2fs|xfs|hfs|ntfs|apfs
-  -d, --deleted       only deleted/recoverable entries
+  -d, --deleted       (ls/walk) only deleted/recoverable entries
+  --live-only         (ls/walk) omit deleted entries; cannot be used with --deleted
+  --no-magic          (ls/walk) skip file header reads for signature checks (JSON magic: null)
   -o, --output FMT    tree (default) | json|jsonl | csv | bodyfile|mactime
   --name              (cat) treat <path> as a bare name matched in any directory
   --recover           (cat) accepted for readability — cat always attempts

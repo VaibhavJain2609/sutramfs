@@ -44,9 +44,16 @@ cd sutram-cli && cargo build --release
 ./target/release/sutramfs detect image.dd
 ./target/release/sutramfs android android-disk.img
 ./target/release/sutramfs ls image.dd -p 2 -d -o json
+./target/release/sutramfs ls image.dd -p 2 --live-only --no-magic -o json
 ./target/release/sutramfs cat image.dd /path/to/file --recover
 ./target/release/sutramfs carve image.dd --unallocated
 ```
+
+`ls` (alias `walk`) is recursive by default and lists both live and deleted
+entries with file signature checking enabled. `--live-only` filters out deleted
+entries without changing traversal and cannot be combined with `-d`/`--deleted`.
+`--no-magic` independently skips file header reads for signature checking;
+JSONL retains the `magic` field with a `null` value.
 
 `sutramfs android` reports userdata assessments on `metadata-encryption:` rows
 and corroborating paths on `metadata-encryption-keys:` rows, separate from
