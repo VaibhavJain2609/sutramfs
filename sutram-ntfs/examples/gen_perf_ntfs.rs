@@ -84,13 +84,19 @@ fn invalid(message: &'static str) -> std::io::Error {
 
 fn parameters(args: &[String]) -> std::io::Result<(&str, usize, usize, u64)> {
     let [output, files, deleted, seed @ ..] = args else {
-        return Err(invalid("usage: gen_perf_ntfs <out.img> <nfiles> <ndeleted> [seed]"));
+        return Err(invalid(
+            "usage: gen_perf_ntfs <out.img> <nfiles> <ndeleted> [seed]",
+        ));
     };
-    let files = files.parse::<usize>().map_err(|_| invalid("invalid file count"))?;
+    let files = files
+        .parse::<usize>()
+        .map_err(|_| invalid("invalid file count"))?;
     if files > MAX_FILES {
         return Err(invalid("file count must not exceed 1,000,000"));
     }
-    let deleted = deleted.parse::<usize>().map_err(|_| invalid("invalid deletion count"))?;
+    let deleted = deleted
+        .parse::<usize>()
+        .map_err(|_| invalid("invalid deletion count"))?;
     if deleted > files {
         return Err(invalid("deletion count must not exceed file count"));
     }
@@ -135,12 +141,16 @@ fn geometry(first_file_rec: u64, nfiles: u64, data_clusters: u64) -> std::io::Re
         .ok_or_else(overflow)?
         .div_ceil(8);
     let bitmap_clusters = bitmap_bytes.div_ceil(CSZ as u64);
-    let data_lcn0 = bitmap_lcn.checked_add(bitmap_clusters).ok_or_else(overflow)?;
+    let data_lcn0 = bitmap_lcn
+        .checked_add(bitmap_clusters)
+        .ok_or_else(overflow)?;
     let total_clusters = data_lcn0
         .checked_add(data_clusters)
         .and_then(|n| n.checked_add(TAIL_CLUSTERS))
         .ok_or_else(overflow)?;
-    let image_bytes = total_clusters.checked_mul(CSZ as u64).ok_or_else(overflow)?;
+    let image_bytes = total_clusters
+        .checked_mul(CSZ as u64)
+        .ok_or_else(overflow)?;
     if image_bytes > MAX_IMAGE_BYTES {
         return Err(invalid("NTFS fixture image must not exceed 2 GiB"));
     }
@@ -148,7 +158,9 @@ fn geometry(first_file_rec: u64, nfiles: u64, data_clusters: u64) -> std::io::Re
         .checked_mul(CSZ as u64)
         .and_then(|n| usize::try_from(n).ok())
         .ok_or_else(overflow)?;
-    let total_sectors = total_clusters.checked_mul(SPC as u64).ok_or_else(overflow)?;
+    let total_sectors = total_clusters
+        .checked_mul(SPC as u64)
+        .ok_or_else(overflow)?;
     Ok(Geometry {
         nrec,
         mft_bytes,
@@ -184,7 +196,13 @@ fn main() -> std::io::Result<()> {
         dparent.push(p);
         ddepth.push(ddepth[p] + 1);
     }
-    let dir_rec = |d: usize| -> u64 { if d == 0 { 5 } else { 16 + (d as u64 - 1) } };
+    let dir_rec = |d: usize| -> u64 {
+        if d == 0 {
+            5
+        } else {
+            16 + (d as u64 - 1)
+        }
+    };
     let first_file_rec = 16 + ndirs as u64;
 
     // ---- file specs ------------------------------------------------------
@@ -198,7 +216,11 @@ fn main() -> std::io::Result<()> {
         } else {
             8000 + rng.below(24000)
         } as u32;
-        specs.push(Spec { dir: rng.below(ndirs as u64 + 1) as u32, size, deleted: false });
+        specs.push(Spec {
+            dir: rng.below(ndirs as u64 + 1) as u32,
+            size,
+            deleted: false,
+        });
     }
     let mut left = ndel;
     while left > 0 {
@@ -211,11 +233,23 @@ fn main() -> std::io::Result<()> {
 
     // ---- geometry --------------------------------------------------------
     // A file contributes at most eight clusters, and there are at most MAX_FILES.
-    let data_clusters = specs.iter().filter(|spec| spec.size > 600)
-        .map(|spec| u64::from(spec.size).div_ceil(CSZ as u64)).sum();
+    let data_clusters = specs
+        .iter()
+        .filter(|spec| spec.size > 600)
+        .map(|spec| u64::from(spec.size).div_ceil(CSZ as u64))
+        .sum();
     let Geometry {
-        nrec, mft_bytes, mft_clusters, bitmap_lcn, bitmap_bytes, bitmap_clusters, bitmap_alloc_bytes,
-        data_lcn0, total_clusters, total_sectors, image_bytes,
+        nrec,
+        mft_bytes,
+        mft_clusters,
+        bitmap_lcn,
+        bitmap_bytes,
+        bitmap_clusters,
+        bitmap_alloc_bytes,
+        data_lcn0,
+        total_clusters,
+        total_sectors,
+        image_bytes,
     } = geometry(first_file_rec, nfiles as u64, data_clusters)?;
 
     let f = File::create_new(out)?;
@@ -283,8 +317,21 @@ fn main() -> std::io::Result<()> {
                     1,
                     &[
                         attr_resident(T_SI, "", &si_body(t, t, t, t, 0x06), 0),
-                        attr_resident(T_FN, "", &fn_body(r#ref(5), "$Volume", 1, 0x06, 0, [t; 4]), 1),
-                        attr_resident(T_VNAME, "", &"PERF".encode_utf16().flat_map(|u| u.to_le_bytes()).collect::<Vec<u8>>(), 2),
+                        attr_resident(
+                            T_FN,
+                            "",
+                            &fn_body(r#ref(5), "$Volume", 1, 0x06, 0, [t; 4]),
+                            1,
+                        ),
+                        attr_resident(
+                            T_VNAME,
+                            "",
+                            &"PERF"
+                                .encode_utf16()
+                                .flat_map(|u| u.to_le_bytes())
+                                .collect::<Vec<u8>>(),
+                            2,
+                        ),
                         attr_resident(T_VINFO, "", &vinfo, 3),
                     ],
                 )
@@ -292,7 +339,21 @@ fn main() -> std::io::Result<()> {
             4 => {
                 // $AttrDef: one 160-byte entry per attribute type, terminated by zeros.
                 let mut ad = Vec::new();
-                for (nm, ty) in [("$STANDARD_INFORMATION", 0x10u32), ("$ATTRIBUTE_LIST", 0x20), ("$FILE_NAME", 0x30), ("$OBJECT_ID", 0x40), ("$VOLUME_NAME", 0x60), ("$VOLUME_INFORMATION", 0x70), ("$DATA", 0x80), ("$INDEX_ROOT", 0x90), ("$INDEX_ALLOCATION", 0xA0), ("$BITMAP", 0xB0), ("$REPARSE_POINT", 0xC0), ("$EA_INFORMATION", 0xD0), ("$EA", 0xE0)] {
+                for (nm, ty) in [
+                    ("$STANDARD_INFORMATION", 0x10u32),
+                    ("$ATTRIBUTE_LIST", 0x20),
+                    ("$FILE_NAME", 0x30),
+                    ("$OBJECT_ID", 0x40),
+                    ("$VOLUME_NAME", 0x60),
+                    ("$VOLUME_INFORMATION", 0x70),
+                    ("$DATA", 0x80),
+                    ("$INDEX_ROOT", 0x90),
+                    ("$INDEX_ALLOCATION", 0xA0),
+                    ("$BITMAP", 0xB0),
+                    ("$REPARSE_POINT", 0xC0),
+                    ("$EA_INFORMATION", 0xD0),
+                    ("$EA", 0xE0),
+                ] {
                     let mut e = vec![0u8; 160];
                     for (i, u) in nm.encode_utf16().enumerate() {
                         e[i * 2..i * 2 + 2].copy_from_slice(&u.to_le_bytes());
@@ -310,8 +371,24 @@ fn main() -> std::io::Result<()> {
                     1,
                     &[
                         attr_resident(T_SI, "", &si_body(t, t, t, t, 0x06), 0),
-                        attr_resident(T_FN, "", &fn_body(r#ref(5), "$AttrDef", 1, 0x06, 0, [t; 4]), 1),
-                        attr_nonresident(T_DATA, "", &[(1, Some(2))], 0, 4096, ad.len() as u64, ad.len() as u64, 0, 0, 2),
+                        attr_resident(
+                            T_FN,
+                            "",
+                            &fn_body(r#ref(5), "$AttrDef", 1, 0x06, 0, [t; 4]),
+                            1,
+                        ),
+                        attr_nonresident(
+                            T_DATA,
+                            "",
+                            &[(1, Some(2))],
+                            0,
+                            4096,
+                            ad.len() as u64,
+                            ad.len() as u64,
+                            0,
+                            0,
+                            2,
+                        ),
                     ],
                 )
             }
@@ -321,7 +398,12 @@ fn main() -> std::io::Result<()> {
                 1,
                 &[
                     attr_resident(T_SI, "", &si_body(t, t, t, t, 0x06), 0),
-                    attr_resident(T_FN, "", &fn_body(r#ref(5), ".", 1, 0x10000006, 0, [t; 4]), 1),
+                    attr_resident(
+                        T_FN,
+                        "",
+                        &fn_body(r#ref(5), ".", 1, 0x10000006, 0, [t; 4]),
+                        1,
+                    ),
                     attr_resident(T_IROOT, "$I30", &index_root_body(&[indx_end()], &[]), 2),
                 ],
             ),
@@ -331,7 +413,12 @@ fn main() -> std::io::Result<()> {
                 1,
                 &[
                     attr_resident(T_SI, "", &si_body(t, t, t, t, 0x06), 0),
-                    attr_resident(T_FN, "", &fn_body(r#ref(5), "$Bitmap", 1, 0x06, bitmap_bytes, [t; 4]), 1),
+                    attr_resident(
+                        T_FN,
+                        "",
+                        &fn_body(r#ref(5), "$Bitmap", 1, 0x06, bitmap_bytes, [t; 4]),
+                        1,
+                    ),
                     attr_nonresident(
                         T_DATA,
                         "",
@@ -357,7 +444,12 @@ fn main() -> std::io::Result<()> {
                         attr_resident(T_DATA, "", b"", 2),
                     ],
                 ),
-                None => rec_blob(n, 0, 0, &[attr_resident(T_SI, "", &si_body(t, t, t, t, 0x06), 0)]),
+                None => rec_blob(
+                    n,
+                    0,
+                    0,
+                    &[attr_resident(T_SI, "", &si_body(t, t, t, t, 0x06), 0)],
+                ),
             },
         };
         w.seek(SeekFrom::Start(mft_off + n as u64 * REC_SIZE as u64))?;
@@ -375,7 +467,14 @@ fn main() -> std::io::Result<()> {
                 attr_resident(
                     T_FN,
                     "",
-                    &fn_body(r#ref(dir_rec(dparent[d])), &format!("d{:05}", d), 1, 0x10000000, 0, [t; 4]),
+                    &fn_body(
+                        r#ref(dir_rec(dparent[d])),
+                        &format!("d{:05}", d),
+                        1,
+                        0x10000000,
+                        0,
+                        [t; 4],
+                    ),
                     1,
                 ),
                 attr_resident(T_IROOT, "$I30", &index_root_body(&[indx_end()], &[]), 2),
@@ -396,7 +495,11 @@ fn main() -> std::io::Result<()> {
     let mut pool = vec![0u8; 1 << 20];
     let mut pr = Rng(0xDEAD_BEEF_CAFE_F00D);
     for (i, b) in pool.iter_mut().enumerate() {
-        *b = if i % 2 == 0 { b'a' + (pr.below(26) as u8) } else { pr.next() as u8 };
+        *b = if i % 2 == 0 {
+            b'a' + (pr.below(26) as u8)
+        } else {
+            pr.next() as u8
+        };
     }
     w.seek(SeekFrom::Start(mft_off + first_file_rec * REC_SIZE as u64))?;
     let mut data_writes: Vec<(u64, u32, usize)> = Vec::new(); // (lcn, size, pool_off) written afterwards
@@ -408,11 +511,21 @@ fn main() -> std::io::Result<()> {
         let size = s.size as u64;
         let mut attrs = vec![
             attr_resident(T_SI, "", &si_body(t, t, t, t, 0x20), 0),
-            attr_resident(T_FN, "", &fn_body(r#ref(parent), &name, 1, 0x20, size, [t; 4]), 1),
+            attr_resident(
+                T_FN,
+                "",
+                &fn_body(r#ref(parent), &name, 1, 0x20, size, [t; 4]),
+                1,
+            ),
         ];
         let off = (rng.below((pool.len() - 40000) as u64)) as usize;
         if s.size <= 600 {
-            attrs.push(attr_resident(T_DATA, "", &pool[off..off + s.size as usize], 2));
+            attrs.push(attr_resident(
+                T_DATA,
+                "",
+                &pool[off..off + s.size as usize],
+                2,
+            ));
         } else {
             let cl = size.div_ceil(CSZ as u64);
             attrs.push(attr_nonresident(
@@ -500,7 +613,12 @@ mod tests {
         assert_eq!(retained.image_bytes, 1_319_854_080);
         assert!(retained.bitmap_bytes * 8 >= retained.total_clusters);
         assert_eq!(retained.total_clusters * CSZ as u64, retained.image_bytes);
-        assert_eq!(geometry(first_file_rec, files, 269_247).unwrap().image_bytes, MAX_IMAGE_BYTES);
+        assert_eq!(
+            geometry(first_file_rec, files, 269_247)
+                .unwrap()
+                .image_bytes,
+            MAX_IMAGE_BYTES
+        );
         for (first, count, data) in [
             (first_file_rec, files, 269_248),
             (first_file_rec, files, u64::MAX),
@@ -513,7 +631,13 @@ mod tests {
 
     #[test]
     fn accepts_default_seed_and_deletions_equal_to_file_count() {
-        assert_eq!(parse(&["not-written.img", "2", "2"]).unwrap(), (2, 2, 0x1234_5678_9ABC_DEF1));
-        assert_eq!(parse(&["not-written.img", "0", "0", "1"]).unwrap(), (0, 0, 1));
+        assert_eq!(
+            parse(&["not-written.img", "2", "2"]).unwrap(),
+            (2, 2, 0x1234_5678_9ABC_DEF1)
+        );
+        assert_eq!(
+            parse(&["not-written.img", "0", "0", "1"]).unwrap(),
+            (0, 0, 1)
+        );
     }
 }
