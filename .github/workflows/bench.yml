@@ -38,6 +38,7 @@ jobs:
             if output=$(cargo bench --manifest-path "$crate/Cargo.toml" --features bench --bench "$target" -- --test); then
               success=true
             fi
+            printf '%s\n' "$output"
             passed=$(awk '$0 == "Success" { ++n } END { print n + 0 }' <<< "$output")
             if [[ "$success" == true && "$passed" -eq "$expected" ]]; then
               result=PASS

@@ -1,10 +1,8 @@
 //! Measure E01 chunk reads and sparse extent reads on generated memory sources.
 
-use std::{sync::Arc, time::Duration};
+use std::{hint::black_box, sync::Arc, time::Duration};
 
-use criterion::{
-    black_box, criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput,
-};
+use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
 use miniz_oxide::{deflate::compress_to_vec_zlib, mz_adler32_oxide, MZ_ADLER32_INIT};
 use sutram_io::{
     ewf::{EwfSource, EWF_SIGNATURE},

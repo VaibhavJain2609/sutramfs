@@ -1,8 +1,8 @@
 //! Measure 32 KiB decode throughput with deterministic in-memory payloads.
 
-use std::time::Duration;
+use std::{hint::black_box, time::Duration};
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughput};
+use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
 use sutram_compress::{lz4, lzfse, lznt1, lzo1x, lzvn, zlib, Result};
 

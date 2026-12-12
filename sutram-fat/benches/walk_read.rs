@@ -3,9 +3,9 @@
 #[path = "../tests/common/mod.rs"]
 mod common;
 
-use std::{io::Read, sync::Arc, time::Duration};
+use std::{hint::black_box, io::Read, sync::Arc, time::Duration};
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughput};
+use criterion::{criterion_group, criterion_main, Criterion, Throughput};
 use sutram_fat::FatParser;
 use sutram_fs::{EntryKind, FsParser};
 

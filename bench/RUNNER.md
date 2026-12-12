@@ -5,10 +5,10 @@ workflow is on the default branch, use **Actions → Benchmark Smoke → Run
 workflow**. It uses one GitHub-hosted `ubuntu-24.04` job with a 10-minute timeout
 and Cargo limited to two build jobs. It builds the three Criterion targets and
 runs each case once with `--test`. That mode checks fixture setup and the
-benchmark code paths; it skips warm-up and measurement. The job summary reports
-passed and expected case counts and a pass/fail result per suite. It does not
-publish samples or upload artifacts. A pass is not evidence of a performance
-improvement.
+benchmark code paths; it skips warm-up and measurement. The job log shows
+per-case output, and the summary reports passed and expected case counts and a
+pass/fail result per suite. It does not publish samples or upload artifacts.
+A pass is not evidence of a performance improvement.
 
 | Target | Cases | Input |
 | --- | ---: | --- |
@@ -19,11 +19,12 @@ improvement.
 The decode suite covers the `bvxn` LZFSE path. The archived `bvx2` case is
 not included: the current decoder rejects that otherwise valid encoded stream.
 
-These targets require the non-default `bench` feature. Ordinary `cargo test
---all-targets` builds do not run them; Criterion is still a dev dependency for
-the three crates. Criterion is pinned to `0.5.1` with default features disabled;
-its transitive versions follow normal Cargo resolution. The hosted job may need
-to download dependencies if they are not cached.
+These targets require the non-default `bench` feature. Without it, ordinary
+`cargo build` and `cargo test --all-targets` do not compile Criterion or the
+benchmark targets. Cargo can still resolve optional dependencies for the
+lockfile. With `bench` enabled, Criterion is pinned to `0.5.1` with its default
+features disabled; transitive versions follow normal Cargo resolution. The
+hosted job may need to download uncached dependencies.
 
 ## Run the smoke checks locally
 
