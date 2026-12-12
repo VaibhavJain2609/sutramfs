@@ -52,8 +52,8 @@ pub struct FatFs {
     pub(crate) opts: MountOptions,
     /// Clusters claimed by *live* entries → owning path. Built once at
     /// mount by a metadata-only scan; drives deleted-overwrite analysis
-    /// and orphan detection.
-    pub(crate) live: HashMap<u32, String>,
+    /// and orphan detection. Each owner path is shared across its clusters.
+    pub(crate) live: HashMap<u32, Arc<str>>,
     /// Label found in a root-dir volume-label entry, if any.
     dir_label: Option<String>,
 }
@@ -225,8 +225,9 @@ impl FatFs {
         // The root dir's own clusters are live too (FAT32).
         if let DirLoc::Chain(c) = stack[0].1 {
             if let Ok(chain) = self.chain(c, usize::MAX) {
+                let root: Arc<str> = Arc::from("/");
                 for cl in chain {
-                    self.live.insert(cl, "/".to_string());
+                    self.live.insert(cl, Arc::clone(&root));
                 }
             }
         }
@@ -240,22 +241,27 @@ impl FatFs {
             let Ok((data, _map)) = self.read_dir(&loc) else {
                 continue;
             };
+            let mut pending_lfn = dirent::PendingLfn::default();
             for chunk in data.chunks_exact(32) {
                 match dirent::parse_slot(chunk) {
                     dirent::Slot::EndOfDir => break,
-                    dirent::Slot::Lfn(_) => {}
+                    dirent::Slot::Lfn(part) => pending_lfn.push(part),
                     dirent::Slot::Entry(e) => {
                         if e.deleted || e.is_volume_label() {
+                            pending_lfn.clear();
                             if e.is_volume_label() && path == "/" && self.dir_label.is_none() {
                                 self.dir_label =
                                     Some(String::from_utf8_lossy(&e.raw_name).trim_end().into());
                             }
                             continue;
                         }
-                        let name = dirent::name83(&e);
-                        if name == "." || name == ".." {
+                        let short = dirent::name83(&e);
+                        if short == "." || short == ".." {
+                            pending_lfn.clear();
                             continue;
                         }
+                        let name = pending_lfn.resolve(&e).display_override.unwrap_or(short);
+                        pending_lfn.clear();
                         let child_path = util::join_path(&path, &name);
                         // Claim the clusters this entry actually *needs*:
                         // ceil(size/csz) for files (tail clusters of a
@@ -272,8 +278,9 @@ impl FatFs {
                                 .unwrap_or(usize::MAX)
                             };
                             if let Ok(chain) = self.chain(e.first_cluster, needed) {
+                                let owner: Arc<str> = Arc::from(child_path.as_str());
                                 for cl in chain {
-                                    self.live.entry(cl).or_insert(child_path.clone());
+                                    self.live.entry(cl).or_insert_with(|| Arc::clone(&owner));
                                 }
                             }
                         }

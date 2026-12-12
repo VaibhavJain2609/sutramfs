@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+from collections import Counter, defaultdict
 from pathlib import Path
+from subprocess import TimeoutExpired
 from typing import Any
 
 from .common import Record, display_name, run
@@ -86,44 +88,53 @@ class Sutram:
             type=KIND.get(e.get("kind"), "other"), size=e.get("size"),
             allocated=status == "live", times=times, time_raw=traw,
             addr=e.get("disk_offset"), status=status, meta=meta,
-            synthetic=synthetic,
+            synthetic=synthetic, allocated_ranges=e.get("allocated_ranges"),
         )
 
     def hash_entries(self, image: Path, opts: list[str], recs: list[Record],
-                     max_bytes: int) -> list[str]:
-        """Attach sha256 to records via one sutram-hashwalk pass. Returns
-        notes/errors. Walk order is deterministic, so records are joined by
-        position among successful walk items and verified by path."""
+                     max_bytes: int) -> tuple[list[str], str | None]:
+        """Attach hashes; return join notes and the reason for a global outage, if any."""
+        def outage(reason: str) -> tuple[list[str], str]:
+            return [reason], reason
+
         if not self.hashwalk:
-            return ["sutram-hashwalk not built: content hashes skipped"]
-        r = run([str(self.hashwalk), str(image), *opts, "--max-bytes", str(max_bytes)])
-        if r.returncode != 0:
-            return [f"hashwalk failed rc={r.returncode}: {r.stderr.strip()[:300]}"]
-        items = [json.loads(l) for l in r.stdout.splitlines() if l.strip()]
-        items = [i for i in items if "walk_error" not in i]
+            return outage("sutram-hashwalk not built: content hashes skipped")
+        try:
+            r = run([str(self.hashwalk), str(image), *opts, "--max-bytes", str(max_bytes)])
+            if r.returncode != 0:
+                return outage(f"hashwalk failed rc={r.returncode}: {r.stderr.strip()[:300]}")
+            items = [json.loads(l) for l in r.stdout.splitlines() if l.strip()]
+            items = [i for i in items if "walk_error" not in i]
+            item_keys = [(display_name(i["path"]), str(i["entry_id"]), i["disk_offset"], i["status"]) for i in items]
+        except (OSError, TimeoutExpired, ValueError, KeyError, TypeError) as err:
+            return outage(f"hashwalk failed: {err}")
+
+        rec_keys = [(r.path, r.id, r.addr, r.status) for r in recs]
         notes = []
-        if len(items) != len(recs):
-            notes.append(f"hashwalk/ls length mismatch {len(items)} vs {len(recs)}; joining by (path, entry_id, disk_offset)")
-            idx = {(display_name(i["path"]), str(i["entry_id"]), i["disk_offset"]): i for i in items}
-            pairs = [(rec, idx.get((rec.path, rec.id, rec.addr))) for rec in recs]
-        else:
-            pairs = list(zip(recs, items))
-        for rec, it in pairs:
-            if it is None:
+        if rec_keys != item_keys:
+            notes.append(f"hashwalk/ls order or count mismatch ({len(items)} vs {len(recs)}); joining unique identities")
+        ls_counts = Counter(rec_keys)
+        idx = defaultdict(list)
+        for key, item in zip(item_keys, items):
+            idx[key].append(item)
+        for rec, key in zip(recs, rec_keys):
+            if rec.type != "file":
                 continue
-            if display_name(it["path"]) != rec.path:
-                notes.append(f"join mismatch {rec.path!r} vs {it['path']!r}")
-                continue
-            if rec.type == "file":
-                rec.sha256 = it.get("sha256")
-                rec.hash_bytes = it.get("bytes")
-                rec.hash_note = it.get("error")
-        return notes
+            hits = idx.get(key, [])
+            if len(hits) > 1 or ls_counts[key] > 1:
+                rec.hash_note = "hashwalk join ambiguous: identity is not unique"
+            elif not hits:
+                rec.hash_note = "hashwalk join missing: identity not found"
+            else:
+                rec.sha256 = hits[0].get("sha256")
+                rec.hash_bytes = hits[0].get("bytes")
+                rec.hash_note = hits[0].get("error")
+        return notes, None
 
     def decode_sha256(self, image: Path) -> tuple[str | None, str | None]:
-        """Logical-stream SHA-256 of a container through sutram-io (EWF)."""
+        """SHA-256 of the full image stream through the CLI's source opener."""
         if not self.decode:
             return None, "sutram-decode not built"
         from .common import sha256_stream
-        h, _, err = sha256_stream([str(self.decode), "raw", str(image)])
+        h, _, err = sha256_stream([str(self.decode), "stream", str(image)])
         return h, err

@@ -78,6 +78,37 @@ Lower-level entry points: `open_sparse`, `read_geometry`,
 `read_metadata`, `logical_partitions` (super only), `parse_vbmeta`,
 `find_vbmeta`, `find_crypt_footer`.
 
+### Verify Android sparse CRC32
+
+`analyze`, `open_sparse`, and `inspect_sparse` do not verify sparse checksums.
+Call `inspect_sparse_with_crc32` explicitly to get a decoded view, the sparse
+header, and checksum warnings:
+
+```rust,no_run
+use std::sync::Arc;
+use sutram_io::FileSource;
+use sutram_part::{inspect_sparse_with_crc32, FsError};
+
+let src = Arc::new(FileSource::open("system.img")?);
+let (_decoded, _header, warnings) = inspect_sparse_with_crc32(src)?;
+for warning in warnings {
+    eprintln!("{warning}");
+}
+# Ok::<(), FsError>(())
+```
+
+Warnings include matches and mismatches for cumulative CRC32 checkpoints
+(with zero-based chunk indices) and for a nonzero header `image_checksum`
+(over all expanded bytes). If no checksums are stored, a warning says the image
+was not verified. The verifier accepts sparse major version 1; unsupported
+versions, malformed structures, truncation, and read failures return errors,
+not mismatch warnings. RAW bytes are streamed through a fixed-size buffer;
+FILL and DONT_CARE regions are verified without hashing every expanded byte.
+
+Use immutable evidence: results apply only to bytes read at verification time.
+A match does not authenticate the image, and a mismatch does not locate the
+damaged bytes or establish the cause.
+
 ### Check partition consistency with AVB dm-verity
 
 **A `Match` does not authenticate vbmeta, the descriptor, or the partition.**
@@ -128,6 +159,91 @@ default backend and no C or external assembly build dependencies.
 `root_digest` alongside the existing length fields. Callers constructing the
 variant must populate both byte vectors. Callers matching only selected
 fields can use `..` as shown above.
+
+### Follow vbmeta chains and compare whole-image hashes
+
+Use `verify_vbmeta_hashes` with a named root partition and a list of
+explicitly bound, read-only partition sources. The example accepts raw or
+Android sparse images. It opens every image read-only and never writes to it.
+
+**Manual Pixel factory-image acceptance.** This needs an official Pixel
+factory image that you have already obtained; the repository contains no
+fixture and no downloader, and nothing here records a Pixel result.
+
+1. Compare the SHA-256 of the archive with the checksum Google lists for that
+   exact build, and stop if they differ:
+   `shasum -a 256 /downloads/<factory-image>.zip` (or `sha256sum`).
+2. Extract the archive into a new, empty directory. If it contains a nested
+   `image-*.zip`, extract that into a second new, empty directory. Use the
+   extracted `*.img` files as the images below. Do not run scripts from the
+   archive, and do not flash or modify any image.
+3. From `sutram-part`, run the starting command (the root is `vbmeta`; each
+   `NAME=IMAGE` binds a descriptor's partition name to a file):
+
+   ```sh
+   cargo run --release --example verify_vbmeta_hashes -- vbmeta \
+     vbmeta=/images/vbmeta.img boot=/images/boot.img dtbo=/images/dtbo.img
+   ```
+
+4. Decide whether more bindings are needed. This set is a starting point, not
+   a complete list for every build. The example does not search for
+   partitions, so a descriptor that names an unbound partition ends the run
+   with exit status `2` and `cannot complete vbmeta hash comparison: not found:
+   <name>`. Add exactly that name (`NAME=/images/<file>.img`, e.g.
+   `vendor_boot=...` or a chained partition's own vbmeta image such as
+   `vbmeta_system=...`) and rerun. If the exact partition image is missing,
+   the acceptance run cannot complete; do not substitute another file.
+5. For an image set or capture whose partitions have physical `_a`/`_b`
+   names, add `--slot=a` or `--slot=b` and give the root's exact name (e.g.
+   `vbmeta_a`). The `not found` name then includes the suffix, and the binding
+   must use that suffixed name (e.g. `boot_a=/images/boot.img`). Files named
+   without suffixes in a factory archive can be bound to suffixed names this
+   way. Do not use `--slot` for unsuffixed names.
+
+Use exact names. Descriptors that set `DO_NOT_USE_AB` still use their
+unsuffixed name. The root and explicit bindings must be nonempty; partition
+names in descriptors and bindings are limited to 31 UTF-8 bytes, including any
+selected slot suffix. An unnamed hash applies only to its own footer-bearing
+partition image. A supplied binding that is neither a visited vbmeta node nor a
+whole-image hash target is listed separately on stderr; it is not verified and
+does not change the exit status.
+
+The example lists the visited vbmeta offsets and depths, prints `Match`
+or `Mismatch` for each whole-image hash, and reports how many hashtree
+descriptors it skipped. Exit status is `0` if at least one hash
+was compared, all comparisons matched, and no unknown descriptor tags were
+seen. Skipped hashtrees do not affect this hash-only result. Exit status is `1`
+for a completed check that did not meet those conditions, and `2`
+for an error that prevented completion, such as an unreadable partition,
+malformed metadata, or a digest stored only on the device. The verifier reads
+exactly the number of image bytes protected by each descriptor, using salted
+SHA-256 or SHA-512. It does not write to the sources.
+
+**Manual acceptance criteria.** Accept the run only if all of these hold:
+exit status is `0`; a `Match` line is printed for both `boot` and `dtbo`
+(using their resolved names, such as `boot_a` and `dtbo_a` for slotted
+partitions); every printed whole-image hash line is `Match`; and no
+`unrecognized descriptors not checked` warning appears. A `Match` for some
+other hash does not substitute for either. Any `Mismatch` line or exit status `1` is a failed check, and exit
+status `2` means the check did not complete (for example a missing binding).
+A skipped-hashtree count above zero does not affect the exit status and is not
+verification: those hashtrees are not checked here (see `verify_verity`).
+
+**`Match` is a consistency finding, not an authenticated-boot verdict.**
+The chain check compares a child's embedded public key bytes with the parent
+descriptor's delegated key bytes; it does not validate signatures, the device
+root of trust, rollback indices, boot policy, or hashtrees. Use `verify_verity`
+separately for supported hashtrees. The walk visits at most eight chain edges
+from the root, 64 vbmeta nodes, and 32 MiB of metadata. It rejects duplicate
+named bindings, duplicate resolved hash or chain targets, cycles, and invalid
+footer ranges. The existing parse and probe APIs remain available for lenient
+inspection without a verification verdict. If a framed hash or chain descriptor
+has a malformed payload, those APIs emit a warning and retain it as `Unknown`;
+the verifier rejects it.
+
+`VbmetaDescriptor::Hash` now exposes `salt` and `digest`, and `ChainPartition`
+exposes `public_key`, in addition to the existing length fields. Use `..` in
+patterns that do not need the added fields.
 
 ### Reproduce the avbtool vector and performance check
 

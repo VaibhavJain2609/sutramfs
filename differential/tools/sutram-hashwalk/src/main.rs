@@ -10,7 +10,7 @@
 //! (O(n^2)) and resolves its target by `path == x || name == x`, which is
 //! ambiguous when a deleted and a live entry share a path.
 //!
-//!   sutram-hashwalk <image> [-p N] [-t FS] [--max-bytes N]
+//!   sutram-hashwalk <image> [-p N] [-t FS] [--strict] [--max-bytes N]
 //!
 //! Exit codes: 0 ok, 1 error, 2 usage.
 #![forbid(unsafe_code)]
@@ -57,7 +57,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if e == "usage" => {
-            eprintln!("usage: sutram-hashwalk <image> [-p N] [-t FS] [--max-bytes N]");
+            eprintln!("usage: sutram-hashwalk <image> [-p N] [-t FS] [--strict] [--max-bytes N]");
             ExitCode::from(2)
         }
         Err(e) => {
@@ -72,17 +72,19 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut part: Option<usize> = None;
     let mut fstype: Option<String> = None;
     let mut max_bytes: u64 = u64::MAX;
+    let mut strict = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "-p" => {
+            "-p" | "--partition" => {
                 i += 1;
                 part = Some(args.get(i).and_then(|s| s.parse().ok()).ok_or("usage")?);
             }
-            "-t" => {
+            "-t" | "--type" => {
                 i += 1;
                 fstype = Some(args.get(i).ok_or("usage")?.clone());
             }
+            "--strict" => strict = true,
             "--max-bytes" => {
                 i += 1;
                 max_bytes = args.get(i).and_then(|s| s.parse().ok()).ok_or("usage")?;
@@ -115,7 +117,11 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut best: Option<(Box<dyn FsParser>, DetectConfidence)> = None;
             for p in parsers() {
                 let c = p.detect(src.as_ref());
-                if c > best.as_ref().map(|(_, bc)| *bc).unwrap_or(DetectConfidence::None) {
+                if c > best
+                    .as_ref()
+                    .map(|(_, bc)| *bc)
+                    .unwrap_or(DetectConfidence::None)
+                {
                     best = Some((p, c));
                 }
             }
@@ -125,8 +131,12 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
     };
+    let opts = MountOptions {
+        strict,
+        ..MountOptions::default()
+    };
     let fs = parser
-        .mount_with(src, &MountOptions::default())
+        .mount_with(src, &opts)
         .map_err(|e| format!("mount: {e}"))?;
 
     let out = io::stdout();
@@ -136,8 +146,12 @@ fn run(args: &[String]) -> Result<(), String> {
         let e = match item {
             Ok(e) => e,
             Err(err) => {
-                writeln!(w, "{{\"i\":{idx},\"walk_error\":\"{}\"}}", esc(&err.to_string()))
-                    .map_err(|e| e.to_string())?;
+                writeln!(
+                    w,
+                    "{{\"i\":{idx},\"walk_error\":\"{}\"}}",
+                    esc(&err.to_string())
+                )
+                .map_err(|e| e.to_string())?;
                 continue;
             }
         };
@@ -151,15 +165,19 @@ fn run(args: &[String]) -> Result<(), String> {
                 Ok(mut r) => {
                     let mut h = Sha256::new();
                     loop {
-                        if nbytes >= max_bytes {
-                            err = "truncated:max-bytes".into();
-                            break;
-                        }
-                        match r.read(&mut buf) {
+                        // At the limit, read one byte to distinguish exact EOF
+                        // from truncation. Record the extra observed byte but
+                        // do not expose the prefix as a complete digest.
+                        let budget = (max_bytes - nbytes).min(buf.len() as u64) as usize;
+                        match r.read(&mut buf[..budget.max(1)]) {
                             Ok(0) => break,
                             Ok(n) => {
-                                h.update(&buf[..n]);
                                 nbytes += n as u64;
+                                if budget == 0 {
+                                    err = "truncated:max-bytes".into();
+                                    break;
+                                }
+                                h.update(&buf[..n]);
                             }
                             Err(x) => {
                                 err = format!("read: {x}");
@@ -167,7 +185,9 @@ fn run(args: &[String]) -> Result<(), String> {
                             }
                         }
                     }
-                    sha = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+                    if err.is_empty() {
+                        sha = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+                    }
                 }
                 Err(x) => err = format!("open: {x}"),
             }

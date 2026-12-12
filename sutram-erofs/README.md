@@ -96,6 +96,13 @@ of physical input and expanded prefix, plus index work; they cannot exhaust
 the traversal budget.
 Chunk maps and collected physical provenance are capped at 262,144 records
 per inode.
+The `sutramfs` CLI and `sutram-fsd` daemon register this parser; the same
+layout and compression limits apply through both.
+
+Two gaps are independent of each other. Compression: only LZ4 is decoded;
+MicroLZMA and every other codec return `Unsupported`. Android: no real Android
+system image has been examined, so Android-specific layouts and features are
+untested here.
 
 The layout was checked against the [Linux EROFS documentation][format], the
 [on-disk structures][linux], and the [erofs-utils formatter][mkfs]. The default
@@ -108,8 +115,8 @@ is available separately from the parser's build graph.
 
 ## Optional real-image verification
 
-With an already available compatible `mkfs.erofs` (verified with erofs-utils
-v1.8.6), generate a source tree and a separate image directory. This example
+With an already available compatible `mkfs.erofs` (the uncompressed layouts
+were verified with erofs-utils v1.8.6), generate a source tree and a separate image directory. This example
 uses only generated data, including a mix of repeated and pseudorandom bytes
 that exercise multiple physical clusters under `-C16384`:
 
@@ -164,6 +171,16 @@ EROFS_IMAGE="$image" EROFS_SOURCE_TREE="$SOURCE_TREE" \
   cargo test --manifest-path /absolute/path/to/sutram-erofs/Cargo.toml \
     --test mkfs -- --ignored && test "$before" = "$(shasum -a 256 "$image")"
 ```
+
+All four uncompressed layouts above passed the source-manifest and file-byte
+comparison using erofs-utils 1.8.6. `fsck.erofs` also accepted each image,
+and their SHA-256 digests were unchanged after verification. That run did
+not exercise compression or xattrs.
+
+The three LZ4 images (compact, full with legacy padding, and big with multiple
+extents) have not yet been verified on the integrated main branch. Until that
+run is recorded, do not treat LZ4 support as verified against
+formatter-generated images.
 
 ## License
 
