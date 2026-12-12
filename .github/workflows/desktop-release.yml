@@ -100,10 +100,27 @@ jobs:
 
       - name: Set up macOS bundling
         if: runner.os == 'macOS'
-        env:
-          NONINTERACTIVE: '1'
+        timeout-minutes: 5
         run: |
-          brew install protobuf
+          # Avoid waiting on Homebrew updates or source builds on Intel runners.
+          version=33.5
+          case "$TARGET" in
+            aarch64-apple-darwin)
+              arch=aarch_64
+              digest=7084c6482e3bb416a33fe2162ba566711773b842e6953bf6cb181647b9ef57c0 ;;
+            x86_64-apple-darwin)
+              arch=x86_64
+              digest=7f31625f8bec4929082ae9209e101c1c03692624457cc6332f83736db495ee92 ;;
+            *) printf 'Unexpected macOS target: %s\n' "$TARGET" >&2; exit 1 ;;
+          esac
+          dir=$(mktemp -d "$RUNNER_TEMP/protoc.XXXXXX")
+          curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 60 \
+            -o "$dir/protoc.zip" \
+            "https://github.com/protocolbuffers/protobuf/releases/download/v$version/protoc-$version-osx-$arch.zip"
+          printf '%s  %s\n' "$digest" "$dir/protoc.zip" | shasum -a 256 -c -
+          unzip -q "$dir/protoc.zip" -d "$dir"
+          "$dir/bin/protoc" --version
+          printf '%s\n' "$dir/bin" >> "$GITHUB_PATH"
           # Seal the app with an ad hoc signature; no Developer ID or notarization.
           printf 'APPLE_SIGNING_IDENTITY=-\n' >> "$GITHUB_ENV"
 
