@@ -455,8 +455,8 @@ fn main() -> std::io::Result<()> {
         w.seek(SeekFrom::Start(mft_off + n as u64 * REC_SIZE as u64))?;
         w.write_all(&rec)?;
     }
-    // directories
-    for d in 1..=ndirs {
+    // directories; dparent[0] denotes the root, already written above.
+    for (d, &parent) in dparent.iter().enumerate().skip(1) {
         let rn = dir_rec(d) as u32;
         let rec = rec_blob(
             rn,
@@ -468,7 +468,7 @@ fn main() -> std::io::Result<()> {
                     T_FN,
                     "",
                     &fn_body(
-                        r#ref(dir_rec(dparent[d])),
+                        r#ref(dir_rec(parent)),
                         &format!("d{:05}", d),
                         1,
                         0x10000000,
@@ -565,7 +565,7 @@ fn main() -> std::io::Result<()> {
         nrec,
         mft_clusters,
         total_clusters,
-        total_clusters * CSZ as u64 >> 20
+        (total_clusters * CSZ as u64) >> 20
     );
     Ok(())
 }
