@@ -12,9 +12,9 @@ A pass is not evidence of a performance improvement.
 
 | Target | Cases | Input |
 | --- | ---: | --- |
-| `sutram-compress/decode` | 9 | Synthetic 32 KiB decoded buffers, including Zstandard with default features |
-| `sutram-io/views` | 4 | Synthetic in-memory E01 chunks and sparse extent reads |
-| `sutram-fat/walk_read` | 2 | In-memory FAT32 test image, shared with the parser tests |
+| `crates/core/sutram-compress/decode` | 9 | Synthetic 32 KiB decoded buffers, including Zstandard with default features |
+| `crates/core/sutram-io/views` | 4 | Synthetic in-memory E01 chunks and sparse extent reads |
+| `crates/formats/sutram-fat/walk_read` | 2 | In-memory FAT32 test image, shared with the parser tests |
 
 The decode suite covers the `bvxn` LZFSE path. The archived `bvx2` case is
 not included: the current decoder rejects that otherwise valid encoded stream.
@@ -33,9 +33,9 @@ From the repository root, using stable Rust:
 ```sh
 export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_BENCH_DEBUG=0
 export CARGO_TARGET_DIR="$PWD/target/bench-smoke"
-cargo bench --manifest-path sutram-compress/Cargo.toml --features bench --bench decode -- --test
-cargo bench --manifest-path sutram-io/Cargo.toml --features bench --bench views -- --test
-cargo bench --manifest-path sutram-fat/Cargo.toml --features bench --bench walk_read -- --test
+cargo bench --manifest-path crates/core/sutram-compress/Cargo.toml --features bench --bench decode -- --test
+cargo bench --manifest-path crates/core/sutram-io/Cargo.toml --features bench --bench views -- --test
+cargo bench --manifest-path crates/formats/sutram-fat/Cargo.toml --features bench --bench walk_read -- --test
 ```
 
 Add `--offline` before `--` if the dependency cache is populated. To compile

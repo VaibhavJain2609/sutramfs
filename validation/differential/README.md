@@ -7,7 +7,7 @@ so the harness counts everything it compares and does not hide differences.
 Anything it cannot explain is reported as `unclassified`.
 
 ```
-differential/
+validation/differential/
 ├── run.py                 entry point (Python 3.9+, stdlib only)
 ├── images.json            image manifest (fs type, id mode, TSK flags, …)
 ├── make_ext4.py           builds images/ext4-gen.img deterministically
@@ -41,15 +41,15 @@ images TSK must be built with libewf. The harness checks `img_stat -i list`
 and skips the TSK side for EWF if support is missing.
 
 ```sh
-python3 differential/run.py --build          # first time: builds sutram-cli + both helpers
-python3 differential/run.py                  # all images in images.json (+ any unlisted file in images/)
-python3 differential/run.py --only hfs.dd    # one image
-python3 differential/run.py --no-hash        # metadata only (no icat / read_file hashing)
-python3 differential/make_ext4.py            # (re)generate images/ext4-gen.img (needs mke2fs with -d)
+python3 validation/differential/run.py --build          # first time: builds sutram-cli + both helpers
+python3 validation/differential/run.py                  # all images in images.json (+ any unlisted file in images/)
+python3 validation/differential/run.py --only hfs.dd    # one image
+python3 validation/differential/run.py --no-hash        # metadata only (no icat / read_file hashing)
+python3 validation/differential/make_ext4.py            # (re)generate images/ext4-gen.img (needs mke2fs with -d)
 ```
 
 The harness build puts the CLI and both helpers in this checkout's
-`sutram-cli/target/release/` even if Cargo is configured to build elsewhere.
+`apps/sutram-cli/target/release/` even if Cargo is configured to build elsewhere.
 TSK is not required for truth scoring; pass `--tools ''` for a truth-only run.
 
 ### What a run does, per image
@@ -124,15 +124,25 @@ compared after NFC normalization and, on case-insensitive filesystems, case-fold
 Rules are kept narrow on purpose. Add a rule only when the diff record itself
 holds the evidence for it.
 
+### Historical references
+
+`results/SUMMARY.md` and `results/*.json` are generated records. They keep the
+paths and commit identifiers they were produced with. The diagnosis `Where:`
+entries in `SUMMARY.md` cite source locations in the former flat layout, for
+example `sutram-hfs/src/btree.rs`, now `crates/formats/sutram-hfs/src/btree.rs`.
+Their line numbers describe the tree that run measured and are not re-verified
+against the current sources. `harness/report.py` writes the current
+`validation/differential/run.py` path when the report is regenerated.
+
 ## Classic AFF conversion check
 
 SUTRAM-FS does not read classic AFF (AFFLIB v3) images. Convert to raw first;
-see the [Classic AFF assessment](../docs/assessments/classic-aff.md) for the
+see the [Classic AFF assessment](../../docs/assessments/classic-aff.md) for the
 procedure and caveats. `aff_check.py` verifies the conversion against a pinned
 AFFLIB and TSK build:
 
 ```sh
-python3 differential/aff_check.py differential/images/fat32.dd \
+python3 validation/differential/aff_check.py validation/differential/images/fat32.dd \
     --sutramfs /path/to/sutramfs
 ```
 
@@ -155,7 +165,7 @@ files whose original contents and physical locations were recorded independently
 of either parser. Currently those are the generated FAT16 and XFS fixtures below;
 the bundled images, other files in the fixtures, and other formats have no truth
 coverage. By default a completed run exits successfully even when scores fail.
-Use `python3 differential/run.py --fail-on-truth` to write the same reports but
+Use `python3 validation/differential/run.py --fail-on-truth` to write the same reports but
 exit 1 if any configured sidecar is unscored or any per-file truth check fails
 or is unscored. With this flag, selecting an unknown `--only` image name or
 selecting no truth fixture exits 2 without replacing existing reports. The full
@@ -166,7 +176,7 @@ not because the harness failed to run.
 ### Sidecar schema, version 1
 
 Set `truth` in the image's `images.json` entry to a sidecar path relative to
-`differential/`, conventionally `images/<fixture>.truth.json`. The image and
+`validation/differential/`, conventionally `images/<fixture>.truth.json`. The image and
 sidecar are generated together and gitignored. Sidecars are not auto-discovered
 as images. Unknown top-level and per-file fields are allowed for corpus metadata.
 The baseline `path`, `deleted`, `size`, and `original_sha256` fields can be used
@@ -236,11 +246,11 @@ under `truth` in `results/<image>.json` and never feed TSK metrics.
 Run from the repository root:
 
 ```sh
-python3 differential/make_fat_partial.py
-fsstat -f fat16 differential/images/fat16-partial.img
-fls -f fat16 -r differential/images/fat16-partial.img
-icat -f fat16 -r differential/images/fat16-partial.img 4 | shasum -a 256  # intact
-icat -f fat16 -r differential/images/fat16-partial.img 5 | shasum -a 256  # partial
+python3 validation/differential/make_fat_partial.py
+fsstat -f fat16 validation/differential/images/fat16-partial.img
+fls -f fat16 -r validation/differential/images/fat16-partial.img
+icat -f fat16 -r validation/differential/images/fat16-partial.img 4 | shasum -a 256  # intact
+icat -f fat16 -r validation/differential/images/fat16-partial.img 5 | shasum -a 256  # partial
 ```
 
 The byte-for-byte deterministic FAT16 image has a live control, a deleted
@@ -254,10 +264,10 @@ containers). The container needs `--privileged` for loop mounts. Bind only the
 fixture script directory read-only and the fixture output directory writable:
 
 ```sh
-mkdir -p differential/images
+mkdir -p validation/differential/images
 docker run --rm --privileged \
-  --mount "type=bind,src=$PWD/differential,dst=/fixture,readonly" \
-  --mount "type=bind,src=$PWD/differential/images,dst=/output" \
+  --mount "type=bind,src=$PWD/validation/differential,dst=/fixture,readonly" \
+  --mount "type=bind,src=$PWD/validation/differential/images,dst=/output" \
   debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e \
   sh -ec 'apt-get update -qq; apt-get install -y -qq --no-install-recommends xfsprogs=6.1.0-1 python3=3.11.2-1+b1; python3 /fixture/make_xfs_partial.py --output-dir /output'
 ```
@@ -279,14 +289,14 @@ physical data and a metadata-only orphan; it does not establish that XFS's
 partial `read_file` branch works on a stale inode that retains its extent map.
 
 ```sh
-python3 -m unittest discover -s differential/tests
-python3 differential/run.py --build
-python3 differential/run.py
+python3 -m unittest discover -s validation/differential/tests
+python3 validation/differential/run.py --build
+python3 validation/differential/run.py
 ```
 
 ## Adding images
 
-1. Put the file in `differential/images/`. The directory is gitignored, so
+1. Put the file in `validation/differential/images/`. The directory is gitignored, so
    publish a download URL and SHA-256 instead of committing the image.
 2. Add an entry to `images.json`:
    - `fs`: the sutram parser name.

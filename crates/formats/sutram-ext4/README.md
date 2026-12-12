@@ -186,7 +186,7 @@ This is a read-only listing and read check. The image was not mounted.
    `raw` to that file. Do not mount, repair, or write to the input.
 2. Run `dumpe2fs -h "$raw"` and confirm `Filesystem features` includes
    `shared_blocks`. If it does not, stop: the image is not a qualifying sample.
-3. Build `sutramfs` from the repository's `sutram-cli/Cargo.toml`. Run
+3. Build `sutramfs` from the repository's `apps/sutram-cli/Cargo.toml`. Run
    `sutramfs info "$raw" -t ext4` and verify
    `meta.rocompat_shared_blocks: true`. Run
    `sutramfs ls "$raw" -t ext4 -o json > walk.jsonl 2> walk.err` and find

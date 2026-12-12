@@ -2,6 +2,9 @@
 
 Tracker: FSS-649. Fixed in commit `71083fe5` (together with BUG-007 / FSS-653).
 
+Paths in this record use the flat layout in effect when it was written.
+`sutram-artifacts` is now at `crates/analysis/sutram-artifacts`.
+
 Seven tests in `sutram-artifacts/tests/forensic.rs` failed. Each was triaged as
 either a stale test (wrong expectation or fixture) or a product bug (parser
 output that contradicts a format definition). No test was deleted or

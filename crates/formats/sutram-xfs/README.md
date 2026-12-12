@@ -1,7 +1,7 @@
 # sutram-xfs
 
 Forensic, read-only **XFS** parser for the
-[SUTRAM-FS](../CONVENTIONS.md) parser ecosystem. Implements the shared
+[SUTRAM-FS](../../../CONVENTIONS.md) parser ecosystem. Implements the shared
 `sutram_fs::FsParser` / `FileSystem` traits: bounded streaming `walk()`,
 `read_file`/`read_file_at`, `deleted_entries()`, `unallocated_ranges()`
 and `carve_region()` — all evidence bytes are treated read-only.
@@ -114,7 +114,7 @@ superblock CRC), `check_magic` (per-file `MagicVerdict` via
 
 ## Testing
 
-`sutram-xfs/tests/common/` contains a synthetic XFS v5 image builder —
+`crates/formats/sutram-xfs/tests/common/` contains a synthetic XFS v5 image builder —
 hand-packed big-endian structures with correct CRC32C, real AGF/AGI/
 AGFL headers, `AB3B`/`IAB3`/`FIB3` btree blocks, `XDB3` directory
 blocks and v3 inode cores. Integration tests cover: detect/mount, live

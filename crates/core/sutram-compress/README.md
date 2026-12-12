@@ -73,7 +73,7 @@ allocated up front — a 1 GiB bound costs nothing on a 1 KiB stream.
 
 ## Fuzzing raw Snappy
 
-From `sutram-compress/`, with `cargo-fuzz` and a nightly Rust toolchain:
+From `crates/core/sutram-compress/`, with `cargo-fuzz` and a nightly Rust toolchain:
 
 ```sh
 cargo +nightly fuzz run snappy_decompress -- -max_total_time=3600 -max_len=65536

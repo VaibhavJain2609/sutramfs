@@ -6,8 +6,8 @@ content of one file, not a filesystem. Each parser takes a `&[u8]` (or a
 artifact struct in which every record carries an absolute `offset`
 provenance field naming the exact bytes that produced it.
 
-Part of the [sutramfs](../README.md) toolkit; conventions in
-[../CONVENTIONS.md](../CONVENTIONS.md). Dependency-free —
+Part of the [sutramfs](../../../README.md) toolkit; conventions in
+[../../../CONVENTIONS.md](../../../CONVENTIONS.md). Dependency-free —
 `#![forbid(unsafe_code)]`, MSRV 1.85.
 
 ## Parsers

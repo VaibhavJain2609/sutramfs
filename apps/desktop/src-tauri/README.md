@@ -8,7 +8,7 @@ Node server for any screen. See [Route port status](#route-port-status).
 
 ```
 ┌──────────────────────── SUTRAM-FS.app ────────────────────────┐
-│  WebView  ── static Next.js export (gui/out, embedded assets) │
+│  WebView ── static export (apps/desktop/out, embedded assets) │
 │     │  invoke() / Channel (Tauri IPC, no HTTP)                │
 │     ▼                                                         │
 │  sutramfs-desktop (Rust)                                      │
@@ -51,7 +51,7 @@ there through the fetch fallback. In a packaged build they do not.
 `sutramfsd` can only listen on TCP (`--listen HOST:PORT`), so the app picks a
 random free loopback port at startup. Any local process could connect to it
 while the app is running, and the daemon has no authentication. Two ways to
-remove the port, both needing changes outside `gui/`:
+remove the port, both needing changes outside `apps/desktop/`:
 
 1. **In-process (preferred):** depend on the `sutram-fsd` crate (or the
    `sutram-*` crates directly) and call `SutramFsService` in-process. That
@@ -66,14 +66,14 @@ remove the port, both needing changes outside `gui/`:
 ## Layout
 
 ```
-gui/
+apps/desktop/
   next.config.ts          static export when TAURI_ENV_PLATFORM / SUTRAM_STATIC_EXPORT=1
   lib/desktop.ts          isTauri(), invokeCmd(), invokeWalk() (Channel streaming)
   lib/api.ts              transport switch for the ported calls
   scripts/prepare-sidecar.mjs   builds + stages sutramfsd for the target triple
   src-tauri/
     Cargo.toml            standalone crate (own [workspace])
-    build.rs              tonic-build client stubs from ../../sutram-fsd/proto + tauri-build
+    build.rs              tonic-build client stubs from ../../sutram-fsd/proto (apps/sutram-fsd/proto) + tauri-build
     tauri.conf.json       window, CSP, bundle.externalBin
     capabilities/default.json   core:default only: no shell, dialog or fs permission for the webview
     src/lib.rs            builder, setup (spawn), RunEvent::Exit (kill)
@@ -90,13 +90,13 @@ gui/
 
 ## Develop
 
-Prerequisites: Rust 1.85+, Node 20+, `protoc` (tonic-build), and the
+Prerequisites: Rust 1.85+, Node 24+, `protoc` (tonic-build), and the
 [Tauri v2 system prerequisites](https://v2.tauri.app/start/prerequisites/)
 (Xcode CLT on macOS, WebView2 + MSVC on Windows, webkit2gtk-4.1 on Linux).
 The Tauri CLI comes from devDependencies, so no global `cargo-tauri` is needed.
 
 ```sh
-cd gui
+cd apps/desktop
 npm install
 npm run tauri:dev        # stages a debug sutramfsd, starts next dev, opens the app
 ```
@@ -113,14 +113,14 @@ Plain web mode works as before: `npm run dev`.
 ## Build
 
 ```sh
-cd gui
+cd apps/desktop
 npm run tauri:build      # release sutramfsd + static export + bundles
 # or a single bundle type:
 npm run sidecar -- --release && npx tauri build --bundles app
 ```
 
 `beforeBuildCommand` runs `npm run build:desktop-ui`, which runs `next build`
-with `output: "export"` into `gui/out`. In that mode `pageExtensions` is
+with `output: "export"` into `apps/desktop/out`. In that mode `pageExtensions` is
 `["tsx","jsx"]`, so the `.ts` route handlers are left out of the export.
 
 ## Sidecar naming
@@ -226,7 +226,7 @@ route in a browser.
 | (cancel) | `cancel_stream` (`cancel_walk` kept) | flag checked by walk/journal/remnants | used internally |
 
 **Why the CLI routes went in-process and not to a second sidecar.** The CLI's
-logic lives in its binary crate (`sutram-cli/src/main.rs`), not in a library,
+logic lives in its binary crate (`apps/sutram-cli/src/main.rs`), not in a library,
 so `src/engine.rs` repeats those calls on the same crates (path dependencies).
 That gives one process fewer to sign and supervise, structured JSON instead of
 parsing `println!` text, cancellation (remnant scans read through a
@@ -234,7 +234,7 @@ parsing `println!` text, cancellation (remnant scans read through a
 `rebuild --remnants`. The cost is that if `cmd_remnants`/`cmd_rebuild`/
 `cmd_parts`/`cmd_android` change, `engine.rs` has to change with them. The
 clean fix is to move those functions into a `sutram-cli` library target and
-call it from both places. That needs changes outside `gui/`.
+call it from both places. That needs changes outside `apps/desktop/`.
 
 **Carve** uses gRPC as requested: the partition window (`-p N`) is resolved
 in-process, then the daemon mounts that window, carves (`unallocated` or
@@ -264,7 +264,7 @@ cd src-tauri && cargo test -- --nocapture
 ```
 
 `tests/commands.rs` starts the staged `sutramfsd` on a free port and drives
-the functions behind the commands against `differential/images/fat32.dd`:
+the functions behind the commands against `validation/differential/images/fat32.dd`:
 health, detect, parts, android, mount, walk, read (preview and full), hash
 (checked against a local SHA-256), journal, export with manifest (and no
 overwrite on re-export), unmount, carve (whole and unallocated) with a raw

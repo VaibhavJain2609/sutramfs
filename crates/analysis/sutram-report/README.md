@@ -60,14 +60,14 @@ overwrites), `deleted_changes` (status/recovery transitions, e.g.
 
 Both `Report::to_json()` and `Report::to_json_pretty()` emit
 `"schema_version": "1.0.0"`, independently of the crate version. Validate
-reports from `generate()` against [`report.v1.schema.json`](../docs/schemas/report.v1.schema.json)
+reports from `generate()` against [`report.v1.schema.json`](../../../docs/schemas/report.v1.schema.json)
 (JSON Schema Draft 2020-12). This contract does not apply to `ImageDiff`.
 
 All v1 fields are required where their containing objects occur. Unavailable
 values that allow `null` use it explicitly; disabled or empty sections are empty
 arrays, not omitted keys. Readers should tolerate new fields. Removing a stable
 field or changing its type requires a new major version; preserve the
-[stable-field baseline](../docs/schemas/report.v1.stable-fields.json) for v1.
+[stable-field baseline](../../../docs/schemas/report.v1.stable-fields.json) for v1.
 The sets of enumerated labels are closed in v1: introducing, removing or
 renaming a label also requires a new major version. Parser-defined `meta` keys
 are open and may be added without a version bump.

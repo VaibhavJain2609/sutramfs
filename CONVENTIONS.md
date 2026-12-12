@@ -4,20 +4,21 @@
 reference implementation is `sutram-fat` — read it first; when in doubt,
 pattern-match it. The foundation crates are `sutram-io` (byte sources,
 partitions, sparse images) and `sutram-fs` (traits/types). `sutram-magic`
-provides signature verdicts.
+provides signature verdicts. All three live in `crates/core/`.
 
 ## 1. Crate layout
 
-Each filesystem parser is an independent crate named `sutram-<fs>` in a
-top-level directory of this repo (never a Cargo workspace member, and there
-is no root workspace — these become separate public crates; see
-`docs/adr/0001-build-topology.md`). Every open crate is listed in
-`ci/crates.txt` in layer order (dependencies first); add a new crate there
-— `ci/check-crates.sh` fails if one is missing. CI runs from the repository
-root (§7), with no workflow in individual crates:
+Each filesystem parser is an independent crate named `sutram-<fs>` in
+`crates/formats/` (never a Cargo workspace member, and there is no root
+workspace — these become separate public crates; see
+`docs/adr/0001-build-topology.md`, and `docs/adr/0002-directory-layout.md`
+for the grouped directories). Every open crate is listed in `ci/crates.txt`
+by its repository-relative directory, in layer order (dependencies first);
+add a new crate there — `ci/check-crates.sh` fails if one is missing. CI runs
+from the repository root (§7), with no workflow in individual crates:
 
 ```
-sutram-<fs>/
+crates/formats/sutram-<fs>/
 ├── Cargo.toml
 ├── LICENSE-MIT / LICENSE-APACHE      # both files, verbatim
 ├── README.md
@@ -46,10 +47,14 @@ license = "MIT OR Apache-2.0"
 description = "<FS> forensic filesystem parser (…)"
 
 [dependencies]
-sutram-io    = { path = "../sutram-io",    version = "0.1" }
-sutram-fs    = { path = "../sutram-fs",    version = "0.1" }
-sutram-magic = { path = "../sutram-magic", version = "0.1" }
+sutram-io    = { path = "../../core/sutram-io",    version = "0.1" }
+sutram-fs    = { path = "../../core/sutram-fs",    version = "0.1" }
+sutram-magic = { path = "../../core/sutram-magic", version = "0.1" }
 ```
+
+The paths above are for a crate in `crates/formats/`. A dependency inside the
+same group is `../sutram-x`; apps and bindings use
+`../../crates/<group>/sutram-x`.
 
 Rules:
 
@@ -297,7 +302,8 @@ files, no network, no external corpora. `sutram-fat`'s
 
 ## 8. README template
 
-Every parser README follows this skeleton (see `sutram-fat/README.md`):
+Every parser README follows this skeleton (see
+`crates/formats/sutram-fat/README.md`):
 
 1. **What this filesystem is** — one paragraph for a forensic examiner
    who hasn't seen the format.

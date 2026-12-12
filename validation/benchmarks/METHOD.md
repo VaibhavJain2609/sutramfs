@@ -7,14 +7,14 @@
 **Do not run the attached-device recipes in the manifest's historical notes.** The legacy `build_hdiutil.sh` and `build_exfat.sh` use fixed scratch names, can overwrite outputs, and rely on disk or mount identification that is not safe enough for this procedure. They are not supported builders here. No attached devices, root, or FUSE are required for the recipes below. Use a fresh directory on a local filesystem that supports hard links; the builders create new outputs and refuse to replace existing files or symlinks.
 
 ```sh
-python3 -B bench/scripts/verify_corpus.py --only fat32
+python3 -B validation/benchmarks/scripts/verify_corpus.py --only fat32
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/sutram-bench.XXXXXXXX")"
-python3 -B bench/scripts/corpus/build_fat32.py "$scratch/fat32.img" 40 250 --aged
-bash bench/scripts/corpus/build_e01.sh "$scratch/fat32.img" "$scratch/fat32" fast
-bash bench/scripts/corpus/build_ext4.sh "$scratch/ext4.img" 16384 500 50 1337 --aged
-bash bench/scripts/corpus/build_ntfs.sh "$scratch/ntfs.img" 100 10
-bash bench/scripts/corpus/build_apfs.sh "$scratch/apfs.img" 128m
+python3 -B validation/benchmarks/scripts/corpus/build_fat32.py "$scratch/fat32.img" 40 250 --aged
+bash validation/benchmarks/scripts/corpus/build_e01.sh "$scratch/fat32.img" "$scratch/fat32" fast
+bash validation/benchmarks/scripts/corpus/build_ext4.sh "$scratch/ext4.img" 16384 500 50 1337 --aged
+bash validation/benchmarks/scripts/corpus/build_ntfs.sh "$scratch/ntfs.img" 100 10
+bash validation/benchmarks/scripts/corpus/build_apfs.sh "$scratch/apfs.img" 128m
 ```
 
 FAT32 uses macOS `newfs_msdos` and `fsck_msdos` on a regular file. `--aged` adds deleted entries and a live fragmented file. E01 uses libewf's `ewfacquirestream` and `ewfverify`; the single segment is published only when its decoded SHA-256 matches the source. ext4 uses `mke2fs -d` to copy live files. `--aged` additionally requires `e2fsck` and `debugfs` to index a wide directory and delete files in the image. Before publishing, read-only `debugfs` confirms the index flag, 32 deleted directory entries, and all 992 expected live siblings. The Rust NTFS generator uses abbreviated directory indexes, not a native NTFS filesystem workload. The wrapper and generator cap the file count at 1,000,000, the size of the retained workload (about 1.23 GiB), to bound the in-memory file specifications. Before opening the output, the generator also rejects calculated images over 2 GiB. The deletion count cannot exceed the file count, and an explicit seed must be nonzero. The APFS builder uses macOS `newfs_apfs` and `fsck_apfs` on an empty regular-file image; it tests format/open behavior, not directory or file throughput. These APFS and aged FAT32/ext4 images are separate scratch fixtures, not retained corpus entries.
@@ -27,15 +27,15 @@ Build the CLI and instrumented driver (Python 3.10+ on macOS or Linux for the ru
 
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-cargo build --manifest-path sutram-cli/Cargo.toml --release --bin sutramfs --example bench_driver
-python3 -B bench/scripts/bench.py --self-test
-python3 -B bench/scripts/bench.py --metrics fat32 hash -t fat \
+cargo build --manifest-path apps/sutram-cli/Cargo.toml --release --bin sutramfs --example bench_driver
+python3 -B validation/benchmarks/scripts/bench.py --self-test
+python3 -B validation/benchmarks/scripts/bench.py --metrics fat32 hash -t fat \
   --driver "$CARGO_TARGET_DIR/release/examples/bench_driver" \
-  --output bench/results/local/fat32-hash.jsonl
-python3 -B bench/scripts/bench.py --thread-scaling fat32 hash -t fat \
+  --output validation/benchmarks/results/local/fat32-hash.jsonl
+python3 -B validation/benchmarks/scripts/bench.py --thread-scaling fat32 hash -t fat \
   --driver "$CARGO_TARGET_DIR/release/examples/bench_driver" \
-  --output bench/results/local/fat32-hash-scale.jsonl
-python3 -B bench/scripts/validate_results.py bench/results/local/fat32-hash{,-scale}.jsonl
+  --output validation/benchmarks/results/local/fat32-hash-scale.jsonl
+python3 -B validation/benchmarks/scripts/validate_results.py validation/benchmarks/results/local/fat32-hash{,-scale}.jsonl
 ```
 
 Run in an exclusive measurement window. The runner records the 1-, 5- and 15-minute load averages and available power, thermal and Spotlight status on the image's backing volume. A one-minute load above 1.0 suppresses speedup claims. `--dry-run` prints commands and sample counts without executing workloads, probing the host, reading image contents, or writing results. This harness supports warm runs only; it does not reset or certify host cache residency.
@@ -78,4 +78,4 @@ The coverage verdict is an operator attestation; equal counts alone do not estab
 
 Filesystem enumeration is serial. Listing workers format bounded batches in the CLI's tree format and discard the output. Hashing workers concurrently read and SHA-256 live regular files, including empty files. Reads of live files and decoded streams fail if they do not match the advertised length. Walk, bounds and read errors fail the driver. The validator checks named workload flags against the driver command. A scaling result file must contain the complete 1-, 2-, 4-, and 8-thread series with the same workload, executable and image identities, output counters, and diagnostic checksum. For end-to-end CLI listing, time the real CLI and verify coverage independently.
 
-Run the Python tests with `python3 -B -m unittest discover -s bench/tests` and the Rust driver tests with `cargo test --manifest-path sutram-cli/Cargo.toml --example bench_driver`.
+Run the Python tests with `python3 -B -m unittest discover -s validation/benchmarks/tests` and the Rust driver tests with `cargo test --manifest-path apps/sutram-cli/Cargo.toml --example bench_driver`.

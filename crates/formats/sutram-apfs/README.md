@@ -1,7 +1,7 @@
 # sutram-apfs
 
 A pure-Rust, no-`unsafe` forensic parser for **APFS** (Apple File System)
-containers and volumes, implementing the [`sutram-fs`](../sutram-fs) parser
+containers and volumes, implementing the [`sutram-fs`](../../core/sutram-fs) parser
 contract. It reads raw container images — nothing is mounted and nothing is
 written — and is designed for DFIR workflows: every structural anomaly is
 surfaced with provenance rather than silently skipped, and deleted data is

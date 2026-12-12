@@ -168,7 +168,7 @@ legacy full image) to assert that the test actually read a compressed file.
 image="$IMAGE_DIR/samples.erofs"
 before=$(shasum -a 256 "$image")
 EROFS_IMAGE="$image" EROFS_SOURCE_TREE="$SOURCE_TREE" \
-  cargo test --manifest-path /absolute/path/to/sutram-erofs/Cargo.toml \
+  cargo test --manifest-path /absolute/path/to/sutramfs/crates/formats/sutram-erofs/Cargo.toml \
     --test mkfs -- --ignored && test "$before" = "$(shasum -a 256 "$image")"
 ```
 
