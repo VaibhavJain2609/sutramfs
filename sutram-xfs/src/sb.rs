@@ -178,6 +178,29 @@ impl Superblock {
         fsb.saturating_mul(self.blocksize as u64)
     }
 
+    /// Declared byte span of an internal log that fits within one AG and the filesystem.
+    pub(crate) fn declared_internal_log_span(&self) -> Option<std::ops::Range<u64>> {
+        let blocks = u64::from(self.logblocks);
+        if self.logstart == 0 || blocks == 0 {
+            return None;
+        }
+        // logstart encodes an AG number and an AG-relative block, not a
+        // linear block number when the AG size is not a power of two.
+        let agno = self.logstart >> self.agblklog;
+        let agbno = u64::from(self.fsb_agbno(self.logstart));
+        let agblocks = u64::from(self.agblocks);
+        if agno >= u64::from(self.agcount) || agbno + blocks > agblocks {
+            return None;
+        }
+        let start = agno.checked_mul(agblocks)?.checked_add(agbno)?;
+        let end = start.checked_add(blocks)?;
+        if end > self.dblocks {
+            return None;
+        }
+        let blocksize = u64::from(self.blocksize);
+        Some(start.checked_mul(blocksize)?..end.checked_mul(blocksize)?)
+    }
+
     /// AG number containing fs block `fsb`.
     pub fn fsb_agno(&self, fsb: u64) -> u32 {
         (fsb >> self.agblklog) as u32
