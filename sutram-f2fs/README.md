@@ -106,9 +106,11 @@ the segment's last-checkpoint `seg_mtime` — NTFS `scan_remnants` parity.
 * Direct / indirect / double-indirect node chains, inline data, inline
   dentries, xattr blocks and inline xattrs, symlinks.
 * **fscrypt awareness** — encrypted files/dirs get `meta["encrypted"] =
-  "fscrypt"` and the parsed context (`fscrypt_context`, `fscrypt_modes`);
-  children of encrypted dirs get `encrypted_name`. **No decryption is
-  performed** — ciphertext names surface sanitised.
+  "fscrypt"` and a context status. Valid contexts report the policy and key
+  identifier, not key material. Live dirents under encrypted directories
+  preserve the original ciphertext in `name_raw_base64` in addition to the
+  sanitized display name. CE/DE is an Android userdata path hint only when
+  corroborated by validated fscrypt policy; it does not imply key access.
 * `unallocated_ranges()` — SIT-free main-area blocks (the carving
   ground).
 * Magic/extension verdicts via `sutram-magic` (`MountOptions.check_magic`,
@@ -127,8 +129,13 @@ the segment's last-checkpoint `seg_mtime` — NTFS `scan_remnants` parity.
 * Orphan/NAT scan covers allocated-and-stale nids; node blocks with no
   surviving NAT copy are found only by the free-segment scan (inode nodes
   and dentry blocks — bare dnode/indirect blocks are noted, not emitted).
-* Roll-forward data (post-checkpoint fsync chains) is not replayed; the
-  view is as of the newest valid checkpoint pack.
+* Roll-forward data (post-checkpoint fsync chains) is not replayed.
+  Per-file inode and external xattr lookups use the checkpoint-selected NAT
+  table, without checkpoint NAT journal overrides. Mappings or contexts that
+  depend on the journal may be absent or stale; the fscrypt key census is
+  always marked partial. Android storage hints also require the relevant
+  blocks to be marked live in the loaded SIT table, without SIT journal
+  overrides.
 * `i_addr`/`i_nid` layout is computed for the mounted block size; the
   common 4 KiB layout is fully exercised in tests.
 

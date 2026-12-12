@@ -15,7 +15,7 @@
 //!
 //! ## Design notes
 //!
-//! * **Registry** — [`registry()`] returns all nine parsers as
+//! * **Registry** — [`registry()`] returns all ten parsers as
 //!   `Box<dyn FsParser>`; `Mount` either honours a client-supplied parser
 //!   name or picks the strongest `detect()` confidence.
 //! * **Handles** — mounts live in a [`HandleTable`] keyed by opaque ids

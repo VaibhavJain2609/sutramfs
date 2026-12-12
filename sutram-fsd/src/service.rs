@@ -47,8 +47,7 @@ pub struct SutramFsService {
 }
 
 impl SutramFsService {
-    /// Service with the full nine-parser registry and `ttl` handle idle
-    /// lifetime.
+    /// Service with the full parser registry and `ttl` handle idle lifetime.
     pub fn new(ttl: Duration) -> Self {
         SutramFsService {
             handles: Arc::new(HandleTable::new(ttl)),

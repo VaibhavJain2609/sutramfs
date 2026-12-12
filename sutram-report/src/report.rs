@@ -22,12 +22,22 @@ const SUSPICIOUS_VALUES: &[(&str, &str, &str)] = &[
     (
         "lfn_checksum_ok",
         "false",
-        "LFN checksum mismatch — long name may be misattached to this entry",
+        "LFN validation failed — long name may be misattached to this entry",
     ),
     (
         "lfn_partial",
         "true",
-        "LFN fragment incomplete — name only partially reconstructed",
+        "one or more LFN sequence bytes were erased",
+    ),
+    (
+        "lfn_first_byte_inferred",
+        "true",
+        "deleted LFN associated using an inferred first byte of its short alias",
+    ),
+    (
+        "lfn_no_terminator",
+        "true",
+        "deleted LFN has no terminator — the displayed name may be truncated",
     ),
 ];
 

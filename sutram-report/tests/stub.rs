@@ -208,6 +208,38 @@ fn orphan_report_uses_metadata_even_for_identical_paths() {
 }
 
 #[test]
+fn reports_limits_of_deleted_lfn_inference() {
+    let mut fs = StubFs::new();
+    for (id, path, no_terminator) in [(1, "/complete.txt", false), (2, "/maybe_partial", true)] {
+        let mut e = stub_entry(id, path, EntryKind::File, 0);
+        e.meta = HashMap::from([
+            ("lfn_partial".into(), "true".into()),
+            ("lfn_checksum_ok".into(), "true".into()),
+            ("lfn_first_byte_inferred".into(), "true".into()),
+            ("lfn_no_terminator".into(), no_terminator.to_string()),
+        ]);
+        fs.push(e);
+    }
+    let report = generate(&fs, &opts());
+    for path in ["/complete.txt", "/maybe_partial"] {
+        let reasons: Vec<_> = report.anomalies.iter().filter(|a| a.path == path).collect();
+        assert!(reasons
+            .iter()
+            .any(|a| a.detail.starts_with("lfn_first_byte_inferred")));
+        assert!(reasons.iter().any(|a| a.detail.contains("sequence bytes")));
+        assert!(!reasons
+            .iter()
+            .any(|a| a.detail.contains("only partially reconstructed")));
+        assert_eq!(
+            reasons
+                .iter()
+                .any(|a| a.detail.contains("may be truncated")),
+            path == "/maybe_partial"
+        );
+    }
+}
+
+#[test]
 fn walk_errors_and_max_entries_cap() {
     let mut fs = StubFs::new();
     fs.push(stub_entry(1, "/a", EntryKind::File, 0));

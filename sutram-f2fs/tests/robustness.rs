@@ -123,7 +123,7 @@ fn inode_node(
     let b = blk(img, blkno);
     b.fill(0);
     w16(b, 0, mode);
-    b[2] = 7; // advise
+    b[2] = 3; // advise, without the encryption bit
     b[3] = inline;
     w32(b, 4, 1000);
     w32(b, 8, 1000);
@@ -324,26 +324,41 @@ fn weird_image() -> Vec<u8> {
     nat_set(&mut v, 50, 4650, false);
 
     // xfile: block xattrs via i_xattr_nid → 52 → blk 4708.
-    inode_node(&mut v, 4651, 51, 0o100600, 9, 1, 0x800, 0, b"xfile", ROOT_NID, &[4710], &[0; 5], CKPT_VER, 0, 0);
+    inode_node(
+        &mut v,
+        4651,
+        51,
+        0o100600,
+        9,
+        1,
+        0,
+        0,
+        b"xfile",
+        ROOT_NID,
+        &[4710],
+        &[0; 5],
+        CKPT_VER,
+        0,
+        0,
+    );
     {
         let b = blk(&mut v, 4651);
+        b[2] |= 0x04;
         w32(b, 76, 52); // i_xattr_nid
     }
     nat_set(&mut v, 51, 4651, false);
     nat_set(&mut v, 52, 4708, false);
+    w32(blk(&mut v, NAT_BLKADDR), 52 * 9 + 1, 51);
     {
         let b = blk(&mut v, 4708);
+        node_footer(b, 52, 51, CKPT_VER, 0);
+        w32(b, BLK - 16, u32::MAX << 3);
         w32(b, 0, 0xF2F5_2011); // XATTR_MAGIC
-        // index 9 "c" → fscrypt ctx v2 (28 bytes)
-        b[24] = 9;
-        b[25] = 1;
-        w16(b, 26, 28);
-        b[28] = b'c';
-        b[32] = 2;
-        b[33] = 4;
-        b[34] = 2;
+        w32(b, 4, 1);
+        // index 9 "c" → fscrypt ctx v2 (40 bytes)
+        b[24..33].copy_from_slice(&[9, 1, 40, 0, b'c', 2, 1, 4, 0]);
         // index 11 "v" → verity
-        let e2 = 24 + 8 + 28;
+        let e2 = 24 + 48;
         b[e2] = 11;
         b[e2 + 1] = 1;
         w16(b, e2 + 2, 4);
@@ -419,11 +434,12 @@ fn weird_image() -> Vec<u8> {
     inode_node(&mut v, 4659, 59, 0o100644, 5, 1, 0, 0, b"stalexattr", ROOT_NID, &[4714], &[0; 5], CKPT_VER, 0, 0);
     {
         let b = blk(&mut v, 4659);
+        b[2] |= 0x04;
         w32(b, 76, 62); // i_xattr_nid
     }
     nat_set(&mut v, 59, 4659, false);
-    // xattr_nid resolves to a block outside the image → read fails.
-    nat_set(&mut v, 62, 99_999, false);
+    // Only the stale NAT copy has a mapping; don't attribute it to a live inode.
+    nat_set(&mut v, 62, 99_999, true);
     blk(&mut v, 4714)[..5].copy_from_slice(b"sx!!!");
 
     // -- free-segment residue (seg 3, blocks 6144+) ------------------------------
@@ -625,7 +641,7 @@ fn big_file_extent_chain() {
     assert_eq!(big.meta.get("extra_isize").map(String::as_str), Some("36"));
     assert_eq!(big.meta.get("fsync_next_blk").map(String::as_str), Some("8888"));
     assert_eq!(big.meta.get("ext_cache").map(String::as_str), Some("0:0x125c+1"));
-    assert_eq!(big.meta.get("advise").map(String::as_str), Some("0x7"));
+    assert_eq!(big.meta.get("advise").map(String::as_str), Some("0x3"));
     assert_eq!(big.meta.get("dir_level").map(String::as_str), Some("2"));
     // First direct block still reads.
     let mut buf = vec![0u8; 8];
@@ -672,7 +688,7 @@ fn notype_and_empty_entries() {
 }
 
 #[test]
-fn xattr_block_and_stale_fallback() {
+fn xattr_block_and_unreadable_stale_mapping() {
     let (entries, _) = walk(weird_image());
     let x = by_path(&entries, "/xfile");
     let m = &x.meta;
@@ -682,8 +698,9 @@ fn xattr_block_and_stale_fallback() {
     );
     assert_eq!(m.get("fsverity_xattr").map(String::as_str), Some("true"));
     assert!(m.get("xattrs").is_some());
-    // stalexattr's xattr block is unreadable → no xattrs meta, no panic.
+    // stalexattr's xattr has no current mapping → no attribution.
     let s = by_path(&entries, "/stalexattr");
+    assert_eq!(s.meta["fscrypt_context_status"], "unreadable");
     assert!(!s.meta.contains_key("xattrs"), "meta: {:?}", s.meta);
     assert_eq!(s.kind, EntryKind::File);
 }

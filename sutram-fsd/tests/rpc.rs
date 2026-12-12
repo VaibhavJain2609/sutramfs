@@ -3,6 +3,9 @@
 //! walk a synthetic FAT12 image end to end.
 
 mod common;
+#[allow(dead_code)]
+#[path = "../../sutram-erofs/tests/common/mod.rs"]
+mod erofs_img;
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -91,12 +94,54 @@ async fn detect_reports_fat_first() {
         .await
         .unwrap()
         .into_inner();
-    assert_eq!(dets.results.len(), 9, "all parsers must report");
+    assert_eq!(dets.results.len(), 10, "all parsers must report");
     assert_eq!(dets.results[0].parser, "fat");
     assert_eq!(dets.results[0].confidence, "certain");
     // Evidence metadata echoed back.
     assert_eq!(dets.meta.get("evidence_id").unwrap(), "EV-001");
     assert_eq!(dets.meta.get("job_id").unwrap(), "JOB-77");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn detects_and_reads_erofs() {
+    let (addr, _srv) = spawn_server(Duration::from_secs(60)).await;
+    let mut client = SutramFsClient::connect(format!("http://{addr}")).await.unwrap();
+    let image = pb::ImageRef {
+        source: Some(ImageSource::Inline(erofs_img::image())),
+        offset: 0,
+        length: 0,
+    };
+    let detections = client.detect(image.clone()).await.unwrap().into_inner();
+    assert_eq!(detections.results[0].parser, "erofs");
+    assert_eq!(detections.results[0].confidence, "certain");
+    let mount = client
+        .mount(pb::MountRequest {
+            image: Some(image),
+            options: None,
+            parser: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(mount.parser, "erofs");
+    let entries = walk_all(&mut client, &mount.id).await;
+    assert!(entries.iter().any(|entry| entry.path == "/plain.pdf"));
+    let mut stream = client
+        .read(pb::ReadRequest {
+            handle_id: mount.id,
+            path: "/plain.pdf".into(),
+            offset: 0,
+            len: 0,
+            chunk_size: 4,
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut data = Vec::new();
+    while let Some(chunk) = stream.message().await.unwrap() {
+        data.extend_from_slice(&chunk.data);
+    }
+    assert_eq!(data, b"MZsample");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
