@@ -49,7 +49,7 @@ fn detect_lists_all_parsers_sorted() {
     assert!(first.starts_with("fat"), "top row was: {first}");
     assert!(first.contains("Certain"), "top row was: {first}");
     for name in [
-        "ntfs", "exfat", "fat", "ext4", "btrfs", "f2fs", "xfs", "hfs", "apfs",
+        "ntfs", "exfat", "fat", "ext4", "btrfs", "f2fs", "xfs", "hfs", "apfs", "erofs",
     ] {
         assert!(s.lines().any(|l| l.starts_with(name)), "missing {name}");
     }

@@ -19,6 +19,7 @@ sutram-exfat = { path = "../../../sutram-exfat" }
 sutram-ext4 = { path = "../../../sutram-ext4" }
 sutram-btrfs = { path = "../../../sutram-btrfs" }
 sutram-f2fs = { path = "../../../sutram-f2fs" }
+sutram-erofs = { path = "../../../sutram-erofs" }
 sutram-xfs = { path = "../../../sutram-xfs" }
 sutram-hfs = { path = "../../../sutram-hfs" }
 sutram-ntfs = { path = "../../../sutram-ntfs" }

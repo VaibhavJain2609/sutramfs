@@ -19,6 +19,9 @@ mod ext4_img;
 mod btrfs_img;
 #[path = "../../sutram-f2fs/tests/common/mod.rs"]
 mod f2fs_img;
+#[allow(dead_code)]
+#[path = "../../sutram-erofs/tests/common/mod.rs"]
+mod erofs_img;
 #[path = "../../sutram-xfs/tests/common/mod.rs"]
 mod xfs_img;
 #[path = "../../sutram-hfs/tests/common/mod.rs"]
@@ -181,6 +184,18 @@ fn smoke(tag: &str, img: &[u8], parser: &str, fs_marker: &str, file: &str, conte
 }
 
 // ---- per-format smoke ---------------------------------------------------
+
+#[test]
+fn smoke_erofs() {
+    smoke(
+        "erofs",
+        &erofs_img::image(),
+        "erofs",
+        "EROFS",
+        "/plain.pdf",
+        "MZsample",
+    );
+}
 
 #[test]
 fn smoke_fat32() {

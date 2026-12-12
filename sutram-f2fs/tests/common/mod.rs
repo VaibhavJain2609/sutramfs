@@ -60,6 +60,7 @@ pub const LINK_NID: u32 = 16;
 pub const LONGER_NID: u32 = 17;
 pub const VAULT_NID: u32 = 18;
 pub const HIDDEN_NID: u32 = 19;
+pub const VAULT_XATTR_NID: u32 = 77;
 
 // Live seg-0 block offsets (main-relative blk = 4608 + off).
 pub const ROOT_INODE_BLK: u64 = 4608;
@@ -82,6 +83,7 @@ pub const LONGER_INODE_BLK: u64 = 4624;
 pub const LONGER_DATA_BLK: u64 = 4625;
 pub const HIDDEN_INODE_BLK: u64 = 4626;
 pub const HIDDEN_DATA_BLK: u64 = 4627;
+pub const VAULT_XATTR_BLK: u64 = 4628;
 
 // seg 1 (free per SIT) residue blocks.
 pub const DEAD_INODE_BLK: u64 = 5120;
@@ -130,7 +132,7 @@ fn put_u64(b: &mut [u8], off: usize, v: u64) {
 }
 
 /// f2fs CRC-32 (zlib convention, seed = sb magic). Mirrors src/crc32.rs.
-fn crc32(seed: u32, data: &[u8]) -> u32 {
+pub fn crc32(seed: u32, data: &[u8]) -> u32 {
     let mut c = !seed;
     for &b in data {
         c ^= b as u32;
@@ -207,9 +209,9 @@ impl Img {
             put_u32(
                 sb,
                 2180,
-                0x0001 | 0x0008 | 0x0100 | 0x0800 | 0x1000 | 0x2000,
+                0x0001 | 0x0008 | 0x0040 | 0x0100 | 0x0800 | 0x1000 | 0x2000,
             );
-            // feature: ENCRYPT|EXTRA_ATTR|INODE_CRTIME|SB_CHKSUM|CASEFOLD|COMPRESSION
+            // feature: ENCRYPT|EXTRA_ATTR|FLEXIBLE_INLINE_XATTR|INODE_CRTIME|SB_CHKSUM|CASEFOLD|COMPRESSION
             // superblock CRC at checksum_offset (3068).
             let crc = crc32(0xF2F5_2010, &sb[..3068]);
             put_u32(sb, 3068, crc);
@@ -310,6 +312,7 @@ impl Img {
             Self::nat_ent(a, LONGER_NID, LONGER_NID, LONGER_INODE_BLK as u32, 1);
             Self::nat_ent(a, VAULT_NID, VAULT_NID, VAULT_INODE_BLK as u32, 1);
             Self::nat_ent(a, HIDDEN_NID, HIDDEN_NID, HIDDEN_INODE_BLK as u32, 1);
+            Self::nat_ent(a, VAULT_XATTR_NID, VAULT_NID, VAULT_XATTR_BLK as u32, 1);
         }
         {
             let b = self.blk(NAT_BLKADDR + SEG as u64);
@@ -546,7 +549,7 @@ impl Img {
             0o040700,
             BLK as u64,
             2,
-            0x800,
+            0,
             0x04,
             b"vault",
             ROOT_NID,
@@ -559,6 +562,8 @@ impl Img {
         // bytes, still emitted sanitized. Inline dentry region = 364..4052.
         {
             let b = self.blk(VAULT_INODE_BLK);
+            b[2] = 0x04; // FADVISE_ENCRYPT_BIT
+            put_u32(b, 76, VAULT_XATTR_NID);
             write_dentries(
                 b,
                 364,
@@ -566,9 +571,24 @@ impl Img {
                 &[
                     (b".", VAULT_NID, 2, true),
                     (b"..", ROOT_NID, 2, true),
-                    (b"\x8f\x12\x9a\x44\x01\xb7\x3c\x9e\x55", HIDDEN_NID, 1, true),
+                    (
+                        b"\x8f\x12\x9a\x44\x01\xb7\x3c\x9e\x55\x01\x02\x03\x04\x05\x06\x07",
+                        HIDDEN_NID,
+                        1,
+                        true,
+                    ),
                 ],
             );
+        }
+        // Vault's xattr stream lives entirely in a separate xattr node.
+        {
+            let b = self.blk(VAULT_XATTR_BLK);
+            Self::footer(b, VAULT_XATTR_NID, VAULT_NID, CKPT_VER);
+            put_u32(b, BLK - 16, u32::MAX << 3);
+            put_u32(b, 0, 0xF2F5_2011);
+            put_u32(b, 4, 1);
+            put(b, 24, &[9, 1, 28, 0, b'c', 1, 1, 4, 2]);
+            b[33..41].fill(0xab);
         }
         // ghost nid reused: a live inode sitting at nid 8.
         self.inode_node(
@@ -594,7 +614,7 @@ impl Img {
             0o100600,
             SECRET_CONTENT.len() as u64,
             1,
-            0x800,
+            0,
             0x20 | 0x01,
             b"secret.bin",
             ROOT_NID,
@@ -605,20 +625,13 @@ impl Img {
         );
         {
             let b = self.blk(SECRET_INODE_BLK);
-            put_u16(b, 362, 10); // i_inline_xattr_size = 10 u32s = 40 bytes
-                                 // inline xattr region = tail of i_addr: 360 + (923-10)*4 = 4012
-            let x = 4012usize;
-            b[x] = 9; // name_index = ENCRYPTION
-            b[x + 1] = 1; // name_len
-            put_u16(b, x + 2, 28); // value_size = fscrypt ctx v2
-            b[x + 4] = b'c';
-            // entry_size = ALIGN(4+1) = 8 → context at x+8
-            b[x + 8] = 2; // ctx version v2
-            b[x + 9] = 4; // contents mode AES-256-XTS
-            b[x + 10] = 2; // filenames mode AES-256-CTS
-            for i in 0..20 {
-                b[x + 11 + i] = 0xC0 + i as u8;
-            }
+            b[2] = 0x04; // FADVISE_ENCRYPT_BIT
+            put_u16(b, 362, 20); // 80-byte inline xattr region at the i_addr tail
+            let x = 4052 - 80;
+            put_u32(b, x, 0xF2F5_2011);
+            put_u32(b, x + 4, 1);
+            put(b, x + 24, &[9, 1, 40, 0, b'c', 2, 1, 4, 0x10]);
+            b[x + 37..x + 53].fill(0xcd);
         }
         self.data(SECRET_DATA_BLK, SECRET_CONTENT);
         // inline.dat: data inside the node block.
@@ -691,6 +704,7 @@ impl Img {
             CKPT_VER,
             0,
         );
+        self.blk(HIDDEN_INODE_BLK)[2] = 0x04; // encrypted, context missing in this fixture
         self.data(HIDDEN_DATA_BLK, b"hidden inside");
 
         // --- stale/deleted residue (seg 1, SIT-free) ---

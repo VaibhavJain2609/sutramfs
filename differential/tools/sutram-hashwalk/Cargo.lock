@@ -181,6 +181,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sutram-erofs"
+version = "0.1.0"
+dependencies = [
+ "sutram-compress",
+ "sutram-fs",
+ "sutram-io",
+ "sutram-magic",
+]
+
+[[package]]
 name = "sutram-exfat"
 version = "0.1.0"
 dependencies = [
@@ -231,6 +241,7 @@ dependencies = [
  "sha2",
  "sutram-apfs",
  "sutram-btrfs",
+ "sutram-erofs",
  "sutram-exfat",
  "sutram-ext4",
  "sutram-f2fs",
@@ -257,6 +268,7 @@ dependencies = [
 name = "sutram-io"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "miniz_oxide",
 ]
 
@@ -337,11 +349,3 @@ dependencies = [
  "quote",
  "syn",
 ]
-
-[[patch.unused]]
-name = "sutram-part"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "sutram-reputation"
-version = "0.1.0"

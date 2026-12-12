@@ -1,4 +1,4 @@
-//! The parser registry — all nine SUTRAM-FS parsers behind `dyn FsParser`.
+//! The parser registry — all ten SUTRAM-FS parsers behind `dyn FsParser`.
 
 use sutram_fs::{DetectConfidence, FsParser};
 
@@ -17,6 +17,7 @@ pub fn registry() -> Vec<Box<dyn FsParser>> {
         Box::new(sutram_apfs::ApfsParser),
         Box::new(sutram_hfs::HfsParser),
         Box::new(sutram_f2fs::F2fsParser),
+        Box::new(sutram_erofs::ErofsParser),
     ]
 }
 
@@ -61,14 +62,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn registry_has_nine_unique_parsers() {
+    fn registry_has_ten_unique_parsers() {
         let r = registry();
-        assert_eq!(r.len(), 9);
+        assert_eq!(r.len(), 10);
         let mut names: Vec<_> = r.iter().map(|p| p.name()).collect();
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 9, "duplicate parser names");
+        assert_eq!(names.len(), 10, "duplicate parser names");
         assert!(names.contains(&"fat"));
+        assert!(names.contains(&"erofs"));
     }
 
     #[test]

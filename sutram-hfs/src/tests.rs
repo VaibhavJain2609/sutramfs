@@ -502,33 +502,78 @@ fn leaf_node512(records: &[&[u8]]) -> Vec<u8> {
         pos += r.len();
     }
     offs.push(pos as u16);
-    let table = 512 - offs.len() * 2;
-    for (i, o) in offs.iter().enumerate() {
-        n[table + i * 2..table + i * 2 + 2].copy_from_slice(&o.to_be_bytes());
+    for (entry, offset) in n.rchunks_exact_mut(2).zip(offs) {
+        entry.copy_from_slice(&offset.to_be_bytes());
     }
     n
 }
 
 #[test]
 fn node_parse_offset_table_rules() {
-    // numRecs 爆表（偏移表长度超过节点）。
-    let mut n = leaf_node512(&[]);
-    n[10..12].copy_from_slice(&500u16.to_be_bytes());
-    assert!(btree::Node::parse(n, 0).is_err());
+    use sutram_fs::FsError;
+
+    // The offset table cannot consume the node or overlap its descriptor.
+    for num_recs in [500u16, 249] {
+        let mut n = leaf_node512(&[]);
+        n[10..12].copy_from_slice(&num_recs.to_be_bytes());
+        assert!(
+            matches!(btree::Node::parse(n, 0), Err(FsError::Corrupt { msg, .. }) if msg.contains("overflow offset table"))
+        );
+    }
     // record 0 偏移低于 14 → Corrupt。
-    let mut n = leaf_node512(&[]);
-    let table = 512 - 4;
-    n[table..table + 2].copy_from_slice(&4u16.to_be_bytes());
-    n[10..12].copy_from_slice(&1u16.to_be_bytes());
-    assert!(btree::Node::parse(n, 0).is_err());
+    let mut n = leaf_node512(&[b"first!"]);
+    n[510..512].copy_from_slice(&4u16.to_be_bytes());
+    assert!(
+        matches!(btree::Node::parse(n, 0), Err(FsError::Corrupt { msg, .. }) if msg.contains("overlaps descriptor"))
+    );
     // 非单调偏移 → Corrupt。
-    let mut n = leaf_node512(&[]);
-    n[10..12].copy_from_slice(&2u16.to_be_bytes());
-    let table = 512 - 6;
-    n[table..table + 2].copy_from_slice(&100u16.to_be_bytes());
-    n[table + 2..table + 4].copy_from_slice(&50u16.to_be_bytes());
-    n[table + 4..table + 6].copy_from_slice(&120u16.to_be_bytes());
-    assert!(btree::Node::parse(n, 0).is_err());
+    let mut n = leaf_node512(&[b"first!", b"second"]);
+    n[506..508].copy_from_slice(&18u16.to_be_bytes());
+    assert!(
+        matches!(btree::Node::parse(n, 0), Err(FsError::Corrupt { msg, .. }) if msg.contains("non-monotonic"))
+    );
+    // The free-space boundary cannot be inside the offset table.
+    let mut n = leaf_node512(&[b"first!"]);
+    n[508..510].copy_from_slice(&510u16.to_be_bytes());
+    assert!(
+        matches!(btree::Node::parse(n, 0), Err(FsError::Corrupt { msg, .. }) if msg.contains("extends into or beyond offset table"))
+    );
+}
+
+#[test]
+fn node_reads_reverse_catalog_offsets() {
+    // Two HFS+ folder threads with empty key names and one- and two-unit
+    // thread names. Write the tail literally, independent of fixture builders.
+    let first = [
+        0, 6, 0, 0, 0, 16, 0, 0, 0, 3, 0, 0, 0, 0, 0, 2, 0, 1, 0, b'x',
+    ];
+    let second = [
+        0, 6, 0, 0, 0, 17, 0, 0, 0, 3, 0, 0, 0, 0, 0, 2, 0, 2, 0, b'y', 0, b'z',
+    ];
+    let mut buf = vec![0; 512];
+    buf[8..12].copy_from_slice(&[0xff, 1, 0, 2]);
+    buf[14..34].copy_from_slice(&first);
+    buf[34..56].copy_from_slice(&second);
+    buf[506..].copy_from_slice(&[0, 56, 0, 34, 0, 14]);
+
+    let node = btree::Node::parse(buf, 1).unwrap();
+    assert_eq!(node.record(0), Some(first.as_slice()));
+    assert_eq!(node.record(1), Some(second.as_slice()));
+    assert_eq!(node.record_at(34), Some(second.as_slice()));
+    assert_eq!(node.free_space(), Some((56, 506)));
+}
+
+#[test]
+fn empty_node_free_space_starts_after_descriptor() {
+    let mut buf = leaf_node512(&[]);
+    let node = btree::Node::parse(buf.clone(), 1).unwrap();
+    assert_eq!(node.free_space(), Some((14, 510)));
+
+    buf[510..512].copy_from_slice(&12u16.to_be_bytes());
+    assert!(matches!(
+        btree::Node::parse(buf, 1),
+        Err(sutram_fs::FsError::Corrupt { .. })
+    ));
 }
 
 #[test]
@@ -978,9 +1023,8 @@ fn leaf_residue(records: &[Vec<u8>], residue: &[u8]) -> Vec<u8> {
     if !residue.is_empty() {
         n[pos..pos + residue.len()].copy_from_slice(residue);
     }
-    let table = TNODE - offs.len() * 2;
-    for (i, o) in offs.iter().enumerate() {
-        n[table + i * 2..table + i * 2 + 2].copy_from_slice(&o.to_be_bytes());
+    for (entry, offset) in n.rchunks_exact_mut(2).zip(offs) {
+        entry.copy_from_slice(&offset.to_be_bytes());
     }
     n
 }
@@ -1515,11 +1559,9 @@ fn tiny_hx_signature_and_no_root() {
     let mut img2 = tiny_image();
     // 抹掉 leaf 里的根文件夹记录：改其记录体 cnid → 合成根。
     let leaf_off = 5 * TB + TNODE;
-    let num_recs = u16::from_be_bytes([img2[leaf_off + 10], img2[leaf_off + 11]]) as usize;
-    let table = leaf_off + TNODE - 2 * (num_recs + 1);
     // 第 2 条记录（索引 1）是根文件夹；改记录体 cnid @key(8)+8=16。
-    let rec2_off = leaf_off
-        + u16::from_be_bytes([img2[table + 2], img2[table + 3]]) as usize;
+    let entry = leaf_off + TNODE - 4;
+    let rec2_off = leaf_off + u16::from_be_bytes([img2[entry], img2[entry + 1]]) as usize;
     img2[rec2_off + 16..rec2_off + 20].copy_from_slice(&99u32.to_be_bytes());
     let fs2 = super::fs::HfsFs::mount(
         Arc::new(img2) as Arc<dyn sutram_io::ByteSource>,

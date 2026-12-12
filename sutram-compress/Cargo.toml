@@ -14,6 +14,7 @@ include = [
     "/LICENSE-MIT",
     "/NOTICE",
     "/README.md",
+    "/benches/**",
     "/src/**",
     "/tests/**",
 ]
@@ -24,10 +25,9 @@ default = ["zstd"]
 # default features to keep the strict 1.85 MSRV (zstd then returns
 # CompError::Unsupported).
 zstd = ["dep:ruzstd"]
-# LZFSE decoder — not yet implemented; the feature exists so callers can
-# detect/ask for it. With or without it, lzfse::decompress returns
-# CompError::Unsupported today. See README "Known limitations".
+# Compatibility marker; LZFSE decoding is available with or without it.
 lzfse = []
+bench = ["dep:criterion"]
 
 [dependencies]
 # Pure-Rust DEFLATE/zlib (already used by sibling parser crates).
@@ -36,7 +36,13 @@ miniz_oxide = "0.9"
 lzokay = { version = "2.0", default-features = false, features = ["decompress", "std"] }
 # Pure-Rust Zstandard. Optional: rust-version 1.87.
 ruzstd = { version = "0.9", optional = true }
+criterion = { version = "=0.5.1", optional = true, default-features = false }
 
 [dev-dependencies]
 lzokay = { version = "2.0", default-features = false, features = ["compress", "decompress", "std"] }
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }
+
+[[bench]]
+name = "decode"
+harness = false
+required-features = ["bench"]

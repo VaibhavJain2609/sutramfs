@@ -182,9 +182,8 @@ impl Node {
         }
         let node_size = buf.len();
         let num_recs = le::u16_be(&buf, 10).unwrap_or(0) as usize;
-        // Offset table: (num_recs + 1) u16s ending at node_size.
         let table_len = (num_recs + 1) * 2;
-        if table_len > node_size {
+        if table_len > node_size - 14 {
             return Err(FsError::corrupt(
                 0,
                 format!("node {index}: {num_recs} records overflow offset table"),
@@ -193,16 +192,28 @@ impl Node {
         let table_off = node_size - table_len;
         let mut offsets = Vec::with_capacity(num_recs + 1);
         let mut prev = 0usize;
-        for i in 0..=num_recs {
-            let o = le::u16_be(&buf, table_off + i * 2).unwrap_or(0) as usize;
-            // Offsets must be monotonic and inside the node.
-            if o < 14 && num_recs > 0 && i == 0 {
+        // TN1150: record 0 is in the final u16; the free-space offset is
+        // at the start of the table. Read from the end in logical order.
+        for (i, entry) in buf[table_off..].rchunks_exact(2).enumerate() {
+            let o = u16::from_be_bytes([entry[0], entry[1]]) as usize;
+            if o < 14 && i == 0 {
+                let field = if num_recs == 0 {
+                    "free-space"
+                } else {
+                    "record 0"
+                };
                 return Err(FsError::corrupt(
                     0,
-                    format!("node {index}: record 0 offset {o} overlaps descriptor"),
+                    format!("node {index}: {field} offset {o} overlaps descriptor"),
                 ));
             }
-            if o < prev || o > table_off {
+            if o > table_off {
+                return Err(FsError::corrupt(
+                    0,
+                    format!("node {index}: offset {o} extends into or beyond offset table"),
+                ));
+            }
+            if o < prev {
                 return Err(FsError::corrupt(
                     0,
                     format!("node {index}: non-monotonic record offset {o}"),

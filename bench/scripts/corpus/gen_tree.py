@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Deterministic corpus tree generator.
 usage: gen_tree.py <root> <nfiles> <ndel> [seed]
-Creates <nfiles> files in a deep directory tree, then deletes <ndel> of them
-(so the image holds deleted-entry remnants). Contents are a mix of
+Creates <nfiles> files in a deep directory tree, then deletes <ndel> of them.
+Only a tree created directly on the image's filesystem can retain deleted
+entries from those operations. Contents are a mix of
 text-like (compressible) and random (incompressible) bytes, with real file
 magic on ~25% of files so signature carving has something to find."""
 import os, random, sys
