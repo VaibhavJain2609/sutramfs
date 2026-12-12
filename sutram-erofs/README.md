@@ -153,8 +153,8 @@ Generate each image with the options below, ending `mkfs.erofs` with
 | Extended, plain data | `-b4096 -T1700000000 -Eforce-inode-extended,noinline_data` |
 | 4-byte chunk maps | `-b4096 --chunksize=4096 -Eforce-inode-blockmap` |
 | 8-byte chunk indexes | `-b4096 --chunksize=4096 -Eforce-chunk-indexes` |
-| LZ4 compact indexes | `-b4096 -T1700000000 -zlz4 -Eforce-inode-compact` |
-| LZ4 full indexes, legacy padding | `-b4096 -T1700000000 -zlz4 -Elegacy-compress,force-inode-extended` |
+| LZ4 compact indexes, single-block physical clusters | `-b4096 -T1700000000 -zlz4 -C4096 -Eforce-inode-compact` |
+| LZ4 full indexes, single-block physical clusters and legacy padding | `-b4096 -T1700000000 -zlz4 -C4096 -Elegacy-compress,force-inode-extended` |
 | LZ4 multi-block physical clusters | `-b4096 -T1700000000 -zlz4 -C16384 -Eforce-inode-extended` |
 
 For each image, compare against the source manifest and byte streams without
@@ -172,14 +172,14 @@ EROFS_IMAGE="$image" EROFS_SOURCE_TREE="$SOURCE_TREE" \
     --test mkfs -- --ignored && test "$before" = "$(shasum -a 256 "$image")"
 ```
 
-Seven generated images passed read-only verification with erofs-utils 1.8.6:
-four uncompressed layouts and three LZ4 variants (compact with modern padding,
-full with legacy padding, and multi-block physical clusters). Each matched its
-source tree's paths, entry types, symlink targets, and regular-file lengths
-and bytes. A separate strict hashwalk matched the file SHA-256 digests.
-`fsck.erofs` accepted all seven images, and their SHA-256 digests were unchanged
-by verification. For the multi-block variant, `dump.erofs` confirmed eight
-16 KiB physical extents for the hybrid file on a filesystem with 4 KiB blocks.
+The seven documented fixtures passed read-only verification with erofs-utils
+1.8.6. Each matched the source tree's paths, entry types, symlink targets,
+and regular-file lengths and bytes. A separate strict hashwalk matched the
+file SHA-256 digests. `fsck.erofs` accepted all seven images, and their SHA-256
+digests were unchanged by verification. `dump.erofs` confirmed that the hybrid
+file used 4 KiB physical extents in the single-block compact and full variants,
+and eight 16 KiB physical extents in the multi-block variant, all on 4 KiB
+filesystem blocks.
 These checks do not establish xattr or other metadata parity, or compatibility
 with stock Android images.
 
