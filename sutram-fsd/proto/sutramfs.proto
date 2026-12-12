@@ -78,7 +78,7 @@ message ImageRef {
 
 message Detection {
   // Parser name: "fat", "exfat", "ntfs", "ext4", "xfs", "btrfs", "apfs",
-  // "hfs", "f2fs".
+  // "hfs", "f2fs", "erofs".
   string parser = 1;
   // "none" | "low" | "medium" | "high" | "certain".
   string confidence = 2;

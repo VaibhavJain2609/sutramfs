@@ -14,7 +14,7 @@ byte-level provenance, and magic-verdict masquerade checks.
 
 | RPC | Signature | Notes |
 |-----|-----------|-------|
-| `Detect` | `ImageRef → Detections` | all 9 parsers probe the image, sorted by confidence |
+| `Detect` | `ImageRef → Detections` | all registered parsers probe the image, sorted by confidence |
 | `Mount` | `ImageRef + MountOptions (+ parser hint) → MountHandle` | opaque id, sliding TTL |
 | `Walk` | `handle + filters → stream FsEntryProto` | live + deleted + orphans + error records |
 | `Read` | `handle + path + offset + len → stream ReadChunk` | bounded chunks, ≤ 1 MiB each |

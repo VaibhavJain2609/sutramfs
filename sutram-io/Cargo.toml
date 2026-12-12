@@ -12,6 +12,7 @@ categories = ["filesystem", "parsing"]
 bench = []
 
 [dependencies]
+crc32fast = "1.2" # Hasher::new_with_initial seeds the streamed CRC after synthesized extents.
 # Pure-Rust DEFLATE/zlib for EWF (E01) chunk decompression. No C FFI.
 miniz_oxide = "0.9"
 

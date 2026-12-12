@@ -9,7 +9,7 @@
   "case_insensitive": false,
   "tsk_fs": "ext4"
  },
- "generated_at": "2026-12-07T06:11:07Z",
+ "generated_at": "2026-12-10T05:49:51Z",
  "image_sha256": "83ee47245398adee79bd9c0a8bc57b821e92aba10f5f9ade8a5d1fae4d8c4302",
  "image_bytes": 33554432,
  "all_zero_sample": true,
@@ -45,7 +45,7 @@
   }
  },
  "tool_versions": {
-  "sutram": "sutramfs @ a3fc6159+dirty",
+  "sutram": "sutramfs @ 04e87fb",
   "tsk": "The Sleuth Kit ver 4.15.0",
   "plaso": "unavailable: plaso (log2timeline.py/psort.py) not installed",
   "hashwalk": "built"

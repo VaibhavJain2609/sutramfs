@@ -1,8 +1,8 @@
-//! XFS log (journal) forensics — parses the internal circular log into
-//! typed [`LogRecord`]s. Parsed, never replayed: every record is prior-
-//! state evidence, not instructions.
+//! Read-only scanner for a bounded internal XFS log range. It never replays
+//! transactions. The inherited signature and layout below were exercised on
+//! synthetic scanner fixtures, not validated as standard journal decoding.
 //!
-//! On-disk layout (per `xfs_log_format.h`):
+//! Record layout assumed by this scanner (not an on-disk specification):
 //!
 //! ```text
 //! xlog_rec_header (per 512B-aligned record):
@@ -25,25 +25,24 @@
 //! then: xlog_op_header[num_logops] (20B each), then item payloads.
 //! ```
 //!
-//! The `h_cycle_data` array length differs between kernel vintages
-//! (128/256 entries). For v2 records the header size is recovered by
-//! scanning for `h_fs_uuid` — the filesystem UUID is a strong anchor —
-//! and the cycle-data count is inferred from its offset.
-//!
-//! CRC recipe (kernel `xlog_cksum`): crc32c raw-state over the record
-//! header with `h_crc` zeroed, then each `h_ext` header up to
-//! `xh_cycle_data`'s end, then the `h_len` payload bytes; the stored
-//! `__le32` is the complemented result.
+//! The scanner estimates the v2 layout using the filesystem UUID as an
+//! anchor. The operation layout and checksum calculation below reflect
+//! the scanner's assumptions. They do not establish the CRC validity of
+//! kernel-written records, and a mismatch is not evidence of tampering.
+
+use std::ops::Range;
 
 use sutram_fs::{FsError, Result};
 use sutram_io::le::{u16_be, u32_be, u64_be};
 use sutram_io::ByteSource;
 
-/// `XLOG_HEADER_MAGIC_NUM`.
+/// Inherited scanner marker; not the standard XFS journal record magic.
 pub(crate) const XLOG_MAGIC: u32 = 0xFEED_BABB;
 
 /// `XLOG_BASIC_SPACE` unit — log records are 512-byte-sector aligned.
 const BB: u64 = 512;
+/// Minimum header probe needed for the fixed record fields.
+const MIN_HEADER: u64 = 0x30;
 
 /// `xlog_op_header` size: tid + len + clientid + flags + res2.
 const OPHDR_SIZE: usize = 20;
@@ -64,7 +63,7 @@ pub struct LogOp {
     pub clientid: u32,
     /// `oh_flags` — XLOG_*_TRANS bits.
     pub flags: u32,
-    /// Absolute offset of this op's payload on the source.
+    /// Absolute offset of a nonempty, fully in-window payload, or 0 otherwise.
     pub payload_off: u64,
     /// Item-type magic at the payload start (`XFS_LI_*`), when decoded.
     pub item_magic: Option<u16>,
@@ -123,8 +122,17 @@ impl LogOp {
 pub struct LogRecord {
     /// Absolute offset of the record header.
     pub disk_offset: u64,
-    /// Absolute offset where the data section (op headers) starts.
+    /// Absolute data section offset, or 0 if unknown or outside the readable window.
     pub data_off: u64,
+    /// Raw bytes available in the log window starting at `disk_offset`.
+    /// For a header-only finding with unknown layout, this covers at most one sector.
+    pub readable_len: u64,
+    /// Whether acquisition EOF cuts off decoded record bytes inside the declared log.
+    /// `None` if the record layout is unknown.
+    pub truncated: Option<bool>,
+    /// Whether the decoded contiguous record span exceeds the declared log end.
+    /// This does not establish a wrap. `None` if the record layout is unknown.
+    pub exceeds_log_end: Option<bool>,
     /// `h_cycle` — increments each wrap of the circular log.
     pub cycle: u32,
     /// `h_version` (1 or 2; 2 = v5 log with uuid + crc).
@@ -153,19 +161,22 @@ fn crc32c(seed: u32, buf: &[u8]) -> u32 {
 }
 
 /// Parse one record header at `off`. Returns the record (with ops) and
-/// the 512-aligned offset where the next record may start, or `None`
-/// when the magic/fields fail sanity checks.
+/// the next scan offset within the log window, or `None` when the
+/// magic/fields fail sanity checks.
 fn parse_record(
     src: &dyn ByteSource,
     off: u64,
     uuid: &[u8; 16],
-    log_end: u64,
+    readable_end: u64,
+    declared_remaining: u64,
 ) -> Result<Option<(LogRecord, u64)>> {
     // Header window: enough to cover the largest plausible fixed header
     // (256-entry cycle_data → 0x448) plus a little more for uuid search.
-    let probe_len = 0x600u64.min(log_end - off);
+    let remaining = readable_end - off;
+    let sector_end = off + BB.min(remaining);
+    let probe_len = 0x600u64.min(remaining);
     let h = src.read_slice(off, probe_len as usize).map_err(FsError::Io)?;
-    if h.len() < 0x30 || u32_be(&h, 0) != Some(XLOG_MAGIC) {
+    if h.len() < MIN_HEADER as usize || u32_be(&h, 0) != Some(XLOG_MAGIC) {
         return Ok(None);
     }
     let cycle = u32_be(&h, 4).unwrap_or(0);
@@ -193,24 +204,24 @@ fn parse_record(
     let mut rec_size = 0usize; // bytes: start .. end of fixed header
     let mut uuid_match = false;
     if version == 2 {
-        if let Some(rel) = h[0x2C..]
-            .windows(16)
-            .position(|w| w == uuid.as_slice())
-        {
-            let uuid_off = 0x2C + rel;
-            if (uuid_off - 0x30) % 4 == 0 {
-                cds = (uuid_off - 0x30) / 4;
+        if let Some(rel) = h[0x30..].windows(16).position(|w| w == uuid.as_slice()) {
+            let uuid_off = 0x30 + rel;
+            if rel % 4 == 0 {
+                cds = rel / 4;
                 rec_size = uuid_off + 24; // uuid + h_size + h_pad0
                 uuid_match = true;
             }
         }
         if !uuid_match {
-            // Not a v2 record from this filesystem (stale cycle, or a
-            // foreign remnant) — surface header fields only.
+            // No UUID anchor in the bounded probe. The layout could be
+            // incomplete, unsupported or foreign; surface header fields only.
             return Ok(Some((
                 LogRecord {
                     disk_offset: off,
                     data_off: 0,
+                    readable_len: sector_end - off,
+                    truncated: None,
+                    exceeds_log_end: None,
                     cycle,
                     version,
                     len,
@@ -224,12 +235,11 @@ fn parse_record(
                     uuid_match: false,
                     ops: Vec::new(),
                 },
-                off + BB,
+                sector_end,
             )));
         }
     } else {
-        // v1: no uuid anchor. Kernel cycle_data was 128 entries
-        // (XLOG_HEADER_CYCLE_SIZE = 64 KiB); accept 128, else 256.
+        // Without a UUID anchor, try the scanner's two legacy layout guesses.
         for &c in &[128usize, 256] {
             let rs = 0x2C + c * 4;
             if rec_size == 0 && plausible_ops(&h, rs, num_logops) {
@@ -252,21 +262,26 @@ fn parse_record(
     };
     // on-disk ext header: xh_cycle(4) + xh_cycle_data(cds*4) + pad to BB.
     let ext_disk = ((4 + cds * 4 + 252) as u64).div_ceil(BB) * BB;
-    let data_off = off + rec_size as u64 + xheads as u64 * ext_disk;
-    if data_off + len as u64 > log_end + BB * 1024 {
-        // Record claims data beyond the log region — still emit the
-        // header; bound the ops read to what remains.
-    }
+    let data_start = rec_size as u64 + xheads as u64 * ext_disk;
+    let record_span = data_start + len as u64;
+    let in_log_span = record_span.min(declared_remaining);
+    let readable_span = in_log_span.min(remaining);
+    // Keep the record header even when its data area is not readable.
+    let data_off = if data_start < readable_span {
+        off + data_start
+    } else {
+        0
+    };
 
     // ---- op headers ----
-    let ops_span = (num_logops as u64 * OPHDR_SIZE as u64).min(len as u64);
+    let ops_span = num_logops as u64 * OPHDR_SIZE as u64;
     let mut ops = Vec::new();
-    if ops_span > 0 && data_off + ops_span <= log_end {
+    if ops_span > 0 && data_start + ops_span <= readable_span {
         let d = src
             .read_slice(data_off, ops_span as usize)
             .map_err(FsError::Io)?;
-        let mut payload_off = data_off + ops_span;
-        for i in 0..num_logops as usize {
+        let mut payload_start = data_start + ops_span;
+        for i in 0..(d.len() / OPHDR_SIZE).min(num_logops as usize) {
             let o = i * OPHDR_SIZE;
             let (tid, olen, clientid, flags) = (
                 u32_be(&d, o).unwrap_or(0),
@@ -274,10 +289,14 @@ fn parse_record(
                 u32_be(&d, o + 8).unwrap_or(0),
                 u32_be(&d, o + 12).unwrap_or(0),
             );
-            let item_magic = if olen >= 2
-                && payload_off + 2 <= data_off + len as u64
-                && payload_off + 2 <= log_end
-            {
+            // At most MAX_LOGOPS u32 lengths are accumulated, relative to off.
+            let payload_end = payload_start + u64::from(olen);
+            let payload_off = if olen > 0 && payload_end <= readable_span {
+                off + payload_start
+            } else {
+                0
+            };
+            let item_magic = if olen >= 2 && payload_off != 0 {
                 src.read_slice(payload_off, 2)
                     .ok()
                     .and_then(|b| u16_be(&b, 0))
@@ -292,25 +311,29 @@ fn parse_record(
                 payload_off,
                 item_magic,
             });
-            payload_off += olen as u64;
+            payload_start = payload_end;
         }
     }
 
     // ---- crc verification (v2) ----
-    let crc_ok = if uuid_match && data_off + len as u64 <= src.len() {
+    let crc_ok = if uuid_match && record_span == readable_span {
         verify_crc(src, off, &h, rec_size, ext_disk, xheads, cds, data_off, len)
     } else {
         None
     };
 
-    // Advance to the next 512B boundary past the record's footprint.
-    let next = (data_off + len as u64).div_ceil(BB) * BB;
-    let next = if next > off { next } else { off + BB };
+    // Align the readable end without advancing beyond the log window.
+    let end = off + readable_span;
+    let padding = (BB - end % BB) % BB;
+    let next = (end + padding.min(readable_end - end)).max(sector_end);
 
     Ok(Some((
         LogRecord {
             disk_offset: off,
             data_off,
+            readable_len: readable_span,
+            truncated: Some(readable_span < in_log_span),
+            exceeds_log_end: Some(record_span > in_log_span),
             cycle,
             version,
             len,
@@ -402,6 +425,12 @@ fn verify_crc(
     Some(stored == !crc)
 }
 
+/// Intersect the declared internal log span with the source before adding.
+pub(crate) fn bounded_log_span(off: u64, len: u64, source_len: u64) -> Option<Range<u64>> {
+    let len = len.min(source_len.checked_sub(off)?);
+    (len > 0).then(|| off..off + len)
+}
+
 /// Stream every plausible xlog record in the internal log region.
 ///
 /// `log_off`/`log_len` locate the log (fsblocks × blocksize); `uuid` is
@@ -413,22 +442,23 @@ pub(crate) fn scan_log(
     uuid: &[u8; 16],
 ) -> Vec<Result<LogRecord>> {
     let mut out = Vec::new();
-    let log_end = (log_off + log_len).min(src.len());
-    let mut pos = log_off;
-    let mut guard = 0u64;
-    while pos + 0x2C <= log_end && guard < log_len / BB + 64 {
-        guard += 1;
-        match parse_record(src, pos, uuid, log_end) {
+    let Some(span) = bounded_log_span(log_off, log_len, src.len()) else {
+        return out;
+    };
+    let mut pos = span.start;
+    while span.end - pos >= MIN_HEADER {
+        let declared_remaining = log_len - (pos - span.start);
+        pos = match parse_record(src, pos, uuid, span.end, declared_remaining) {
             Ok(Some((rec, next))) => {
                 out.push(Ok(rec));
-                pos = next.max(pos + BB);
+                next
             }
-            Ok(None) => pos += BB,
+            Ok(None) => pos + BB.min(span.end - pos),
             Err(e) => {
                 out.push(Err(e));
-                pos += BB;
+                pos + BB.min(span.end - pos)
             }
-        }
+        };
     }
     out
 }

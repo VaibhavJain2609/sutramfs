@@ -7,7 +7,7 @@ use sutram_fs::util;
 use sutram_fs::{EntryKind, FsEntry, FsEntryStatus, FsError, RecoveryState, Result};
 
 use crate::boot::FatType;
-use crate::dirent::{self, DirEntry, LfnPart, Slot};
+use crate::dirent::{self, DirEntry, PendingLfn, Slot};
 use crate::fs::{FatFs, FatScan};
 
 /// Where a directory's entry table lives.
@@ -30,9 +30,7 @@ pub(crate) struct DirCursor {
     /// Parse position in `data`.
     pos: usize,
     /// LFN parts collected for the next dirent.
-    pending_lfn: Vec<LfnPart>,
-    /// Whether any collected LFN part was itself deleted.
-    lfn_partial: bool,
+    pending_lfn: PendingLfn,
     /// We've passed a 0x00 end-of-directory marker — subsequent entries
     /// are forensic residue, flagged via `meta["beyond_eod"]`.
     beyond_eod: bool,
@@ -116,23 +114,13 @@ impl<'m> Walk<'m> {
         }
     }
 
-    /// LFN checksum over the 11 raw 8.3 name bytes (per MS spec).
-    fn lfn_checksum(raw: &[u8; 11]) -> u8 {
-        let mut sum = 0u8;
-        for &b in raw {
-            sum = ((sum & 1) << 7).wrapping_add(sum >> 1).wrapping_add(b);
-        }
-        sum
-    }
-
     /// Turn one dirent into an [`FsEntry`] (or `None` to skip).
     fn emit_entry(
         &mut self,
         cur_path: &str,
         e: DirEntry,
         disk_offset: u64,
-        lfn_parts: Vec<LfnPart>,
-        lfn_partial: bool,
+        pending_lfn: PendingLfn,
         beyond_eod: bool,
     ) -> Option<FsEntry> {
         if e.is_volume_label() {
@@ -142,25 +130,16 @@ impl<'m> Walk<'m> {
         if short == "." || short == ".." {
             return None;
         }
-        // Verify the LFN↔8.3 binding: EVERY LFN slot must carry the same
-        // checksum, equal to the checksum of the 8.3 name it precedes.
-        // A mismatch means the slots belong to a different (probably
-        // deleted) entry — the long name must NOT be trusted.
-        let expected_sum = Self::lfn_checksum(&e.raw_name);
-        let lfn_checksum_ok = (!lfn_parts.is_empty()).then(|| {
-            lfn_parts
-                .iter()
-                .all(|p| p.checksum == expected_sum && p.checksum == lfn_parts[0].checksum)
-        });
-        let lfn = dirent::assemble_lfn(&lfn_parts);
-        // Trust the long name only when the checksum verifies. (A deleted
-        // LFN slot's checksum byte survives — only `seq` is destroyed — so
-        // partial fragments still verify; `lfn_partial` flags the risk.)
-        let name = if lfn_checksum_ok == Some(true) {
-            lfn.clone().unwrap_or_else(|| short.clone())
-        } else {
-            short.clone()
-        };
+        let dirent::ResolvedName {
+            display_override,
+            lfn,
+            lfn_checksum_ok,
+            lfn_partial,
+            lfn_overflow,
+            lfn_first_byte_inferred,
+            lfn_no_terminator,
+        } = pending_lfn.resolve(&e);
+        let name = display_override.unwrap_or_else(|| short.clone());
         let path = util::join_path(cur_path, &name);
         let kind = if e.is_dir() {
             EntryKind::Directory
@@ -170,18 +149,28 @@ impl<'m> Walk<'m> {
 
         let mut meta = std::collections::HashMap::new();
         meta.insert("attributes".into(), format!("{:#04x}", e.attr));
-        meta.insert("dos_name".into(), short.clone());
+        meta.insert("dos_name".into(), short);
+        meta.insert("nt_case_flags".into(), format!("{:#04x}", e.nt_case_flags));
         if e.deleted {
             meta.insert("deleted_marker".into(), "0xe5".into());
         }
-        if let Some(l) = &lfn {
-            meta.insert("lfn".into(), l.clone());
-            if let Some(ok) = lfn_checksum_ok {
-                meta.insert("lfn_checksum_ok".into(), ok.to_string());
-            }
+        if let Some(l) = lfn {
+            meta.insert("lfn".into(), l);
+        }
+        if let Some(ok) = lfn_checksum_ok {
+            meta.insert("lfn_checksum_ok".into(), ok.to_string());
         }
         if lfn_partial {
             meta.insert("lfn_partial".into(), "true".into());
+        }
+        if lfn_overflow {
+            meta.insert("lfn_overflow".into(), "true".into());
+        }
+        if lfn_first_byte_inferred {
+            meta.insert("lfn_first_byte_inferred".into(), "true".into());
+        }
+        if lfn_no_terminator {
+            meta.insert("lfn_no_terminator".into(), "true".into());
         }
         if beyond_eod {
             meta.insert("beyond_eod".into(), "true".into());
@@ -403,8 +392,7 @@ impl Iterator for Walk<'_> {
                                 data,
                                 map,
                                 pos: 0,
-                                pending_lfn: Vec::new(),
-                                lfn_partial: false,
+                                pending_lfn: PendingLfn::default(),
                                 beyond_eod: false,
                             });
                         }
@@ -452,18 +440,13 @@ impl Iterator for Walk<'_> {
                     // this marker — flagged via meta["beyond_eod"].
                     cur.beyond_eod = true;
                     cur.pending_lfn.clear();
-                    cur.lfn_partial = false;
                 }
-                Slot::Lfn(part) => {
-                    cur.lfn_partial |= part.deleted;
-                    cur.pending_lfn.push(part);
-                }
+                Slot::Lfn(part) => cur.pending_lfn.push(part),
                 Slot::Entry(e) => {
-                    let parts = std::mem::take(&mut cur.pending_lfn);
-                    let partial = std::mem::replace(&mut cur.lfn_partial, false);
+                    let pending_lfn = std::mem::take(&mut cur.pending_lfn);
                     let path = cur.path.clone();
                     let beyond = cur.beyond_eod;
-                    match self.emit_entry(&path, e, disk_offset, parts, partial, beyond) {
+                    match self.emit_entry(&path, e, disk_offset, pending_lfn, beyond) {
                         Some(entry) => return Some(Ok(entry)),
                         None => continue,
                     }
@@ -475,7 +458,7 @@ impl Iterator for Walk<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::DirCursor;
+    use super::{DirCursor, PendingLfn};
 
     #[test]
     fn disk_offset_matches_linear_mapping() {
@@ -490,8 +473,7 @@ mod tests {
                 data: Vec::new(),
                 map,
                 pos: 0,
-                pending_lfn: Vec::new(),
-                lfn_partial: false,
+                pending_lfn: PendingLfn::default(),
                 beyond_eod: false,
             };
             for pos in (0..=1537).rev().chain([usize::MAX, 1024, 32, 512]) {
