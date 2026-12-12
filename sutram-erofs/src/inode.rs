@@ -12,6 +12,7 @@ use crate::superblock::{SuperBlock, INCOMPAT_CHUNKED_FILE};
 pub(crate) enum Layout {
     Plain(u32),
     Inline(u32),
+    Compressed { compact: bool },
     Chunked { size: u64, indexed: bool },
 }
 
@@ -20,6 +21,8 @@ impl Layout {
         match self {
             Self::Plain(_) => "flat_plain",
             Self::Inline(_) => "flat_inline",
+            Self::Compressed { compact: false } => "compressed_full",
+            Self::Compressed { compact: true } => "compressed_compact",
             Self::Chunked { .. } => "chunk_based",
         }
     }
@@ -82,11 +85,9 @@ impl Inode {
                     Layout::Inline(f.u32(16)?)
                 }
             }
-            1 | 3 => {
-                return Err(FsError::unsupported(format!(
-                    "EROFS compressed inode layout {layout_id} at {offset:#x}"
-                )))
-            }
+            1 | 3 => Layout::Compressed {
+                compact: layout_id == 3,
+            },
             4 => {
                 if sb.incompat & INCOMPAT_CHUNKED_FILE == 0 {
                     return Err(FsError::corrupt(

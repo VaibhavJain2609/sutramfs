@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use sutram_fs::{util, EntryKind, FsEntry, FsError, Result};
 
-use crate::budget::WalkBudget;
+use crate::budget::{WalkBudget, WalkWork};
 use crate::data::FileData;
 use crate::dirent::{self, Dirent, RECORD_SIZE};
 use crate::fs::ErofsFs;
@@ -101,7 +101,7 @@ pub(crate) struct Walk<'a> {
     fs: &'a ErofsFs,
     dirs: Vec<Directory>,
     seen_dirs: HashSet<u64>,
-    budget: WalkBudget,
+    work: WalkWork,
     path: String,
     started: bool,
     finished: bool,
@@ -117,7 +117,7 @@ impl<'a> Walk<'a> {
             fs,
             dirs: Vec::new(),
             seen_dirs: HashSet::new(),
-            budget: WalkBudget::new(remaining),
+            work: WalkWork::new(remaining),
             path: "/".into(),
             started: false,
             finished: false,
@@ -126,14 +126,14 @@ impl<'a> Walk<'a> {
 
     fn start(&mut self) -> Result<FsEntry> {
         let root = &self.fs.root;
-        let data = FileData::new(&self.fs.sb, root)?;
+        let data = FileData::new(self.fs.src.as_ref(), &self.fs.sb, root)?;
         let entry = self.fs.entry(
             root,
             &data,
             self.path.clone(),
             "/".into(),
             root.offset,
-            &mut self.budget,
+            &mut self.work,
         );
         if self.can_descend(&entry) {
             self.seen_dirs.insert(root.nid);
@@ -150,7 +150,7 @@ impl<'a> Walk<'a> {
     }
 
     fn child(&mut self, parent: u64, dirent: Dirent) -> Result<FsEntry> {
-        self.budget.charge(dirent.offset)?;
+        self.work.traversal.charge(dirent.offset)?;
         let inode = self.fs.inode(dirent.nid, dirent.offset)?;
         if !dirent::matches_mode(dirent.file_type, inode.mode) {
             return Err(FsError::corrupt(
@@ -179,7 +179,7 @@ impl<'a> Walk<'a> {
                 )));
             }
         }
-        let data = FileData::new(&self.fs.sb, &inode)?;
+        let data = FileData::new(self.fs.src.as_ref(), &self.fs.sb, &inode)?;
         let path = util::join_path(&self.path, &dirent.name);
         let path_len = path.len();
         if is_dir {
@@ -191,7 +191,7 @@ impl<'a> Walk<'a> {
             path,
             dirent.name,
             dirent.offset,
-            &mut self.budget,
+            &mut self.work,
         );
         if is_dir && self.can_descend(&entry) {
             self.seen_dirs.insert(inode.nid);
@@ -210,7 +210,7 @@ impl<'a> Walk<'a> {
             let current = self.dirs.last_mut()?;
             self.path.truncate(current.path_len);
             let parent = current.nid;
-            match current.next(self.fs, &mut self.budget) {
+            match current.next(self.fs, &mut self.work.traversal) {
                 Ok(Some(dirent)) => return Some(self.child(parent, dirent)),
                 Ok(None) => {
                     self.dirs.pop();
@@ -230,7 +230,7 @@ impl Iterator for Walk<'_> {
         }
         let item = self.advance();
         if item.is_none()
-            || self.budget.exhausted()
+            || self.work.traversal.exhausted()
             || (self.fs.opts.strict && matches!(item, Some(Err(_))))
         {
             self.finished = true;

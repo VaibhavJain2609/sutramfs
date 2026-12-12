@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use sutram_erofs::ErofsParser;
@@ -38,6 +38,8 @@ fn mkfs_matches_source_tree() {
     let image = std::env::var_os("EROFS_IMAGE").expect("EROFS_IMAGE");
     let source = std::env::var_os("EROFS_SOURCE_TREE").expect("EROFS_SOURCE_TREE");
     let mut manifest = source_manifest(Path::new(&source));
+    let expected_layout = std::env::var("EROFS_EXPECT_COMPRESSED").ok();
+    let mut measured_layout = false;
     let src = into_arc(FileSource::open(image).unwrap());
     assert_eq!(ErofsParser.detect(src.as_ref()), DetectConfidence::Certain);
     let fs = ErofsParser
@@ -81,7 +83,29 @@ fn mkfs_matches_source_tree() {
                     break;
                 }
             }
+            if entry.size != 0 && entry.meta["mapping"].starts_with("compressed_") {
+                measured_layout |= expected_layout.as_deref() == Some(&entry.meta["mapping"]);
+                for offset in [1, 4093, 16381, entry.size / 2, entry.size - 1] {
+                    if offset >= entry.size {
+                        continue;
+                    }
+                    let len = (entry.size - offset).min(89) as usize;
+                    expected.seek(SeekFrom::Start(offset)).unwrap();
+                    expected.read_exact(&mut expected_bytes[..len]).unwrap();
+                    assert_eq!(
+                        fs.read_file_at(&entry, offset, &mut observed_bytes[..len])
+                            .unwrap(),
+                        len,
+                        "{} at {offset}",
+                        entry.path
+                    );
+                    assert_eq!(&observed_bytes[..len], &expected_bytes[..len]);
+                }
+            }
         }
+    }
+    if let Some(expected) = expected_layout {
+        assert!(measured_layout, "no file exercised {expected}");
     }
     assert!(
         manifest.is_empty(),

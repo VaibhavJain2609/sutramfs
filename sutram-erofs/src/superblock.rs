@@ -49,7 +49,8 @@ pub(crate) struct SuperBlock {
     pub(crate) incompat: u32,
     pub(crate) uuid: Option<String>,
     pub(crate) label: Option<String>,
-    super_end: u64,
+    pub(crate) compression_algorithms: u16,
+    pub(crate) super_end: u64,
 }
 
 impl SuperBlock {
@@ -160,6 +161,7 @@ impl SuperBlock {
             incompat,
             uuid: uuid(f.bytes(48, 16)?),
             label: (!label.is_empty()).then(|| String::from_utf8_lossy(label).into_owned()),
+            compression_algorithms: f.u16(84)?,
             super_end,
         };
         let root_offset = sb.inode_offset(sb.root_nid, SUPER_OFFSET + 14)?;
