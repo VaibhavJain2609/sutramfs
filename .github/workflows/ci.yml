@@ -126,7 +126,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.target }}
+          key: grouped-${{ matrix.target }}
           workspaces: ${{ steps.crates.outputs.workspaces }}
           # Cache the shared directory once, rather than pruning it separately for each crate.
           cache-targets: false
@@ -162,4 +162,4 @@ jobs:
 
       - name: Test sutram-reputation with all features
         if: success() && matrix.target == 'x86_64-unknown-linux-gnu'
-        run: cargo test --manifest-path sutram-reputation/Cargo.toml --target "$TARGET" --all-features --no-fail-fast
+        run: cargo test --manifest-path crates/analysis/sutram-reputation/Cargo.toml --target "$TARGET" --all-features --no-fail-fast

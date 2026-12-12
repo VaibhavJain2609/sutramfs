@@ -4,7 +4,7 @@
 
 mod common;
 #[allow(dead_code)]
-#[path = "../../sutram-erofs/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-erofs/tests/common/mod.rs"]
 mod erofs_img;
 
 use std::net::SocketAddr;

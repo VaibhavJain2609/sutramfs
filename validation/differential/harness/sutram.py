@@ -22,9 +22,11 @@ class Sutram:
         self.decode = decode if decode and decode.exists() else None
 
     def version(self) -> str:
-        root = self.cli.resolve().parents[3]
-        r = run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"])
-        d = run(["git", "-C", str(root), "status", "--porcelain", "--", "sutram-*"])
+        git = ["git", "-C", str(self.cli.resolve().parent)]
+        r = run([*git, "rev-parse", "--short", "HEAD"])
+        # --cli may point to a binary in a pre-relocation checkout.
+        d = run([*git, "status", "--porcelain", "--", ":(top)apps/sutram-cli", ":(top)apps/sutram-fsd",
+                 ":(top)crates", ":(top)bindings/sutram-capi", ":(top)sutram-*"])
         dirty = "+dirty" if d.stdout.strip() else ""
         return f"sutramfs @ {r.stdout.strip()}{dirty}"
 

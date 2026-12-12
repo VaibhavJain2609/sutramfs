@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate a deterministic ext4 test image for the differential harness.
 
-    python3 differential/make_ext4.py [--out differential/images/ext4-gen.img]
+    python3 validation/differential/make_ext4.py [--out validation/differential/images/ext4-gen.img]
 
 Why this exists: the checked-in-by-convention `images/ext4.img` is 32 MiB of
 zero bytes (no superblock), so neither TSK nor sutramfs can parse it. This

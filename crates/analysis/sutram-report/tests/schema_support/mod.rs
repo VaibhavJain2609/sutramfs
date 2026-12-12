@@ -2,8 +2,10 @@ use jsonschema::Validator;
 use serde_json::{json, Value};
 
 pub fn schema() -> Value {
-    serde_json::from_str(include_str!("../../../docs/schemas/report.v1.schema.json"))
-        .expect("parse report v1 schema")
+    serde_json::from_str(include_str!(
+        "../../../../../docs/schemas/report.v1.schema.json"
+    ))
+    .expect("parse report v1 schema")
 }
 
 pub fn closed_validator(mut schema: Value) -> Validator {

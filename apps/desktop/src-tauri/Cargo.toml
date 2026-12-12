@@ -46,18 +46,18 @@ hex = "0.4"
 
 # In-process engine for the routes that shell out to the `sutramfs` CLI in
 # web mode (parts, android, remnants, rebuild). Same crates the CLI links.
-sutram-io    = { path = "../../sutram-io" }
-sutram-fs    = { path = "../../sutram-fs" }
-sutram-part  = { path = "../../sutram-part" }
-sutram-fat   = { path = "../../sutram-fat" }
-sutram-exfat = { path = "../../sutram-exfat" }
-sutram-ntfs  = { path = "../../sutram-ntfs" }
-sutram-ext4  = { path = "../../sutram-ext4" }
-sutram-xfs   = { path = "../../sutram-xfs" }
-sutram-btrfs = { path = "../../sutram-btrfs" }
-sutram-apfs  = { path = "../../sutram-apfs" }
-sutram-hfs   = { path = "../../sutram-hfs" }
-sutram-f2fs  = { path = "../../sutram-f2fs" }
+sutram-io    = { path = "../../../crates/core/sutram-io" }
+sutram-fs    = { path = "../../../crates/core/sutram-fs" }
+sutram-part  = { path = "../../../crates/core/sutram-part" }
+sutram-fat   = { path = "../../../crates/formats/sutram-fat" }
+sutram-exfat = { path = "../../../crates/formats/sutram-exfat" }
+sutram-ntfs  = { path = "../../../crates/formats/sutram-ntfs" }
+sutram-ext4  = { path = "../../../crates/formats/sutram-ext4" }
+sutram-xfs   = { path = "../../../crates/formats/sutram-xfs" }
+sutram-btrfs = { path = "../../../crates/formats/sutram-btrfs" }
+sutram-apfs  = { path = "../../../crates/formats/sutram-apfs" }
+sutram-hfs   = { path = "../../../crates/formats/sutram-hfs" }
+sutram-f2fs  = { path = "../../../crates/formats/sutram-f2fs" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process"] }

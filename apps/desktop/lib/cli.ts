@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { sutramfsBin } from "./paths";
+import { CLI_MANIFEST, sutramfsBin } from "./paths";
 
 export interface CliResult {
   stdout: string;
@@ -26,7 +26,7 @@ export function runCli(args: string[], timeoutMs = 120_000): Promise<CliResult> 
       reject(
         new Error(
           `failed to run sutramfs (${sutramfsBin()}): ${e.message}. ` +
-            `Build it with 'cd sutram-cli && cargo build --release' or set SUTRAMFS_BIN.`,
+            `Build it with 'cargo build --release --manifest-path "${CLI_MANIFEST}"' or set SUTRAMFS_BIN.`,
         ),
       );
     });

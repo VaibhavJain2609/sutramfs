@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """SUTRAM-FS vs reference-tool differential harness.
 
-    python3 differential/run.py                 # all images in images.json
-    python3 differential/run.py --only fat32.dd --only hfs.dd
-    python3 differential/run.py --build         # cargo build sutram-cli + helpers first
-    python3 differential/run.py --no-hash       # skip content hashing
+    python3 validation/differential/run.py                 # all images in images.json
+    python3 validation/differential/run.py --only fat32.dd --only hfs.dd
+    python3 validation/differential/run.py --build         # cargo build sutram-cli + helpers first
+    python3 validation/differential/run.py --no-hash       # skip content hashing
 
-Writes differential/results/<image>.json and differential/results/SUMMARY.md;
-raw tool outputs go to differential/results/raw/<image>/ (gitignored).
+Writes validation/differential/results/<image>.json and validation/differential/results/SUMMARY.md;
+raw tool outputs go to validation/differential/results/raw/<image>/ (gitignored).
 Python 3.9+ stdlib only.
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 from harness import compare, report, truth  # noqa: E402
@@ -31,14 +31,15 @@ from harness.common import is_all_zero, run, sha256_file, sha256_stream  # noqa:
 from harness.reference import REGISTRY, Tsk  # noqa: E402
 from harness.sutram import Sutram  # noqa: E402
 
-TARGET = ROOT / "sutram-cli" / "target"
+CLI_CRATE = ROOT / "apps" / "sutram-cli"
+TARGET = CLI_CRATE / "target"
 CLI = TARGET / "release" / "sutramfs"
 HASHWALK = TARGET / "release" / "sutram-hashwalk"
 DECODE = TARGET / "release" / "sutram-decode"
 
 
 def build() -> None:
-    for d in (ROOT / "sutram-cli", HERE / "tools" / "sutram-hashwalk", HERE / "tools" / "sutram-decode"):
+    for d in (CLI_CRATE, HERE / "tools" / "sutram-hashwalk", HERE / "tools" / "sutram-decode"):
         print(f"[build] cargo build --release in {d.relative_to(ROOT)}", file=sys.stderr)
         r = run(["cargo", "build", "--release", "--target-dir", str(TARGET)], cwd=d, timeout=3600)
         if r.returncode != 0:
@@ -71,7 +72,7 @@ def process(cfg: dict[str, Any], sut: Sutram, refs: list, args) -> dict[str, Any
     if not img.exists():
         res["status"] = "missing"
         if cfg.get("generated_by"):
-            res["note"] = cfg.get("generate_note", f"generate with: python3 differential/{cfg['generated_by']}")
+            res["note"] = cfg.get("generate_note", f"generate with: python3 validation/differential/{cfg['generated_by']}")
         if cfg.get("truth"):
             res["truth"] = {"status": "unscored", "reason": "fixture image missing"}
         return res
@@ -235,7 +236,7 @@ def main() -> int:
         build()
     cli = Path(args.cli)
     if not cli.exists():
-        sys.exit(f"{cli} missing: run with --build (or cargo build --release in sutram-cli)")
+        sys.exit(f"{cli} missing: run with --build (or cargo build --release in {CLI_CRATE.relative_to(ROOT)})")
     sut = Sutram(cli, HASHWALK, DECODE)
     for path, available, impact in (
         (HASHWALK, sut.hashwalk, "content checks will be unscored"),

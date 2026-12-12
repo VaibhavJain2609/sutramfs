@@ -14,6 +14,6 @@ categories = ["filesystem", "parsing"]
 exclude = ["fuzz/"]
 
 [dependencies]
-sutram-io = { path = "../sutram-io", version = "0.1" }
-sutram-fs = { path = "../sutram-fs", version = "0.1" }
-sutram-magic = { path = "../sutram-magic", version = "0.1" }
+sutram-io = { path = "../../core/sutram-io", version = "0.1" }
+sutram-fs = { path = "../../core/sutram-fs", version = "0.1" }
+sutram-magic = { path = "../../core/sutram-magic", version = "0.1" }

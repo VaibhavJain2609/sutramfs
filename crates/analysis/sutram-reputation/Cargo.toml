@@ -9,8 +9,8 @@ keywords = ["forensics", "reputation", "virustotal", "dfir", "masquerade"]
 categories = ["filesystem", "parsing"]
 
 [dependencies]
-sutram-fs    = { path = "../sutram-fs",    version = "0.1" }
-sutram-magic = { path = "../sutram-magic", version = "0.1" }
+sutram-fs    = { path = "../../core/sutram-fs",    version = "0.1" }
+sutram-magic = { path = "../../core/sutram-magic", version = "0.1" }
 serde       = { version = "1", features = ["derive"] }
 serde_json  = { version = "1" }
 

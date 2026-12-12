@@ -26,8 +26,9 @@ from validate_results import (
 from verify_corpus import image_path, load_manifest, verify
 
 GIT_SOURCE_PATHS = (
-    "bench/METHOD.md", "bench/corpus.json", "bench/scripts", "bench/tests",
-    ":(glob)sutram-*/**", "crates", "apps", "gui", "Cargo.toml", "Cargo.lock", ".cargo", ":(glob)rust-toolchain*",
+    "validation/benchmarks/METHOD.md", "validation/benchmarks/corpus.json",
+    "validation/benchmarks/scripts", "validation/benchmarks/tests",
+    "crates", "apps", "bindings", "Cargo.toml", "Cargo.lock", ".cargo", ":(glob)rust-toolchain*",
 )
 
 

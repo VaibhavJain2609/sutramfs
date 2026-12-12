@@ -3,7 +3,7 @@
 //! Starts the staged sidecar (`binaries/sutramfsd-<triple>`, or
 //! `SUTRAMFSD_BIN`) on a free loopback port and drives the `*_op` functions
 //! behind the Tauri commands over the FAT32 fixture
-//! (`differential/images/fat32.dd`, or `SUTRAM_TEST_IMAGE`).
+//! (`validation/differential/images/fat32.dd`, or `SUTRAM_TEST_IMAGE`).
 //!
 //!     cargo test --test commands -- --nocapture
 //!
@@ -48,7 +48,7 @@ fn daemon_bin() -> Option<PathBuf> {
 
 fn image() -> PathBuf {
     std::env::var("SUTRAM_TEST_IMAGE").map(PathBuf::from).unwrap_or_else(|_| {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../differential/images/fat32.dd")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../validation/differential/images/fat32.dd")
     })
 }
 

@@ -10,8 +10,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 sutram-erofs = { path = ".." }
-sutram-io = { path = "../../sutram-io" }
-sutram-fs = { path = "../../sutram-fs" }
+sutram-io = { path = "../../../core/sutram-io" }
+sutram-fs = { path = "../../../core/sutram-fs" }
 
 [[bin]]
 name = "parse_image"

@@ -26,7 +26,7 @@ use sutram_fs::{DetectConfidence, EntryKind, FsEntryStatus, FsParser, MountOptio
 use sutram_io::ByteSource;
 
 fn parsers() -> Vec<Box<dyn FsParser>> {
-    // Same order as sutram-cli/src/main.rs::parsers() — keep in sync.
+    // Same order as apps/sutram-cli/src/main.rs::parsers() — keep in sync.
     vec![
         Box::new(sutram_ntfs::NtfsParser),
         Box::new(sutram_exfat::ExFatParser),

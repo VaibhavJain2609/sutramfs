@@ -63,7 +63,7 @@ def build(image: Path, sidecar: Path) -> None:
     image.write_bytes(disk)
     with image.open("rb") as stream:
         files = [file_truth(stream, *args, SECTOR) for args in originals]
-    write_truth(image, sidecar, files, {"command": "python3 differential/make_fat_partial.py"})
+    write_truth(image, sidecar, files, {"command": "python3 validation/differential/make_fat_partial.py"})
 
 
 if __name__ == "__main__":

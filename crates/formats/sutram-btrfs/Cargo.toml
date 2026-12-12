@@ -10,9 +10,9 @@ categories = ["filesystem", "parsing"]
 exclude = ["fuzz/"]
 
 [dependencies]
-sutram-io    = { path = "../sutram-io",    version = "0.1" }
-sutram-fs    = { path = "../sutram-fs",    version = "0.1" }
-sutram-magic = { path = "../sutram-magic", version = "0.1" }
+sutram-io    = { path = "../../core/sutram-io",    version = "0.1" }
+sutram-fs    = { path = "../../core/sutram-fs",    version = "0.1" }
+sutram-magic = { path = "../../core/sutram-magic", version = "0.1" }
 # Pure-Rust codecs for BTRFS compressed extents + CRC32C integrity checks.
 # Justification (CONVENTIONS.md §1): no `*-sys`/C deps; all are pure Rust.
 crc32fast = "1"       # CRC32C: superblock + tree-block checksum verification

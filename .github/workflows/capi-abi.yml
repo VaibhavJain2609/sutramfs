@@ -5,11 +5,15 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/capi-abi.yml'
-      - 'sutram-*/**'
+      - 'apps/sutram-*/**'
+      - 'bindings/**'
+      - 'crates/**'
   pull_request:
     paths:
       - '.github/workflows/capi-abi.yml'
-      - 'sutram-*/**'
+      - 'apps/sutram-*/**'
+      - 'bindings/**'
+      - 'crates/**'
 
 permissions:
   contents: read
@@ -23,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: sutram-capi
+        working-directory: bindings/sutram-capi
     steps:
       - uses: actions/checkout@v4
         with:

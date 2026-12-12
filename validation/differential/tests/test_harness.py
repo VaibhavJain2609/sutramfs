@@ -22,6 +22,36 @@ def live_file():
                            "kind": "file", "size": 1, "status": "live", "allocated_ranges": [[100, 1]]})
 
 
+class LayoutTests(unittest.TestCase):
+    def test_build_uses_relocated_crates_and_shared_release_directory(self):
+        repo = Path(__file__).resolve().parents[3]
+        cli_crate = repo / "apps" / "sutram-cli"
+        target = cli_crate / "target"
+        tools = repo / "validation" / "differential" / "tools"
+        with patch.object(harness_run, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \
+             contextlib.redirect_stderr(io.StringIO()):
+            harness_run.build()
+        self.assertEqual([call.kwargs["cwd"] for call in run.call_args_list],
+                         [cli_crate, tools / "sutram-hashwalk", tools / "sutram-decode"])
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0], ["cargo", "build", "--release", "--target-dir", str(target)])
+        self.assertEqual(harness_run.CLI, target / "release" / "sutramfs")
+        self.assertEqual(harness_run.HASHWALK, target / "release" / "sutram-hashwalk")
+        self.assertEqual(harness_run.DECODE, target / "release" / "sutram-decode")
+
+    def test_version_queries_from_the_binary_checkout(self):
+        cli = Path("/another-checkout/custom-output/sutramfs")
+        rev = subprocess.CompletedProcess([], 0, stdout="abc123\n")
+        status = subprocess.CompletedProcess([], 0, stdout=" M crates/core/example.rs\n")
+        with patch("harness.sutram.run", side_effect=[rev, status]) as run:
+            self.assertEqual(Sutram(cli, None, None).version(), "sutramfs @ abc123+dirty")
+        git = ["git", "-C", str(cli.resolve().parent)]
+        self.assertEqual(run.call_args_list[0].args[0], git + ["rev-parse", "--short", "HEAD"])
+        self.assertEqual(run.call_args_list[1].args[0], git + ["status", "--porcelain", "--",
+                         ":(top)apps/sutram-cli", ":(top)apps/sutram-fsd", ":(top)crates",
+                         ":(top)bindings/sutram-capi", ":(top)sutram-*"])
+
+
 class HashWalkTests(unittest.TestCase):
     def test_duplicate_listing_identity_cannot_share_one_hash(self):
         sut = Sutram(Path("cli"), None, None)

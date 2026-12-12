@@ -6,7 +6,7 @@ rejects them with a conversion hint. This script checks that the documented
 conversion path is lossless and that SUTRAM-FS reads the result, using a pinned
 AFFLIB build and TSK (built with AFFLIB) as the reference.
 
-    python3 differential/aff_check.py <raw-image> [--sutramfs PATH] [--keep]
+    python3 validation/differential/aff_check.py <raw-image> [--sutramfs PATH] [--keep]
 
 For the given raw image it:
   1. builds classic AFF variants with affconvert: AFF (zlib), AFF (LZMA), AFD;

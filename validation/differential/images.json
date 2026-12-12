@@ -1,5 +1,5 @@
 {
-  "_comment": "Image manifest for run.py. Paths are relative to differential/. Fields: fs (sutram parser name), id_mode (inode|dirent: how TSK inode numbers relate to sutram ids), case_insensitive (path matching), tsk_fs (fls -f), sutram_opts (extra sutramfs args, e.g. [\"-p\",\"0\"]), container (ewf), raw_twin (raw image the container must decode to), expect (free-text notes).",
+  "_comment": "Image manifest for run.py. Paths are relative to validation/differential/. Fields: fs (sutram parser name), id_mode (inode|dirent: how TSK inode numbers relate to sutram ids), case_insensitive (path matching), tsk_fs (fls -f), sutram_opts (extra sutramfs args, e.g. [\"-p\",\"0\"]), container (ewf), raw_twin (raw image the container must decode to), expect (free-text notes).",
   "images": [
     {"name": "fat32.dd",  "path": "images/fat32.dd",  "fs": "fat",   "id_mode": "dirent", "case_insensitive": true,  "tsk_fs": "fat"},
     {"name": "fat32.E01", "path": "images/fat32.E01", "fs": "fat",   "id_mode": "dirent", "case_insensitive": true,  "tsk_fs": "fat",
@@ -12,7 +12,7 @@
     {"name": "fat16-partial.img", "path": "images/fat16-partial.img", "fs": "fat", "id_mode": "dirent", "case_insensitive": true, "tsk_fs": "fat16",
      "generated_by": "make_fat_partial.py", "truth": "images/fat16-partial.truth.json"},
     {"name": "xfs-partial.img", "path": "images/xfs-partial.img", "fs": "xfs", "id_mode": "inode", "case_insensitive": false,
-     "generated_by": "make_xfs_partial.py", "generate_note": "generate with the Docker command in differential/README.md",
+     "generated_by": "make_xfs_partial.py", "generate_note": "generate with the Docker command in validation/differential/README.md",
      "truth": "images/xfs-partial.truth.json", "tsk_skip": "XFS is not supported by the TSK reference"}
   ]
 }

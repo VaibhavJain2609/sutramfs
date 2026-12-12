@@ -12,15 +12,15 @@ path = "src/main.rs"
 
 [dependencies]
 sha2 = "0.10"
-sutram-io = { path = "../../../sutram-io" }
-sutram-fs = { path = "../../../sutram-fs" }
-sutram-fat = { path = "../../../sutram-fat" }
-sutram-exfat = { path = "../../../sutram-exfat" }
-sutram-ext4 = { path = "../../../sutram-ext4" }
-sutram-btrfs = { path = "../../../sutram-btrfs" }
-sutram-f2fs = { path = "../../../sutram-f2fs" }
-sutram-erofs = { path = "../../../sutram-erofs" }
-sutram-xfs = { path = "../../../sutram-xfs" }
-sutram-hfs = { path = "../../../sutram-hfs" }
-sutram-ntfs = { path = "../../../sutram-ntfs" }
-sutram-apfs = { path = "../../../sutram-apfs" }
+sutram-io = { path = "../../../../crates/core/sutram-io" }
+sutram-fs = { path = "../../../../crates/core/sutram-fs" }
+sutram-fat = { path = "../../../../crates/formats/sutram-fat" }
+sutram-exfat = { path = "../../../../crates/formats/sutram-exfat" }
+sutram-ext4 = { path = "../../../../crates/formats/sutram-ext4" }
+sutram-btrfs = { path = "../../../../crates/formats/sutram-btrfs" }
+sutram-f2fs = { path = "../../../../crates/formats/sutram-f2fs" }
+sutram-erofs = { path = "../../../../crates/formats/sutram-erofs" }
+sutram-xfs = { path = "../../../../crates/formats/sutram-xfs" }
+sutram-hfs = { path = "../../../../crates/formats/sutram-hfs" }
+sutram-ntfs = { path = "../../../../crates/formats/sutram-ntfs" }
+sutram-apfs = { path = "../../../../crates/formats/sutram-apfs" }

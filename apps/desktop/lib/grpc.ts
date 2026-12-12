@@ -1,7 +1,7 @@
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import { spawn, type ChildProcess } from "node:child_process";
-import { DAEMON_ADDR, PROTO_PATH, REPO_ROOT, sutramfsdBin } from "./paths";
+import { DAEMON_ADDR, DAEMON_MANIFEST, PROTO_PATH, sutramfsdBin } from "./paths";
 
 // Survive Next.js dev-server module reloads: the daemon child process and the
 // client promise live on globalThis so we never spawn two daemons.
@@ -56,10 +56,10 @@ async function spawnDaemon(): Promise<void> {
     child = spawn(bin, ["--listen", DAEMON_ADDR], { stdio: ["ignore", "pipe", "pipe"] });
   } else {
     // No built binary — build+run via cargo (slow first time).
-    log(`no sutramfsd binary found; cargo run in ${REPO_ROOT}/sutram-fsd`);
+    log(`no sutramfsd binary found; cargo run using ${DAEMON_MANIFEST}`);
     child = spawn(
       "cargo",
-      ["run", "--manifest-path", `${REPO_ROOT}/sutram-fsd/Cargo.toml`, "--bin", "sutramfsd", "--", "--listen", DAEMON_ADDR],
+      ["run", "--manifest-path", DAEMON_MANIFEST, "--bin", "sutramfsd", "--", "--listen", DAEMON_ADDR],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
   }

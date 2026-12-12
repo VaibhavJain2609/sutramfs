@@ -1,6 +1,6 @@
 // The shared fixture also builds at the CLI's Rust 1.85 MSRV.
 #[allow(clippy::manual_is_multiple_of)]
-#[path = "../../../../sutram-cli/tests/common/mod.rs"]
+#[path = "../../../../../apps/sutram-cli/tests/common/mod.rs"]
 mod common;
 
 use std::process::Command;

@@ -96,7 +96,7 @@ export default function HealthStatus() {
           ) : (
             <p className="m-0 text-[var(--color-ink-2)]">
               The GUI could not reach sutramfsd. Build it with <span className="mono">cargo build --release</span> in{" "}
-              <span className="mono">sutram-fsd/</span>, or start it yourself and set <span className="mono">SUTRAMFSD_ADDR</span>.
+              <span className="mono">apps/sutram-fsd/</span>, or start it yourself and set <span className="mono">SUTRAMFSD_ADDR</span>.
             </p>
           )}
         </div>

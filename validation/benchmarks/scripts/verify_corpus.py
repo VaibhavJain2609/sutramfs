@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check every corpus image against bench/corpus.json (size + SHA-256).
+"""Check every corpus image against validation/benchmarks/corpus.json (size + SHA-256).
 
 usage: verify_corpus.py [--only NAME ...] [--quick] [--manifest PATH]
 

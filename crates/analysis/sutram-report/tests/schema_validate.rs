@@ -1,7 +1,7 @@
 //! Check the published JSON contract against the report crate's forensic test corpus.
 
 mod common;
-#[path = "../../sutram-fat/tests/common/mod.rs"]
+#[path = "../../../formats/sutram-fat/tests/common/mod.rs"]
 mod fat_img;
 mod schema_support;
 
@@ -15,7 +15,8 @@ use sutram_fs::{
 };
 use sutram_report::{generate, ReportOptions};
 
-const STABLE_FIELDS_JSON: &str = include_str!("../../docs/schemas/report.v1.stable-fields.json");
+const STABLE_FIELDS_JSON: &str =
+    include_str!("../../../../docs/schemas/report.v1.stable-fields.json");
 
 fn render(image: Vec<u8>, opts: &ReportOptions) -> Value {
     let fs = sutram_fat::FatParser

@@ -9,13 +9,13 @@ keywords = ["forensics", "filesystem", "hfsplus", "hfs", "dfir"]
 categories = ["filesystem", "parsing"]
 
 [dependencies]
-sutram-io = { path = "../sutram-io", version = "0.1" }
-sutram-fs = { path = "../sutram-fs", version = "0.1" }
-sutram-magic = { path = "../sutram-magic", version = "0.1" }
+sutram-io = { path = "../../core/sutram-io", version = "0.1" }
+sutram-fs = { path = "../../core/sutram-fs", version = "0.1" }
+sutram-magic = { path = "../../core/sutram-magic", version = "0.1" }
 # Pure-Rust DEFLATE for decmpfs zlib payloads (types 3/4). Justified: Apple's
 # AppleFSCompression stores most compressed files as zlib; without a DEFLATE
 # codec those files would all be Unrecoverable-in-practice.
 miniz_oxide = "0.9"
 # Shared pure-Rust codecs: LZVN for decmpfs types 7/8 (default-features off:
 # keeps ruzstd's 1.87 rust-version out of this crate's 1.85 MSRV).
-sutram-compress = { path = "../sutram-compress", version = "0.1", default-features = false }
+sutram-compress = { path = "../../core/sutram-compress", version = "0.1", default-features = false }

@@ -10,4 +10,4 @@ name = "sutram-decode"
 path = "src/main.rs"
 
 [dependencies]
-sutram-io = { path = "../../../sutram-io" }
+sutram-io = { path = "../../../../crates/core/sutram-io" }

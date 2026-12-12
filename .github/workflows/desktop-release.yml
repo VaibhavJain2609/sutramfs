@@ -108,7 +108,7 @@ jobs:
           printf 'APPLE_SIGNING_IDENTITY=-\n' >> "$GITHUB_ENV"
 
       - name: Build desktop installers
-        working-directory: gui
+        working-directory: apps/desktop
         run: |
           protoc --version
           npm ci
@@ -127,7 +127,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           shopt -s nullglob
-          images=("gui/src-tauri/target/$TARGET/release/bundle/dmg/"*.dmg)
+          images=("apps/desktop/src-tauri/target/$TARGET/release/bundle/dmg/"*.dmg)
           if [[ ${#images[@]} -ne 1 ]]; then
             printf 'Expected one DMG, found %s\n' "${#images[@]}" >&2
             exit 1
@@ -145,7 +145,7 @@ jobs:
       - name: Verify every requested installer bundle
         id: installers
         run: |
-          bundle_dir="gui/src-tauri/target/$TARGET/release/bundle"
+          bundle_dir="apps/desktop/src-tauri/target/$TARGET/release/bundle"
           IFS=, read -r -a bundles <<< "$BUNDLES"
           installers=()
           for bundle in "${bundles[@]}"; do
@@ -185,8 +185,8 @@ jobs:
           python=python3
           command -v python3 >/dev/null || python=python
           "$python" -I .github/scripts/check-arch.py "$TARGET" \
-            "gui/src-tauri/target/$TARGET/release/sutramfs-desktop$exe" \
-            "gui/src-tauri/binaries/sutramfsd-$TARGET$exe"
+            "apps/desktop/src-tauri/target/$TARGET/release/sutramfs-desktop$exe" \
+            "apps/desktop/src-tauri/binaries/sutramfsd-$TARGET$exe"
 
       - name: Smoke test the .deb and AppImage under Xvfb
         if: runner.os == 'Linux'

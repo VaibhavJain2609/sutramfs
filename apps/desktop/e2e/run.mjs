@@ -8,17 +8,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { writeDiskImages } from "./disk-images.mjs";
 
-const gui = fileURLToPath(new URL("../", import.meta.url));
+const desktopDir = fileURLToPath(new URL("../", import.meta.url));
+const appsDir = resolve(desktopDir, "..");
 const target = process.env.CARGO_TARGET_DIR
   ? resolve(process.env.CARGO_TARGET_DIR)
-  : join(gui, ".e2e-target");
+  : join(desktopDir, ".e2e-target");
 const env = { ...process.env, CARGO_TARGET_DIR: target, NEXT_TELEMETRY_DISABLED: "1" };
 const processes = new Set();
 const children = new AbortController();
 
 function launch(command, args, extraEnv = {}) {
   const child = spawn(command, args, {
-    cwd: gui,
+    cwd: desktopDir,
     env: { ...env, ...extraEnv },
     stdio: "inherit",
     signal: children.signal,
@@ -39,11 +40,11 @@ function launch(command, args, extraEnv = {}) {
 }
 
 async function build(crate, bin) {
-  const manifest = join(gui, "..", crate, "Cargo.toml");
+  const manifest = join(appsDir, crate, "Cargo.toml");
   const { done } = launch("cargo", ["build", "--manifest-path", manifest, "--bin", bin]);
   const code = await done;
   if (code !== 0) throw new Error(`cargo build for ${bin} exited with code ${code}`);
-  return join(target, "debug", bin);
+  return join(target, "debug", process.platform === "win32" ? `${bin}.exe` : bin);
 }
 
 async function freePort() {

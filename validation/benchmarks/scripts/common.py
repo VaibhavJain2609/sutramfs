@@ -15,8 +15,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Iterable
 
-BENCH_DIR = Path(__file__).resolve().parent.parent          # <repo>/bench
-REPO = BENCH_DIR.parent
+BENCH_DIR = Path(__file__).resolve().parent.parent          # <repo>/validation/benchmarks
+REPO = BENCH_DIR.parents[1]
 RESULTS = BENCH_DIR / "results" / "history.jsonl"
 CORPUS_MANIFEST = BENCH_DIR / "corpus.json"
 SCHEMA = 1

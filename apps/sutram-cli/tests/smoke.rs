@@ -8,31 +8,31 @@
 
 mod common;
 
-#[path = "../../sutram-fat/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-fat/tests/common/mod.rs"]
 mod fat_img;
-#[path = "../../sutram-exfat/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-exfat/tests/common/mod.rs"]
 mod exfat_img;
-#[path = "../../sutram-ext4/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-ext4/tests/common/mod.rs"]
 mod ext4_img;
 #[allow(dead_code)]
-#[path = "../../sutram-btrfs/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-btrfs/tests/common/mod.rs"]
 mod btrfs_img;
-#[path = "../../sutram-f2fs/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-f2fs/tests/common/mod.rs"]
 mod f2fs_img;
 #[allow(dead_code)]
-#[path = "../../sutram-erofs/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-erofs/tests/common/mod.rs"]
 mod erofs_img;
-#[path = "../../sutram-xfs/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-xfs/tests/common/mod.rs"]
 mod xfs_img;
-#[path = "../../sutram-hfs/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-hfs/tests/common/mod.rs"]
 mod hfs_img;
-#[path = "../../sutram-ntfs/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-ntfs/tests/common/mod.rs"]
 mod ntfs_img;
-#[path = "../../sutram-apfs/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-apfs/tests/common/mod.rs"]
 mod apfs_img;
-#[path = "../../sutram-part/tests/common/mod.rs"]
+#[path = "../../../crates/core/sutram-part/tests/common/mod.rs"]
 mod part_img;
-#[path = "../../sutram-report/tests/schema_support/mod.rs"]
+#[path = "../../../crates/analysis/sutram-report/tests/schema_support/mod.rs"]
 mod schema_support;
 
 use std::process::{Command, Output};

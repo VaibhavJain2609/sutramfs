@@ -188,20 +188,21 @@ class RunnerTests(unittest.TestCase):
             self.assertFalse(output.exists())
 
     def test_scoped_revision_detects_untracked_sources_but_not_results(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
-            clean = "a" * 40
-            with patch.object(bench, "probe", return_value=clean):
-                self.assertEqual(bench.source_revision(root), clean)
-                results = root / "bench/results"
-                results.mkdir(parents=True)
-                (results / "new.jsonl").touch()
-                self.assertEqual(bench.source_revision(root), clean)
-                product = root / "sutram-cli/src"
-                product.mkdir(parents=True)
-                (product / "new.rs").touch()
-                self.assertEqual(bench.source_revision(root), clean + "-dirty")
+        for source in ("apps/sutram-cli/src", "bindings/sutram-capi/src"):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+                clean = "a" * 40
+                with patch.object(bench, "probe", return_value=clean):
+                    self.assertEqual(bench.source_revision(root), clean)
+                    results = root / "validation/benchmarks/results"
+                    results.mkdir(parents=True)
+                    (results / "new.jsonl").touch()
+                    self.assertEqual(bench.source_revision(root), clean)
+                    product = root / source
+                    product.mkdir(parents=True)
+                    (product / "new.rs").touch()
+                    self.assertEqual(bench.source_revision(root), clean + "-dirty")
 
     def test_fixture_modified_during_timing_cannot_be_published(self):
         with tempfile.TemporaryDirectory() as directory:

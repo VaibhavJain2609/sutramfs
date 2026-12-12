@@ -15,16 +15,18 @@
 // Set SUTRAMFSD_PREBUILT=/path/to/sutramfsd to stage an existing binary
 // instead of building one.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const guiDir = path.resolve(here, "..");
-const repoRoot = path.resolve(guiDir, "..");
-const fsdManifest = path.join(repoRoot, "sutram-fsd", "Cargo.toml");
-const outDir = path.join(guiDir, "src-tauri", "binaries");
+const desktopDir = path.resolve(here, "..");
+const daemonDir = path.resolve(desktopDir, "..", "sutram-fsd");
+const fsdManifest = path.join(daemonDir, "Cargo.toml");
+const outDir = path.join(desktopDir, "src-tauri", "binaries");
 
 const args = process.argv.slice(2);
 const release = args.includes("--release");
@@ -32,36 +34,67 @@ const ti = args.indexOf("--target");
 const explicitTarget = ti >= 0 ? args[ti + 1] : process.env.TAURI_ENV_TARGET_TRIPLE;
 
 function hostTriple() {
-  const out = execFileSync("rustc", ["-vV"], { encoding: "utf8" });
+  const out = execFileSync("rustc", ["-vV"], { cwd: daemonDir, encoding: "utf8" });
   const m = out.match(/^host:\s*(\S+)/m);
   if (!m) throw new Error("could not determine host triple from `rustc -vV`");
   return m[1];
 }
 
-const triple = explicitTarget || hostTriple();
-const exe = triple.includes("windows") ? ".exe" : "";
+async function reportedExecutable(input) {
+  let executable;
+  for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      console.error(line);
+      continue;
+    }
+    if (message?.reason === "compiler-message" && message.message?.rendered) {
+      process.stderr.write(message.message.rendered);
+    }
+    if (
+      message?.reason === "compiler-artifact" &&
+      message.target?.name === "sutramfsd" &&
+      Array.isArray(message.target.kind) && message.target.kind.includes("bin") &&
+      typeof message.executable === "string" && message.executable
+    ) {
+      executable = message.executable;
+    }
+  }
+  return executable;
+}
 
-let src = process.env.SUTRAMFSD_PREBUILT;
-if (!src) {
-  const cargoArgs = ["build", "--manifest-path", fsdManifest, "--bin", "sutramfsd"];
+async function buildDaemon(triple) {
+  const cargoArgs = ["build", "--manifest-path", fsdManifest, "--bin", "sutramfsd", "--message-format=json"];
   if (release) cargoArgs.push("--release");
   if (explicitTarget) cargoArgs.push("--target", explicitTarget);
+  // Do not let Cargo config select a different target from the staging filename.
+  const env = explicitTarget ? process.env : { ...process.env, CARGO_BUILD_TARGET: triple };
   console.log(`[sidecar] cargo ${cargoArgs.join(" ")}`);
-  execFileSync("cargo", cargoArgs, { stdio: "inherit" });
-  const profile = release ? "release" : "debug";
-  const targetDir = path.join(repoRoot, "sutram-fsd", "target");
-  src = explicitTarget
-    ? path.join(targetDir, explicitTarget, profile, `sutramfsd${exe}`)
-    : path.join(targetDir, profile, `sutramfsd${exe}`);
+  // Cargo can put the binary outside its default target directory.
+  const cargo = spawn("cargo", cargoArgs, { cwd: daemonDir, env, stdio: ["ignore", "pipe", "inherit"] });
+  const [[code, signal], executable] = await Promise.all([
+    once(cargo, "close"),
+    reportedExecutable(cargo.stdout),
+  ]);
+  if (code !== 0) throw new Error(`cargo build failed (${signal ?? `exit ${code}`})`);
+  if (!executable) throw new Error("cargo did not report a sutramfsd executable");
+  return executable;
 }
 
-if (!fs.existsSync(src)) {
-  console.error(`[sidecar] binary not found: ${src}`);
-  process.exit(1);
-}
+try {
+  const triple = explicitTarget || hostTriple();
+  const exe = triple.includes("windows") ? ".exe" : "";
+  const src = process.env.SUTRAMFSD_PREBUILT || await buildDaemon(triple);
+  if (!fs.existsSync(src)) throw new Error(`binary not found: ${src}`);
 
-fs.mkdirSync(outDir, { recursive: true });
-const dest = path.join(outDir, `sutramfsd-${triple}${exe}`);
-fs.copyFileSync(src, dest);
-fs.chmodSync(dest, 0o755);
-console.log(`[sidecar] staged ${src} -> ${path.relative(guiDir, dest)}`);
+  fs.mkdirSync(outDir, { recursive: true });
+  const dest = path.join(outDir, `sutramfsd-${triple}${exe}`);
+  fs.copyFileSync(src, dest);
+  fs.chmodSync(dest, 0o755);
+  console.log(`[sidecar] staged ${src} -> ${path.relative(desktopDir, dest)}`);
+} catch (error) {
+  console.error(`[sidecar] ${error.message}`);
+  process.exitCode = 1;
+}

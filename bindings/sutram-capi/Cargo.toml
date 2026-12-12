@@ -20,17 +20,17 @@ python = ["dep:pyo3"]
 default = []
 
 [dependencies]
-sutram-io = { path = "../sutram-io", version = "0.1" }
-sutram-fs = { path = "../sutram-fs", version = "0.1" }
-sutram-magic = { path = "../sutram-magic", version = "0.1" }
-sutram-part = { path = "../sutram-part", version = "0.1" }
-sutram-fat = { path = "../sutram-fat", version = "0.1" }
-sutram-exfat = { path = "../sutram-exfat", version = "0.1" }
-sutram-ntfs = { path = "../sutram-ntfs", version = "0.1" }
-sutram-ext4 = { path = "../sutram-ext4", version = "0.1" }
-sutram-btrfs = { path = "../sutram-btrfs", version = "0.1" }
-sutram-f2fs = { path = "../sutram-f2fs", version = "0.1" }
-sutram-xfs = { path = "../sutram-xfs", version = "0.1" }
-sutram-hfs = { path = "../sutram-hfs", version = "0.1" }
-sutram-apfs = { path = "../sutram-apfs", version = "0.1" }
+sutram-io = { path = "../../crates/core/sutram-io", version = "0.1" }
+sutram-fs = { path = "../../crates/core/sutram-fs", version = "0.1" }
+sutram-magic = { path = "../../crates/core/sutram-magic", version = "0.1" }
+sutram-part = { path = "../../crates/core/sutram-part", version = "0.1" }
+sutram-fat = { path = "../../crates/formats/sutram-fat", version = "0.1" }
+sutram-exfat = { path = "../../crates/formats/sutram-exfat", version = "0.1" }
+sutram-ntfs = { path = "../../crates/formats/sutram-ntfs", version = "0.1" }
+sutram-ext4 = { path = "../../crates/formats/sutram-ext4", version = "0.1" }
+sutram-btrfs = { path = "../../crates/formats/sutram-btrfs", version = "0.1" }
+sutram-f2fs = { path = "../../crates/formats/sutram-f2fs", version = "0.1" }
+sutram-xfs = { path = "../../crates/formats/sutram-xfs", version = "0.1" }
+sutram-hfs = { path = "../../crates/formats/sutram-hfs", version = "0.1" }
+sutram-apfs = { path = "../../crates/formats/sutram-apfs", version = "0.1" }
 pyo3 = { version = "0.22", optional = true }

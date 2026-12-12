@@ -23,7 +23,7 @@ if not 0 < seed < 2**64:
     sys.exit("seed must be a nonzero unsigned 64-bit integer")
 PY
 HERE="$(cd "$(dirname "$0")" && pwd)"
-REPO="$(cd "$HERE/../../.." && pwd)"
+REPO="$(cd "$HERE/../../../.." && pwd)"
 source "$HERE/publish_image.sh"
 new_image_path "$1"
 shift
@@ -32,6 +32,6 @@ trap 'rm -rf "$WORK"' EXIT
 if [[ -n "${SUTRAM_NTFS_GENERATOR:-}" ]]; then
     "$SUTRAM_NTFS_GENERATOR" "$WORK/volume.img" "$@"
 else
-    cargo run -q --manifest-path "$REPO/sutram-ntfs/Cargo.toml" --release --example gen_perf_ntfs -- "$WORK/volume.img" "$@"
+    cargo run -q --manifest-path "$REPO/crates/formats/sutram-ntfs/Cargo.toml" --release --example gen_perf_ntfs -- "$WORK/volume.img" "$@"
 fi
 publish_image "$WORK/volume.img" "$OUT"

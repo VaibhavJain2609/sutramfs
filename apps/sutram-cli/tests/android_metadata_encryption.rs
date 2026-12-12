@@ -1,11 +1,11 @@
 //! Exercise the Android CLI and real filesystem parsers on synthetic images.
 
 mod common;
-#[path = "../../sutram-ext4/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-ext4/tests/common/mod.rs"]
 mod ext4_img;
-#[path = "../../sutram-f2fs/tests/common/mod.rs"]
+#[path = "../../../crates/formats/sutram-f2fs/tests/common/mod.rs"]
 mod f2fs_img;
-#[path = "../../sutram-part/tests/common/mod.rs"]
+#[path = "../../../crates/core/sutram-part/tests/common/mod.rs"]
 mod part_img;
 
 use std::{io, process::Command, sync::Arc};

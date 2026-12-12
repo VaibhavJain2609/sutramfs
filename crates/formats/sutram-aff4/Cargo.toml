@@ -9,8 +9,8 @@ keywords = ["forensics", "aff4", "dfir", "evidence", "container"]
 categories = ["filesystem", "parsing"]
 
 [dependencies]
-sutram-io      = { path = "../sutram-io",      version = "0.1" }
-sutram-fs      = { path = "../sutram-fs",      version = "0.1" }
+sutram-io      = { path = "../../core/sutram-io",      version = "0.1" }
+sutram-fs      = { path = "../../core/sutram-fs",      version = "0.1" }
 sutram-archive = { path = "../sutram-archive", version = "0.1" }
 
 [dev-dependencies]

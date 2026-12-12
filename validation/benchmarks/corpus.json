@@ -19,7 +19,7 @@
       "sha256": "36ab2806c3dee715e63b84216ee51ee0e8911c1634afbbfb4079f5bf21bee0ae",
       "depends_on": [],
       "byte_reproducible": false,
-      "build_command": "bash \"$REPO/bench/scripts/corpus/build_ext4.sh\" \"$SUTRAM_BENCH_HOME/images/ext4.img\" 256000 100000 10000 1337",
+      "build_command": "bash \"$REPO/validation/benchmarks/scripts/corpus/build_ext4.sh\" \"$SUTRAM_BENCH_HOME/images/ext4.img\" 256000 100000 10000 1337",
       "synthetic": true,
       "notes": "Legacy image. Build command reconstructs the workload. Complete original acquisition command was not retained."
     },
@@ -43,7 +43,7 @@
         "fat32"
       ],
       "byte_reproducible": false,
-      "build_command": "bash \"$REPO/bench/scripts/corpus/build_e01.sh\" \"$SUTRAM_BENCH_HOME/images/fat32.img\" \"$SUTRAM_BENCH_HOME/images/fat32\" fast",
+      "build_command": "bash \"$REPO/validation/benchmarks/scripts/corpus/build_e01.sh\" \"$SUTRAM_BENCH_HOME/images/fat32.img\" \"$SUTRAM_BENCH_HOME/images/fat32\" fast",
       "synthetic": true,
       "notes": "Legacy image. Build command reconstructs the workload. Complete original acquisition command was not retained."
     },
@@ -65,7 +65,7 @@
       "sha256": "ae0acb1a2e2874e0bbf028555e9f05ffcda41df42d9e19faaa937d362b50dd59",
       "depends_on": [],
       "byte_reproducible": false,
-      "build_command": "bash \"$REPO/bench/scripts/corpus/build_ntfs.sh\" \"$SUTRAM_BENCH_HOME/images/ntfs.img\" 1000000 100000",
+      "build_command": "bash \"$REPO/validation/benchmarks/scripts/corpus/build_ntfs.sh\" \"$SUTRAM_BENCH_HOME/images/ntfs.img\" 1000000 100000",
       "synthetic": true,
       "notes": "Synthetic MFT generator with abbreviated directory indexes; the current recipe has not been verified to reproduce the retained image byte for byte."
     }
