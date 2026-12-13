@@ -4,7 +4,7 @@
 a verified conversion to raw (`affconvert -r` + `affverify`). Revisit when
 there is real demand (see [Revisit triggers](#revisit-triggers)).
 
-The evidence below is reproducible with `differential/aff_check.py`. A
+The evidence below is reproducible with `validation/differential/aff_check.py`. A
 verified conversion is not native AFF support.
 
 ## Scope: classic AFF is not AFF4
@@ -46,7 +46,7 @@ covers the main use case, so that effort doesn't pay off now.
 
 ## Verified conversion workflow
 
-Run with `python3 -I differential/aff_check.py differential/images/fat32.dd
+Run with `python3 -I validation/differential/aff_check.py validation/differential/images/fat32.dd
 --sutramfs <built-sutramfs>` using a CLI build that includes FSS-1074:
 
 - **Tools:** AFFLIB 3.7.22 (`affconvert`, `affcat`, `affinfo`, `affverify`,
@@ -144,4 +144,4 @@ single-file AFF and AFD with zlib and LZMA pages; reading missing pages as
 zeros at the correct offsets while listing them, as EWF `error_ranges` does;
 exposing the stored hashes and acquisition metadata, as `EwfSource` does;
 reporting bad sectors; and generated fixtures checked by
-`differential/aff_check.py`. Encrypted and signed AFF would come later.
+`validation/differential/aff_check.py`. Encrypted and signed AFF would come later.

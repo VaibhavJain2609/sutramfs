@@ -12,6 +12,12 @@ masquerade verdicts on every file.
 
 ## Crates
 
+Crates are grouped by role: `crates/core/`, `crates/formats/` and
+`crates/analysis/` for libraries, `apps/` for the CLI, daemon and desktop app,
+and `bindings/` for the C API. See
+[ADR 0002](docs/adr/0002-directory-layout.md). The names below are package
+names.
+
 | Crate | Purpose | Status |
 |---|---|---|
 | `sutram-io` | ByteSource abstraction, MBR/GPT, offset/concat/sparse views, Android sparse, EWF (planned) | ✅ |
@@ -37,10 +43,10 @@ masquerade verdicts on every file.
 
 ```bash
 # Per-crate library usage
-cd sutram-fat && cargo build
+cd crates/formats/sutram-fat && cargo build
 
 # Unified CLI
-cd sutram-cli && cargo build --release
+cd apps/sutram-cli && cargo build --release
 ./target/release/sutramfs detect image.dd
 ./target/release/sutramfs android android-disk.img
 ./target/release/sutramfs ls image.dd -p 2 -d -o json

@@ -3,6 +3,11 @@
 This change also corrects the synthetic B-tree fixture writers discussed in
 FSS-179 (ENG-001).
 
+Paths in this record, including the `5e43f1b:differential/...` evidence
+reference, use the flat layout in effect when it was written. `sutram-hfs` is
+now at `crates/formats/sutram-hfs`. Only the commands under Reproduce use the
+current paths.
+
 `sutram-hfs` parsed the record-offset table at the tail of every B-tree node
 front to back. The table is stored back to front, so valid catalog nodes were
 rejected as corrupt and the walk of a healthy HFS+ volume missed all nine
@@ -83,7 +88,7 @@ The remaining differences are not parser failures:
 - Timestamps agree on all compared entries (8 for m/a/c, 9 for b), but they are
   not part of this fix.
 - The after-fix report was generated locally and is not checked in. The
-  tracked `differential/results/hfs.dd.json` is a historical baseline, not a
+  tracked `validation/differential/results/hfs.dd.json` is a historical baseline, not a
   measurement of the fixed parser. The local report's `sutram` version field
   is empty, so that run identifies a working tree rather than a commit.
 
@@ -93,8 +98,8 @@ The tests use synthetic nodes and do not mount an image. From the repository
 root, with Rust dependencies already cached:
 
 ```sh
-cargo test --offline --manifest-path sutram-hfs/Cargo.toml --lib node_
-cargo test --offline --manifest-path sutram-hfs/Cargo.toml --test forensic btree_offsets_reverse_layout -- --exact
+cargo test --offline --manifest-path crates/formats/sutram-hfs/Cargo.toml --lib node_
+cargo test --offline --manifest-path crates/formats/sutram-hfs/Cargo.toml --test forensic btree_offsets_reverse_layout -- --exact
 ```
 
 The first command exercises the parser's reverse-offset and boundary checks.

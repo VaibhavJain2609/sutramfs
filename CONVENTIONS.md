@@ -4,20 +4,21 @@
 reference implementation is `sutram-fat` — read it first; when in doubt,
 pattern-match it. The foundation crates are `sutram-io` (byte sources,
 partitions, sparse images) and `sutram-fs` (traits/types). `sutram-magic`
-provides signature verdicts.
+provides signature verdicts. All three live in `crates/core/`.
 
 ## 1. Crate layout
 
-Each filesystem parser is an independent crate named `sutram-<fs>` in a
-top-level directory of this repo (never a Cargo workspace member, and there
-is no root workspace — these become separate public crates; see
-`docs/adr/0001-build-topology.md`). Every open crate is listed in
-`ci/crates.txt` in layer order (dependencies first); add a new crate there
-— `ci/check-crates.sh` fails if one is missing. CI runs from the repository
-root (§7), with no workflow in individual crates:
+Each filesystem parser is an independent crate named `sutram-<fs>` in
+`crates/formats/` (never a Cargo workspace member, and there is no root
+workspace — these become separate public crates; see
+`docs/adr/0001-build-topology.md`, and `docs/adr/0002-directory-layout.md`
+for the grouped directories). Every open crate is listed in `ci/crates.txt`
+by its repository-relative directory, in layer order (dependencies first);
+add a new crate there — `ci/check-crates.sh` fails if one is missing. CI runs
+from the repository root (§7), with no workflow in individual crates:
 
 ```
-sutram-<fs>/
+crates/formats/sutram-<fs>/
 ├── Cargo.toml
 ├── LICENSE-MIT / LICENSE-APACHE      # both files, verbatim
 ├── README.md
@@ -46,10 +47,14 @@ license = "MIT OR Apache-2.0"
 description = "<FS> forensic filesystem parser (…)"
 
 [dependencies]
-sutram-io    = { path = "../sutram-io",    version = "0.1" }
-sutram-fs    = { path = "../sutram-fs",    version = "0.1" }
-sutram-magic = { path = "../sutram-magic", version = "0.1" }
+sutram-io    = { path = "../../core/sutram-io",    version = "0.1" }
+sutram-fs    = { path = "../../core/sutram-fs",    version = "0.1" }
+sutram-magic = { path = "../../core/sutram-magic", version = "0.1" }
 ```
+
+The paths above are for a crate in `crates/formats/`. A dependency inside the
+same group is `../sutram-x`; apps and bindings use
+`../../crates/<group>/sutram-x`.
 
 Rules:
 
@@ -279,9 +284,17 @@ files, no network, no external corpora. `sutram-fat`'s
 
 - The [root CI workflow](.github/workflows/ci.yml) is the single source of
   truth for the Rust matrix. It runs on pushes to `main` and pull requests.
-  It validates `ci/crates.txt` with `ci/check-crates.sh`, then builds each
-  listed crate in order with its own `--manifest-path` and a shared
-  `CARGO_TARGET_DIR`. Add new crates to `ci/crates.txt`.
+  It provisions Python 3.12 on every matrix runner, runs the inventory fixture
+  tests (`bash ci/test-check-crates.sh`), and validates `ci/crates.txt` with
+  `bash ci/check-crates.sh` before building each listed crate in order with
+  its own `--manifest-path` and a shared `CARGO_TARGET_DIR`. Add new crates
+  to `ci/crates.txt`. For the inventory checks locally, install Git, Bash
+  (3.2 or newer), and Python 3.11+ (`tomllib` in the standard library).
+- Linux x86-64 CI also runs the two validation harness test suites. From the
+  repository root, run `python3 -B -m unittest discover -s validation/differential/tests`
+  and `python3 -B -m unittest discover -s validation/benchmarks/tests`.
+  The benchmark suite uses `os.wait4`, so run it on Linux (including WSL) or
+  macOS, not native Windows. No Python packages need to be installed.
 - CI builds and tests on `x86_64-unknown-linux-gnu`,
   `aarch64-unknown-linux-gnu` (via `cross`), `aarch64-apple-darwin`,
   `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`.
@@ -297,7 +310,8 @@ files, no network, no external corpora. `sutram-fat`'s
 
 ## 8. README template
 
-Every parser README follows this skeleton (see `sutram-fat/README.md`):
+Every parser README follows this skeleton (see
+`crates/formats/sutram-fat/README.md`):
 
 1. **What this filesystem is** — one paragraph for a forensic examiner
    who hasn't seen the format.

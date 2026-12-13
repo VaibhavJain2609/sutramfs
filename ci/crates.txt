@@ -2,46 +2,46 @@
 #
 # One crate directory per line, relative to the repo root. Blank lines and
 # lines starting with '#' are ignored. Order is layer order: every crate is
-# listed after all crates it names in a `path = "../sutram-*"` dependency
-# (normal, dev or build). Root CI iterates this file; publishing follows it.
+# listed after its local path dependencies (normal, dev or build).
+# Root CI iterates this file; publishing follows it.
 # Decision record: docs/adr/0001-build-topology.md.
 # Verify with: ci/check-crates.sh
 #
-# Deliberately NOT listed (see the ADR): gui/src-tauri, differential/tools/*,
-# and the sutram-*/fuzz crates.
+# Deliberately NOT listed: apps/desktop/src-tauri,
+# validation/differential/tools/*, and parser fuzz crates.
 
 # Layer 0: no sutram-* dependencies
-sutram-io
-sutram-magic
-sutram-compress
-sutram-artifacts
+crates/core/sutram-io
+crates/core/sutram-magic
+crates/core/sutram-compress
+crates/analysis/sutram-artifacts
 
 # Layer 1: core traits and types (io, magic)
-sutram-fs
+crates/core/sutram-fs
 
-# Layer 2: parsers and services over io + fs + magic (hfs, ntfs also use compress)
-sutram-part
-sutram-fat
-sutram-exfat
-sutram-ntfs
-sutram-ext4
-sutram-xfs
-sutram-btrfs
-sutram-f2fs
-sutram-erofs
-sutram-hfs
-sutram-apfs
-sutram-archive
-sutram-reputation
+# Layer 2: parsers and services over io + fs + magic
+crates/core/sutram-part
+crates/formats/sutram-fat
+crates/formats/sutram-exfat
+crates/formats/sutram-ntfs
+crates/formats/sutram-ext4
+crates/formats/sutram-xfs
+crates/formats/sutram-btrfs
+crates/formats/sutram-f2fs
+crates/formats/sutram-erofs
+crates/formats/sutram-hfs
+crates/formats/sutram-apfs
+crates/formats/sutram-archive
+crates/analysis/sutram-reputation
 
 # Layer 3: consumers of layer-2 crates
-sutram-aff4
-sutram-analyze
-sutram-capi
-sutram-fsd
+crates/formats/sutram-aff4
+crates/analysis/sutram-analyze
+bindings/sutram-capi
+apps/sutram-fsd
 
 # Layer 4
-sutram-report
+crates/analysis/sutram-report
 
 # Layer 5: CLI's cross-filesystem schema tests use sutram-report
-sutram-cli
+apps/sutram-cli

@@ -32,7 +32,7 @@ jobs:
         run: |
           printf '### Benchmark smoke\n\n| Suite | Cases passed | Result |\n| --- | ---: | --- |\n' >> "$GITHUB_STEP_SUMMARY"
           status=0
-          for suite in sutram-compress:decode:9 sutram-io:views:4 sutram-fat:walk_read:2; do
+          for suite in crates/core/sutram-compress:decode:9 crates/core/sutram-io:views:4 crates/formats/sutram-fat:walk_read:2; do
             IFS=: read -r crate target expected <<< "$suite"
             success=false
             if output=$(cargo bench --manifest-path "$crate/Cargo.toml" --features bench --bench "$target" -- --test); then

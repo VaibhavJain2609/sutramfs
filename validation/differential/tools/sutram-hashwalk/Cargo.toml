@@ -1,0 +1,26 @@
+[package]
+name = "sutram-hashwalk"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Differential-test helper: walk a filesystem once and SHA-256 every entry's recoverable data via FileSystem::read_file"
+publish = false
+
+[[bin]]
+name = "sutram-hashwalk"
+path = "src/main.rs"
+
+[dependencies]
+sha2 = "0.10"
+sutram-io = { path = "../../../../crates/core/sutram-io" }
+sutram-fs = { path = "../../../../crates/core/sutram-fs" }
+sutram-fat = { path = "../../../../crates/formats/sutram-fat" }
+sutram-exfat = { path = "../../../../crates/formats/sutram-exfat" }
+sutram-ext4 = { path = "../../../../crates/formats/sutram-ext4" }
+sutram-btrfs = { path = "../../../../crates/formats/sutram-btrfs" }
+sutram-f2fs = { path = "../../../../crates/formats/sutram-f2fs" }
+sutram-erofs = { path = "../../../../crates/formats/sutram-erofs" }
+sutram-xfs = { path = "../../../../crates/formats/sutram-xfs" }
+sutram-hfs = { path = "../../../../crates/formats/sutram-hfs" }
+sutram-ntfs = { path = "../../../../crates/formats/sutram-ntfs" }
+sutram-apfs = { path = "../../../../crates/formats/sutram-apfs" }
